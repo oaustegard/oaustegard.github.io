@@ -16,9 +16,12 @@ Live: <https://austegard.com/games/sounding/>
 | tap a number | if its marks match the number, open the rest of its neighbours |
 | MARK button or F | taps mark instead of open |
 | R | new field |
+| ⊕ button, Z, or pinch | zoom in on the medium or large board when its cells come out under 30 px; drag pans |
 
 Three fields: 9×9 with 10 mines, 16×16 with 40, and 30×16 with 99, which stands up as 16×30 on a
-portrait screen. The first cell you open and its eight neighbours never hold a mine. Best times are
+portrait screen. The first cell you open and its eight neighbours never hold a mine. On a phone the two bigger boards fit only with small cells, so a ⊕ button appears for them: it zooms the
+board to tappable cells inside the field, a drag pans it, and a pinch sets the size, which is kept for
+later games. The end of a game zooms back out to show the whole board. Best times are
 kept per field in this browser.
 
 ## How it is built

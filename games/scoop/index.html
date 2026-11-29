@@ -74,6 +74,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button[aria-pressed="true"] { color: var(--ink); background: var(--accent); border-color: var(--accent); }
 #flagBtn[aria-pressed="true"] { background: #3fbf5f; border-color: #3fbf5f; }
 #field { flex: 1; min-height: 0; }
+@media (max-width: 420px) { #bar { gap: 6px; } #bar button { padding: 6px 10px; } }
 #rail { color: var(--dim); font-size: 11px; text-align: center; text-wrap: balance; }
 
 #overlay { position: fixed; inset: 0; display: grid; place-items: end center; pointer-events: none;
@@ -109,11 +110,12 @@ button[aria-pressed="true"] { color: var(--ink); background: var(--accent); bord
     <button data-level="small">9×9</button>
     <button data-level="medium">16×16</button>
     <button data-level="large">30×16</button>
+    <button id="zoomBtn" aria-pressed="false" aria-label="Zoom" title="Zoom in: drag to pan, pinch to resize (Z)" hidden>⊕</button>
     <button id="flagBtn" aria-pressed="false" title="Taps bag instead of sweep (F)">BAG</button>
     <button id="soundBtn" aria-pressed="true" title="Sound">♪</button>
   </nav>
   <div id="field"></div>
-  <div id="rail">tap to sweep · hold or right-click to bag · tap a number to sweep round it<span id="nogpu" hidden> · no WebGPU here, plain view</span></div>
+  <div id="rail">tap to sweep · hold or right-click to bag · tap a number to sweep round it<span id="zoomHint" hidden> · drag to pan, pinch to zoom</span><span id="nogpu" hidden> · no WebGPU here, plain view</span></div>
 </div>
 
 <div id="overlay" hidden>
@@ -175,6 +177,7 @@ function newGame(lv = level) {
     b.textContent = wide ? `${l.r}×${l.c}` : `${l.c}×${l.r}`;
     b.setAttribute('aria-pressed', String(b.dataset.level === lv));
   }
+  view = zoomOn ? { cell: zoomCell, cx: C / 2, cy: R / 2 } : null;
   if (gpu) gpu.clearParticles();
   layout(); hud();
 }
@@ -249,6 +252,7 @@ function toggleFlag(i) {
 function lose(i) {
   const t = now();
   status = 'lost'; endT = t; endKind = 1; hitIdx = i;
+  zoomOut();
   boom = [i % C + 0.5, ((i / C) | 0) + 0.5];
   // Every unbagged heap turns up, nearest first; the one you stepped in at once.
   const list = [];
@@ -272,6 +276,7 @@ function checkWin(i) {
   if (opened !== N - M) return;
   const t = now();
   status = 'won'; endT = t; endKind = 2;
+  zoomOut();
   boom = [i % C + 0.5, ((i / C) | 0) + 0.5];
   const secs = t - startT, prev = best[level];
   // The wave bags whatever is left as it passes.
@@ -320,29 +325,97 @@ function tickClock() {
 }
 
 /* ---------- layout ---------- */
-let dpr = 1, cellCss = 32, orgCss = [0, 0];
+// On a phone the medium and large boards fit only with cells too small to tap. ZOOM, or a pinch, draws
+// the board at a tappable size inside the field and a drag pans it; what lies past the field is dimmed
+// under the HUD. view is null at fit, else the cell size and the board point (in cells) at the field's
+// centre. The game's end zooms back out so the whole field shows; the next game zooms in again.
+const ZOOM_BELOW = 30, ZOOM_MAX = 72;
+let dpr = 1, cellCss = 32, orgCss = [0, 0], fitCell = 32, zoomable = false, view = null, goal = [32, 0, 0], easing = false, fr = null;
+let zoomOn = store.get('scoop-zoom', false), zoomCell = store.get('scoop-zoom-cell', 40);
 function fieldRect() { const r = $('field').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }
 function layout() {
   dpr = Math.min(devicePixelRatio || 1, 2);
   for (const cv of [$('gl'), $('c2')]) { cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr); }
-  const f = fieldRect(), pad = 10;
-  cellCss = Math.max(12, Math.min(64, Math.floor(Math.min((f.w - pad * 2) / C, (f.h - pad * 2) / R))));
-  orgCss = [Math.round(f.x + (f.w - cellCss * C) / 2), Math.round(f.y + (f.h - cellCss * R) / 2)];
+  place(false);
   if (gpu) gpu.resize();
 }
+// Works out where the board goes. With ease the view glides there over the next frames (stepView).
+function place(ease, again = true) {
+  const f = fr = fieldRect(), pad = 10;
+  fitCell = Math.max(12, Math.min(64, Math.floor(Math.min((f.w - pad * 2) / C, (f.h - pad * 2) / R))));
+  zoomable = level !== 'small' && fitCell < ZOOM_BELOW;
+  if (!zoomable) view = null;
+  // Showing the button can reflow the bar and shrink the field, so measure again once.
+  if ($('zoomBtn').hidden === zoomable && again) { $('zoomBtn').hidden = $('zoomHint').hidden = !zoomable; return place(ease, false); }
+  $('zoomBtn').setAttribute('aria-pressed', String(!!view));
+  if (view) view.cell = Math.min(ZOOM_MAX, Math.max(fitCell, view.cell));
+  const s = view ? view.cell : fitCell;
+  // An axis the board fits along is centred; otherwise the view point goes to the centre, short of
+  // leaving a gap at either edge.
+  const axis = (lo, len, n, c) => n * s <= len - pad * 2 ? lo + (len - n * s) / 2
+    : Math.min(lo + pad, Math.max(lo + len - pad - n * s, lo + len / 2 - c * s));
+  const ox = axis(f.x, f.w, C, view ? view.cx : 0), oy = axis(f.y, f.h, R, view ? view.cy : 0);
+  if (view) { view.cx = (f.x + f.w / 2 - ox) / s; view.cy = (f.y + f.h / 2 - oy) / s; }
+  goal = [s, Math.round(ox), Math.round(oy)];
+  easing = ease;
+  if (!ease) { cellCss = s; orgCss = [goal[1], goal[2]]; }
+}
+function stepView(dt) {
+  if (!easing) return;
+  const k = 1 - Math.exp(-dt * 14), cur = [cellCss, orgCss[0], orgCss[1]];
+  const next = cur.map((v, j) => v + (goal[j] - v) * k);
+  if (next.every((v, j) => Math.abs(v - goal[j]) < (j ? 0.5 : 0.05))) {
+    cellCss = goal[0]; orgCss = [goal[1], goal[2]]; easing = false;
+    if (gpu) gpu.resize();   // number glyphs re-rendered for the new cell size
+  } else { cellCss = next[0]; orgCss = [next[1], next[2]]; }
+}
+// The board is bigger than the field, so the part outside it is dimmed.
+function dimmed() { return !!view || cellCss > fitCell + 0.5; }
+function setOrg(cell, ox, oy) {
+  view = { cell, cx: (fr.x + fr.w / 2 - ox) / cell, cy: (fr.y + fr.h / 2 - oy) / cell };
+  place(false);
+}
+function setZoom(on) {
+  if (!zoomable) return;
+  zoomOn = on; store.set('scoop-zoom', on);
+  // Zoom in on the last touch, if it was on the board.
+  const c = light && light[0] >= 0 && light[1] >= 0 && light[0] <= C && light[1] <= R ? light : [C / 2, R / 2];
+  view = on ? { cell: zoomCell, cx: c[0], cy: c[1] } : null;
+  place(true);
+}
+function zoomOut() { if (view) { view = null; place(true); } }
 addEventListener('resize', () => { if (C) layout(); });
 
 /* ---------- input ---------- */
-let press = null, hover = [-10, -10], light = null;
+// One finger taps, holds, or drags a zoomed board; two fingers pinch.
+let press = null, hover = [-10, -10], light = null, pan = null, pinch = null, wheelTimer = 0;
+const touches = new Map();
+function inField(x, y) { return !view || (x >= fr.x && y >= fr.y && x < fr.x + fr.w && y < fr.y + fr.h); }
 function cellAt(e) {
+  if (!inField(e.clientX, e.clientY)) return -1;
   const x = Math.floor((e.clientX - orgCss[0]) / cellCss), y = Math.floor((e.clientY - orgCss[1]) / cellCss);
   return x >= 0 && y >= 0 && x < C && y < R ? y * C + x : -1;
+}
+function cancelPress() { if (press) clearTimeout(press.timer); press = null; }
+function spread() {
+  const [a, b] = [...touches.values()];
+  return { d: Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), 1), mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2 };
 }
 function onDown(e) {
   if (!e.target.classList.contains('view')) return;
   unlockAudio();
+  if (e.pointerType !== 'mouse') touches.set(e.pointerId, [e.clientX, e.clientY]);
+  if (touches.size > 1) {
+    cancelPress(); pan = null;
+    if (zoomable && touches.size === 2) {
+      const p = spread();
+      pinch = { ...p, cell: cellCss, ax: (p.mx - orgCss[0]) / cellCss, ay: (p.my - orgCss[1]) / cellCss };
+    }
+    return;
+  }
   const i = cellAt(e);
   light = [(e.clientX - orgCss[0]) / cellCss, (e.clientY - orgCss[1]) / cellCss];
+  if (view && e.button === 0) pan = { id: e.pointerId, x: e.clientX, y: e.clientY, cell: cellCss, ox: orgCss[0], oy: orgCss[1], on: false };
   if (i < 0) return;
   if (e.button === 2) { toggleFlag(i); return; }
   if (e.button !== 0) return;
@@ -350,12 +423,39 @@ function onDown(e) {
     timer: setTimeout(() => { if (press) { press.done = true; toggleFlag(press.i); } }, 380) };
 }
 function onMove(e) {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pinch) {
+    if (touches.size !== 2) return;
+    const p = spread(), cell = Math.min(ZOOM_MAX, pinch.cell * p.d / pinch.d);
+    setOrg(cell, p.mx - pinch.ax * cell, p.my - pinch.ay * cell);
+    return;
+  }
   const lx = (e.clientX - orgCss[0]) / cellCss, ly = (e.clientY - orgCss[1]) / cellCss;
-  if (e.pointerType === 'mouse') hover = [lx, ly];
+  if (e.pointerType === 'mouse') hover = inField(e.clientX, e.clientY) ? [lx, ly] : [-10, -10];
   if (e.pointerType === 'mouse' || press) light = [lx, ly];
-  if (press && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) { clearTimeout(press.timer); press = null; }
+  if (pan && e.pointerId === pan.id) {
+    if (!pan.on && Math.hypot(e.clientX - pan.x, e.clientY - pan.y) > 10) { pan.on = true; cancelPress(); }
+    if (pan.on) { setOrg(pan.cell, pan.ox + e.clientX - pan.x, pan.oy + e.clientY - pan.y); return; }
+  }
+  if (press && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) cancelPress();
+}
+// A pinch that ends near fit turns zoom off; otherwise its size becomes the zoom size.
+function endPinch() {
+  pinch = null;
+  if (view && view.cell > fitCell * 1.15) { zoomOn = true; zoomCell = Math.round(view.cell); view.cell = zoomCell; }
+  else { zoomOn = false; view = null; }
+  store.set('scoop-zoom', zoomOn); store.set('scoop-zoom-cell', zoomCell);
+  place(true);
+  // A finger still down carries on as a drag.
+  if (touches.size === 1 && view) {
+    const [[id, [x, y]]] = touches;
+    pan = { id, x, y, cell: goal[0], ox: goal[1], oy: goal[2], on: true };
+  }
 }
 function onUp(e) {
+  touches.delete(e.pointerId);
+  if (pinch) { if (touches.size < 2) endPinch(); return; }
+  if (pan && e.pointerId === pan.id) pan = null;
   if (!press || e.pointerId !== press.id) return;
   clearTimeout(press.timer);
   const p = press; press = null;
@@ -365,12 +465,29 @@ function onUp(e) {
 addEventListener('pointerdown', onDown);
 addEventListener('pointermove', onMove);
 addEventListener('pointerup', onUp);
-addEventListener('pointercancel', () => { if (press) clearTimeout(press.timer); press = null; });
+addEventListener('pointercancel', e => {
+  touches.delete(e.pointerId);
+  if (pinch && touches.size < 2) endPinch();
+  if (pan && e.pointerId === pan.id) pan = null;
+  cancelPress();
+});
 addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hover = [-10, -10]; });
+// Desktop: a trackpad pinch (ctrl + wheel) zooms, a plain wheel pans a zoomed board.
+addEventListener('wheel', e => {
+  if (!e.target.classList.contains('view') || !zoomable) return;
+  e.preventDefault();
+  if (e.ctrlKey) {
+    const cell = Math.min(ZOOM_MAX, cellCss * Math.exp(-e.deltaY * 0.01));
+    const ax = (e.clientX - orgCss[0]) / cellCss, ay = (e.clientY - orgCss[1]) / cellCss;
+    setOrg(cell, e.clientX - ax * cell, e.clientY - ay * cell);
+    clearTimeout(wheelTimer); wheelTimer = setTimeout(endPinch, 250);
+  } else if (view) setOrg(cellCss, orgCss[0] - e.deltaX, orgCss[1] - e.deltaY);
+}, { passive: false });
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('keydown', e => {
   if (e.key === 'r' || e.key === 'R') newGame();
   else if (e.key === 'f' || e.key === 'F') setFlagMode(!flagMode);
+  else if (e.key === 'z' || e.key === 'Z') setZoom(!view);
   else if (e.key === ' ' && hover[0] >= 0) {
     e.preventDefault();
     const x = Math.floor(hover[0]), y = Math.floor(hover[1]);
@@ -380,6 +497,7 @@ addEventListener('keydown', e => {
 function setFlagMode(on) { flagMode = on; $('flagBtn').setAttribute('aria-pressed', String(on)); }
 for (const b of document.querySelectorAll('[data-level]')) b.addEventListener('click', () => newGame(b.dataset.level));
 $('flagBtn').addEventListener('click', () => setFlagMode(!flagMode));
+$('zoomBtn').addEventListener('click', () => setZoom(!view));
 $('againBtn').addEventListener('click', () => newGame());
 $('shareBtn').addEventListener('click', share);
 $('soundBtn').addEventListener('click', () => {
@@ -485,7 +603,13 @@ function buzz(p) {
 // gust rings, the rolling stink wave and the win wave. Nothing is pre-rendered, so every animation is
 // a function of time and the per-cell timestamps the rules write.
 const BOARD_WGSL = /* wgsl */`
-@group(0) @binding(0) var<uniform> U: array<vec4f, 13>;
+@group(0) @binding(0) var<uniform> U: array<vec4f, 14>;
+// U[13] is the field in device pixels. A zoomed board runs past it under the HUD and is drawn dimmed there.
+fn inView(fc: vec2f) -> f32 {
+  let r = U[13];
+  let d = max(max(r.x - fc.x, fc.x - r.z), max(r.y - fc.y, fc.y - r.w));
+  return mix(1.0, 0.22, smoothstep(-1.0, 1.0, d));
+}
 @group(0) @binding(1) var<storage, read> cells: array<vec4f>;
 @group(0) @binding(2) var glyphs: texture_2d<f32>;
 @group(0) @binding(3) var samp: sampler;
@@ -749,7 +873,7 @@ fn tile(p: vec2f, aa: f32) -> vec3f {
   if (endK == 1.0 && t > endT) { col += vec3f(0.25, 0.3, 0.0) * exp(-(t - endT) * 3.5); }
   let v = uv - vec2f(0.5);
   col *= 1.0 - dot(v, v) * 0.8;
-  return vec4f(col, 1.0);
+  return vec4f(col * inView(fc.xy), 1.0);
 }`;
 
 // Particles: a ring buffer of 32768. Each record is position and velocity in cell units, age, life,
@@ -785,7 +909,13 @@ struct P { pos: vec2f, vel: vec2f, life: f32, maxLife: f32, size: f32, kind: f32
 const SPRITE_WGSL = /* wgsl */`
 struct P { pos: vec2f, vel: vec2f, life: f32, maxLife: f32, size: f32, kind: f32, col: vec4f };
 @group(0) @binding(0) var<storage, read> ps: array<P>;
-@group(0) @binding(1) var<uniform> U: array<vec4f, 13>;
+@group(0) @binding(1) var<uniform> U: array<vec4f, 14>;
+// U[13] is the field in device pixels. A zoomed board runs past it under the HUD and is drawn dimmed there.
+fn inView(fc: vec2f) -> f32 {
+  let r = U[13];
+  let d = max(max(r.x - fc.x, fc.x - r.z), max(r.y - fc.y, fc.y - r.w));
+  return mix(1.0, 0.22, smoothstep(-1.0, 1.0, d));
+}
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) col: vec4f, @location(2) @interpolate(flat) kind: f32 };
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VO {
   var o: VO;
@@ -823,7 +953,8 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
   return o;
 }
 // Premultiplied output: alpha 0 adds light (sparks, bubbles, dust); alpha > 0 covers (smoke, debris).
-@fragment fn fs(in: VO) -> @location(0) vec4f {
+@fragment fn fs(in: VO) -> @location(0) vec4f { return shade(in) * inView(in.pos.xy); }
+fn shade(in: VO) -> vec4f {
   let r2 = dot(in.uv, in.uv);
   let k = i32(in.kind + 0.5);
   if (k == 3) { return vec4f(in.col.rgb * in.col.a, in.col.a); }
@@ -854,7 +985,7 @@ async function initGPU() {
   const format = OFF ? 'rgba8unorm' : navigator.gpu.getPreferredCanvasFormat();
   let ctx = null;
   if (!OFF) { ctx = canvas.getContext('webgpu'); ctx.configure({ device, format, alphaMode: 'opaque' }); }
-  const ubuf = device.createBuffer({ size: 13 * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const ubuf = device.createBuffer({ size: 14 * 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const sbuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const pbuf = device.createBuffer({ size: PN * PS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   let cbuf = null, cbufN = 0, atlas = null, atlasSlot = 0, boardBG = null, offTex = null, readBuf = null, reading = false;
@@ -1003,6 +1134,10 @@ function draw2d(t) {
   const cv = $('c2'), g = cv.getContext('2d');
   g.fillStyle = '#0c1a0a'; g.fillRect(0, 0, cv.width, cv.height);
   paintBoard(g, orgCss[0] * dpr, orgCss[1] * dpr, cellCss * dpr, dpr, t);
+  if (dimmed()) {
+    g.fillStyle = 'rgba(0, 0, 0, 0.72)'; g.beginPath(); g.rect(0, 0, cv.width, cv.height);
+    g.rect(fr.x * dpr, fr.y * dpr, fr.w * dpr, fr.h * dpr); g.fill('evenodd');
+  }
 }
 // The board at cell size s from (ox, oy); u is one CSS pixel. The share card draws it too.
 function paintBoard(g, ox, oy, s, u, t) {
@@ -1068,11 +1203,12 @@ function saveShare() {
 }
 
 /* ---------- frame loop ---------- */
-const U = new Float32Array(13 * 4);
+const U = new Float32Array(14 * 4);
 let cellData = new Float32Array(0), lastT = now(), lit = null;
 function frame() {
   const t = now(), dt = Math.min(t - lastT, 1 / 30); lastT = t;
   tickClock();
+  stepView(dt);
   if (gpu) {
     // The light follows the pointer, and drifts round the board when there is none.
     const idle = [C / 2 + Math.cos(t * 0.23) * C * 0.42, R / 2 + Math.sin(t * 0.31) * R * 0.42];
@@ -1090,6 +1226,7 @@ function frame() {
     U.set([endT, endKind, boom[0], boom[1]], 12);
     pings.forEach((p, k) => U.set(p, 16 + k * 4));
     U.set([flagMode ? 1 : 0, dpr, Math.max(C, R) * 0.32, 0], 48);
+    U.set(dimmed() ? [fr.x * dpr, fr.y * dpr, (fr.x + fr.w) * dpr, (fr.y + fr.h) * dpr] : [-1e6, -1e6, 1e6, 1e6], 52);
     if (cellData.length !== N * 4) cellData = new Float32Array(N * 4);
     for (let i = 0; i < N; i++) {
       const o = i * 4;
@@ -1110,7 +1247,7 @@ if (DEBUG) {
       M = list.length; setCounts(); status = 'play'; startT = now(); hud();
     },
     reveal: (x, y) => reveal(y * C + x), flag: (x, y) => toggleFlag(y * C + x), chord: (x, y) => chord(y * C + x),
-    newGame, layout: () => ({ cellCss, orgCss, dpr }),
+    newGame, layout: () => ({ cellCss, orgCss, dpr, fitCell, zoomable, view, field: fr }), zoom: setZoom,
   };
 }
 

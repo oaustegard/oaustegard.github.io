@@ -18,9 +18,12 @@ Live: <https://austegard.com/games/scoop/>
 | tap a number | if its bags match the number, sweep the rest of its neighbours |
 | BAG button or F | taps bag instead of sweep |
 | R | new lawn |
+| ⊕ button, Z, or pinch | zoom in on the medium or large board when its cells come out under 30 px; drag pans |
 
 Three lawns: 9×9 with 10 heaps, 16×16 with 40, and 30×16 with 99, which stands up as 16×30 on a
-portrait screen. The first patch you sweep and its eight neighbours are always clean. Best times
+portrait screen. The first patch you sweep and its eight neighbours are always clean. On a phone the two bigger boards fit only with small cells, so a ⊕ button appears for them: it zooms the
+board to tappable cells inside the field, a drag pans it, and a pinch sets the size, which is kept for
+later games. The end of a game zooms back out to show the whole board. Best times
 are kept per size in this browser.
 
 ## How it is built
