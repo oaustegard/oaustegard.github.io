@@ -45,6 +45,14 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   (the server Bluesky stores the account on) and writes `post-search.bin`, about 4 MB, to the branch
   `bsky-post-search-data`, which the page reads from `raw.githubusercontent.com`. Posts written since the
   snapshot are fetched by the page straight from that server.
+- **Links.** The text that is indexed and encoded has its links normalised; the page shows them as written.
+  Hashtag and mention links (the Mastodon archive's `mastodon.social/tags/ChatGPT`, `mastodon.social/@user`)
+  become `#ChatGPT` and `@user`; links to the platforms themselves (twitter.com, t.co, x.com, mastodon.social,
+  bsky.app and their media hosts) are dropped, since they say where a post was written and the source filter
+  covers that; any other link becomes its domain (`nytimes.com`). Left whole, they made "mastodon" and
+  "twitter" the leading topics of their eras. `normalize_links` in `build.py` and `normalizeLinks` in
+  `search.js` must agree; the snapshot's `text_version` makes a build re-encode and re-tag every post when
+  they change.
 - **SparseUp terms.** For each post the file holds its
   [SparseUp v2](https://huggingface.co/Linkup-Platform/linkup-sparseup-embed-v2) vector: up to 128 of the
   vocabulary terms the model weights most for the post, some of them words the post never uses. SparseUp is a

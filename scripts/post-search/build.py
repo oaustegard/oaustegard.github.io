@@ -125,8 +125,35 @@ def classify(recs):
     return src
 
 
+# Links in the indexed text (what SparseUp encodes, GLiNER tags and the page's BM25 indexes; the displayed text
+# keeps them). Hashtag and mention links become the tag or handle, platform links (where a post was written, not
+# what it is about) go, and any other link shrinks to its domain. Left whole, the Mastodon archive's tag links and
+# the old tweets' photo links made "mastodon" and "twitter" the leading topics of their eras. search.js's
+# normalizeLinks must match this exactly; TEXT_VERSION invalidates cached vectors and tags when it changes.
+TEXT_VERSION = 2
+TLDS = r"(?:com|org|net|io|ly|social|app|co|no|be|gl|me|us|uk|ai|dev|edu|gov|tv|fm|news|blog|info|de|se|dk|fr)"
+LINK = re.compile(r"(?:https?://)?((?:[\w-]+\.)+" + TLDS + r")\b(/\S*)?", re.I)
+PLATFORM = {"twitter.com", "x.com", "t.co", "mastodon.social", "files.mastodon.social", "bsky.app", "bsky.social",
+            "fedi.simonwillison.net", "pbs.twimg.com", "instagram.com"}
+
+
+def normalize_links(text):
+    def one(m):
+        domain, path = m.group(1).lower(), m.group(2) or ""
+        if domain.startswith("www."):
+            domain = domain[4:]
+        tag = re.match(r"/tags/([\w]+)", path)
+        if tag:
+            return "#" + tag.group(1)
+        who = re.match(r"/@(\w+)", path)
+        if who:
+            return "@" + who.group(1)
+        return "" if domain in PLATFORM else domain
+    return re.sub(r"[ \t]{2,}", " ", LINK.sub(one, text))
+
+
 def index_text(text, extra):
-    return (PREFIX.sub("", text) + ("\n" + extra if extra else "")).strip()
+    return normalize_links((PREFIX.sub("", text) + ("\n" + extra if extra else "")).strip()).strip()
 
 
 def read_snapshot(path):
@@ -147,7 +174,8 @@ def read_snapshot(path):
     ids = np.frombuffer(v, np.uint16, tot, 4 * (n + 1))
     vals = np.frombuffer(v, np.uint8, tot, 4 * (n + 1) + 2 * tot)
     scale = np.frombuffer(v, np.float32, n, 4 * (n + 1) + 3 * tot)
-    same_model, same_ner = h.get("model_rev") == MODEL_REV, h.get("ner") == NER_KEY
+    same_text = h.get("text_version") == TEXT_VERSION
+    same_model, same_ner = same_text and h.get("model_rev") == MODEL_REV, same_text and h.get("ner") == NER_KEY
     return {p[7]: ((ids[off[i]:off[i + 1]].copy(), vals[off[i]:off[i + 1]].copy(), float(scale[i])) if same_model else None,
                    p[8] if same_ner and len(p) > 8 else None) for i, p in enumerate(posts)}, h
 
@@ -335,7 +363,7 @@ def main():
                                                    ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)}
     built = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     header = {"did": did, "n": len(rows), "built": built, "topk": TOPK, "model": MODEL_ID, "model_rev": MODEL_REV,
-              "ner": NER_KEY, "labels": NER_LABELS, "lsa_dims": LSA_DIMS,
+              "ner": NER_KEY, "labels": NER_LABELS, "lsa_dims": LSA_DIMS, "text_version": TEXT_VERSION,
               "label_vecs": {"key": lv_key, "vecs": {lab: [[i, round(w, 5)] for i, w in v.items()] for lab, v in label_vecs.items()}},
               "max_rkey": max(r[0] for r in rows), "sections": {}}
     o = 0

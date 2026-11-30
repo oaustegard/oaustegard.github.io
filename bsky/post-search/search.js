@@ -9,7 +9,7 @@
 import { Timeline } from "./timeline.js";
 import { Topics, denseRows } from "./topics.js";
 
-const BUILD = "2026-11-30-12";
+const BUILD = "2026-11-30-13";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -69,6 +69,25 @@ async function parseVecs(gz, n) {
 // ---------- posts newer than the snapshot, from the PDS ----------
 
 const PREFIX = /^(🐦|🐘) Archive(?: \(reply to (\S+)\))?:\s*/u;
+
+// Links in the indexed text, exactly as scripts/post-search/build.py's normalize_links (the vectors and tags were
+// made from that text): tag and mention links become #tag and @handle, platform links go, others shrink to their
+// domain. The displayed text keeps the links.
+const TLDS = "(?:com|org|net|io|ly|social|app|co|no|be|gl|me|us|uk|ai|dev|edu|gov|tv|fm|news|blog|info|de|se|dk|fr)";
+const LINK = new RegExp("(?:https?://)?((?:[\\p{L}\\p{N}_-]+\\.)+" + TLDS + ")(?![\\p{L}\\p{N}_])(/\\S*)?", "giu");
+const PLATFORM = new Set(["twitter.com", "x.com", "t.co", "mastodon.social", "files.mastodon.social", "bsky.app", "bsky.social",
+  "fedi.simonwillison.net", "pbs.twimg.com", "instagram.com"]);
+function normalizeLinks(text) {
+  return text.replace(LINK, (_, dom, path = "") => {
+    let domain = dom.toLowerCase();
+    if (domain.startsWith("www.")) domain = domain.slice(4);
+    const tag = /^\/tags\/([\p{L}\p{N}_]+)/u.exec(path);
+    if (tag) return "#" + tag[1];
+    const who = /^\/@([\p{L}\p{N}_]+)/u.exec(path);
+    if (who) return "@" + who[1];
+    return PLATFORM.has(domain) ? "" : domain;
+  }).replace(/[ \t]{2,}/g, " ");
+}
 const rkeyOf = (uri) => uri.split("/").pop();
 
 async function pdsOf(did) {
@@ -839,7 +858,7 @@ async function main() {
   const srcOf = new Map(snap.posts.map((r) => [r[0], r[3]]));
   const add = (row, extra = "") => {
     idx.rows.push(row);
-    const t = (row[2].replace(PREFIX, "") + (extra ? "\n" + extra : "")).trim();
+    const t = normalizeLinks((row[2].replace(PREFIX, "") + (extra ? "\n" + extra : "")).trim()).trim();
     idx.indexText.push(t);
     idx.bm.add(t + (row[6]?.title ? " " + row[6].title : ""));
   };
