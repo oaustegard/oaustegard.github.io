@@ -11,7 +11,8 @@
 <meta property="og:url" content="https://austegard.com/bsky/post-search/">
 <style>
   :root { color-scheme: light dark; --fg:#151515; --dim:#686660; --bg:#fbfbf9; --line:#d8d6d0;
-          --card:#fff; --soft:#f2f1ec; --accent:#2d5b8a; --ok:#1a7f4b; --warn:#9a5b00; --bad:#b3261e; --mark:#fff1a8; }
+          --card:#fff; --soft:#f2f1ec; --accent:#2d5b8a; --ok:#1a7f4b; --warn:#9a5b00; --bad:#b3261e; --mark:#fff1a8;
+          --tw:#4cb3f4; --ma:#8a63f2; --bs:#0a5bd6; --exp:#7c3aed; }
   @media (prefers-color-scheme: dark) {
     :root { --fg:#e8e6e1; --dim:#9a978f; --bg:#16171a; --line:#33353a; --card:#1d1f23;
             --soft:#23252a; --accent:#8db6e0; --ok:#4fbf87; --warn:#e0a54a; --bad:#f2836b; --mark:#5a4b12; }
@@ -43,20 +44,43 @@
   .pmeta a.date { color:var(--dim); }
   .ptext { white-space:pre-wrap; margin:.2rem 0; }
   .badge { font-size:.68rem; padding:.05rem .4rem; border:1px solid var(--line); border-radius:3px; }
-  .src-twitter { border-color:#1d9bf0; } .src-mastodon { border-color:#6364ff; } .src-bluesky { border-color:#0a7aff; }
+  .src-twitter, .src-mastodon, .src-bluesky { color:#fff; border-color:transparent; }
+  .src-twitter { background:var(--tw); } .src-mastodon { background:var(--ma); } .src-bluesky { background:var(--bs); }
+  #timeline { margin:.7rem 0 .2rem; user-select:none; }
+  .tl-plot { position:relative; height:70px; cursor:crosshair; border-bottom:1px solid var(--line); touch-action:none; }
+  .tl-plot canvas { width:100%; height:100%; display:block; }
+  .tl-sel { position:absolute; top:0; bottom:0; background:color-mix(in srgb, var(--accent) 10%, transparent); pointer-events:none; display:none; }
+  #timeline.narrowed .tl-sel { display:block; }
+  .tl-tip { position:absolute; top:-1.4rem; font:.7rem ui-monospace, Menlo, monospace; background:var(--card); border:1px solid var(--line);
+            border-radius:3px; padding:0 .35rem; white-space:nowrap; pointer-events:none; }
+  .tl-sliders { position:relative; height:1.1rem; }
+  .tl-sliders input { position:absolute; left:0; width:100%; margin:0; pointer-events:none; background:none; -webkit-appearance:none; appearance:none; height:1.1rem; }
+  .tl-sliders input::-webkit-slider-thumb { pointer-events:auto; -webkit-appearance:none; width:12px; height:16px; border-radius:3px; background:var(--accent); cursor:ew-resize; }
+  .tl-sliders input::-moz-range-thumb { pointer-events:auto; width:12px; height:16px; border-radius:3px; background:var(--accent); border:0; cursor:ew-resize; }
+  .tl-labels { display:flex; justify-content:space-between; font:.7rem ui-monospace, Menlo, monospace; color:var(--dim); }
+  .legend { display:flex; gap:.8rem; font:.7rem ui-monospace, Menlo, monospace; color:var(--dim); margin-top:.15rem; }
+  .legend i { display:inline-block; width:.7rem; height:.7rem; border-radius:2px; vertical-align:-.05rem; margin-right:.25rem; }
+  .prog { height:3px; background:var(--soft); border-radius:2px; overflow:hidden; margin:.2rem 0; }
+  #prog { height:100%; width:0; background:var(--exp); transition:width .2s; }
+  #gpu { font-size:.72rem; color:var(--ok); }
   .arms { letter-spacing:.1em; }
   mark { background:var(--mark); color:inherit; padding:0 .05em; border-radius:2px; }
   .chips { display:flex; gap:.3rem; flex-wrap:wrap; margin-top:.25rem; font-size:.68rem; }
   .chips span { padding:.02rem .35rem; border-radius:3px; background:var(--soft); }
-  .chips span.exp { font-style:italic; color:var(--dim); }
+  .chips span.lit { background:var(--mark); }
+  .chips span.exp { font-style:italic; color:var(--exp); background:color-mix(in srgb, var(--exp) 10%, transparent); }
   #more { margin:1rem 0; }
   #ents, #efilters, .ents { display:flex; gap:.3rem; flex-wrap:wrap; align-items:center; margin:.3rem 0; }
   #ents .lab { font-size:.72rem; color:var(--dim); font-family:ui-monospace, Menlo, monospace; margin-right:.2rem; }
   button.ent { font-size:.7rem; padding:.05rem .4rem; border-radius:10px; border-width:1px; }
   button.ent small { color:var(--dim); }
   button.ent.on { background:var(--soft); font-weight:600; }
-  .l0 { border-color:#c2410c; } .l1 { border-color:#2563eb; } .l2 { border-color:#7c3aed; } .l3 { border-color:#0d9488; }
-  .l4 { border-color:#4d7c0f; } .l5 { border-color:#b45309; } .l6 { border-color:#be185d; } .l7 { border-color:#64748b; }
+  /* entity types: people warm, organizations blue, AI models violet, software teal, languages green,
+     products amber, places rose, events slate */
+  .l0 { --c:#e8590c; } .l1 { --c:#1c7ed6; } .l2 { --c:#9c36b5; } .l3 { --c:#0ca678; }
+  .l4 { --c:#2f9e44; } .l5 { --c:#f08c00; } .l6 { --c:#d6336c; } .l7 { --c:#5c6b7a; }
+  button.ent { border-color:var(--c); background:color-mix(in srgb, var(--c) 9%, var(--card)); }
+  button.ent.on { background:color-mix(in srgb, var(--c) 22%, var(--card)); }
   details.box { border:1px solid var(--line); border-radius:6px; padding:.45rem .8rem; margin:1.2rem 0; font-size:.85rem; }
   details.box summary { cursor:pointer; color:var(--dim); }
   footer { font-size:.8rem; color:var(--dim); border-top:1px solid var(--line); padding-top:.8rem; margin-top:1.5rem; }
@@ -75,8 +99,11 @@
     <label>Sort <select id="sort"><option value="rel">relevance</option><option value="new">newest</option><option value="old">oldest</option></select></label>
     <label>From <select id="src"><option value="all">everywhere</option><option value="bluesky">Bluesky</option><option value="mastodon">Mastodon</option><option value="twitter">Twitter</option></select></label>
   </div>
-  <div id="status">Loading…</div>
+  <div class="prog"><div id="prog"></div></div>
+  <div><span id="status">Loading…</span> <span id="gpu"></span></div>
   <div id="counts"></div>
+  <div id="timeline"></div>
+  <div class="legend"><span><i style="background:var(--tw)"></i>Twitter</span><span><i style="background:var(--ma)"></i>Mastodon</span><span><i style="background:var(--bs)"></i>Bluesky</span></div>
   <div id="efilters"></div>
   <div id="summary"></div>
   <div id="ents"></div>
@@ -93,6 +120,8 @@
     into weighted terms, scores every post's vector, and combines the two rankings. A badge on each post says
     whether BM25, SparseUp or both found it, and the grey terms under the post are the ones that matched, in italics when SparseUp added them.
     Browsers without WebGPU keep the checkbox switched off.</p>
+    <p><b>Timeline.</b> The bars count the matching posts per month, coloured by where they were first posted. Drag across them, or
+    move the two handles, to keep only a date range; double-click to clear it. It draws with WebGPU where the browser has it.</p>
     <p><b>Entities.</b> The morning build also tags each post's people, organizations, AI models, software, programming languages,
     products, places and events with <a href="https://huggingface.co/knowledgator/gliner-bi-base-v2.0">GLiNER</a>. Click one to show only
     the posts that mention it; with no words in the box they are listed by date, so sorting oldest first shows when a name first appears.

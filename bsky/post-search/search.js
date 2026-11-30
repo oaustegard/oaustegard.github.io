@@ -6,7 +6,9 @@
 // from the snapshot, and fuses that ranking with BM25 by reciprocal rank. Posts newer than the snapshot come
 // straight from the PDS; they get BM25 at once and SparseUp vectors once the model is loaded.
 
-const BUILD = "2026-11-30-4";
+import { Timeline } from "./timeline.js";
+
+const BUILD = "2026-11-30-5";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -243,13 +245,19 @@ async function ensureModel() {
     if (!navigator.gpu) throw new Error("This browser has no WebGPU, which the hybrid encoder needs.");
     const tl = performance.now();
     let got = 0, fromCache = true;
-    const tick = () => setToggle("loading", `${(got / 1e6).toFixed(0)} MB${fromCache ? "" : " downloaded"}`);
+    const tick = () => {
+      setToggle("loading", `${(got / 1e6).toFixed(0)} of 151 MB${fromCache ? " (cached)" : ""}`);
+      $("prog").style.width = `${Math.min(100, got / 1.51e6)}%`;
+    };
     const timer = setInterval(tick, 250);
     try {
       const { loadSparseUp } = await import("./sparseup/sparseup.js");
       const model = await loadSparseUp(PACK, { maxSeqs: 16, maxTokens: 512, fetch: (u) => cachedFetch(u, (n, c) => { got += n; if (!c) fromCache = false; }) });
       await ensureSparse();
       R.log("model ready", { ms: Math.round(performance.now() - tl), mb: Math.round(got / 1e6), fromCache, adapter: model.info.adapter });
+      const a = model.info.adapter ?? {};
+      $("gpu").textContent = `SparseUp on ${[a.vendor, a.architecture].filter(Boolean).join(" ") || "WebGPU"}`;
+      $("prog").style.width = "0";
       sp = model;
       // Posts newer than the snapshot get their vectors in the background; search again once they have them.
       encodeFresh(model).then((n) => { if (n) { R.log("fresh encoded", { n }); if ($("hybrid").checked) search(); } })
@@ -409,10 +417,45 @@ function rank(sc, keep) {
   return ids.sort((a, b) => sc[b] - sc[a]);
 }
 
-function filters() {
+function filters() {   // source and entity filters; the date range is applied after the timeline is counted
   const src = $("src").value;
   const sets = efilt.map((k) => ents.get(k)?.docs ?? new Set());
   return (d) => (src === "all" || idx.rows[d][3] === src) && sets.every((s) => s.has(d));
+}
+
+// ---------- timeline ----------
+
+const SOURCES = ["twitter", "mastodon", "bluesky"];
+const SRC_COLOR = { twitter: "#4cb3f4", mastodon: "#8a63f2", bluesky: "#0a5bd6" };
+let tl = null, months = [], m0 = 0;
+const monthNo = (iso) => +iso.slice(0, 4) * 12 + (+iso.slice(5, 7) - 1);
+const monthOf = (d) => monthNo(idx.rows[d][1]) - m0;
+
+function initTimeline(p) {
+  const all = idx.rows.map((r) => monthNo(r[1])).filter((m) => m > 0);
+  m0 = Math.min(...all);
+  const m1 = Math.max(monthNo(new Date().toISOString()), ...all);
+  months = [];
+  for (let m = m0; m <= m1; m++) months.push(`${Math.floor(m / 12)}-${String(m % 12 + 1).padStart(2, "0")}`);
+  tl = globalThis.postSearchTimeline = new Timeline($("timeline"), { months, colors: SOURCES.map((s) => SRC_COLOR[s]), onRange: () => { shown = PAGE; search(); },
+    onBackend: (b) => { R.log("timeline", { backend: b }); if (!sp) $("gpu").textContent = b === "webgpu" ? "timeline drawn with WebGPU" : ""; } });
+  const at = (v) => { const i = months.indexOf(v?.length === 4 ? v + "-01" : v); return i < 0 ? null : i; };
+  const lo = at(p.get("from")), hiRaw = p.get("to"), hi = hiRaw?.length === 4 ? at(hiRaw + "-12") : at(hiRaw);
+  tl.setRange(lo ?? 0, hi ?? months.length - 1);
+}
+
+function inRange() {
+  if (!tl) return () => true;
+  const [lo, hi] = tl.range;
+  if (lo === 0 && hi === months.length - 1) return () => true;
+  return (d) => { const m = monthOf(d); return m >= lo && m <= hi; };
+}
+
+function countTimeline(docs) {   // the timeline always shows every match, so the range can be widened again
+  if (!tl) return;
+  const c = new Float32Array(months.length * SOURCES.length);
+  for (const d of docs) { const m = monthOf(d); if (m >= 0 && m < months.length) c[m * SOURCES.length + SOURCES.indexOf(idx.rows[d][3])]++; }
+  tl.setCounts(c);
 }
 
 async function search({ typing = false } = {}) {
@@ -423,8 +466,10 @@ async function search({ typing = false } = {}) {
   if (!q.trim()) {
     if (!efilt.length) { renderEmpty(); return; }
     const sort = $("sort").value;
-    const order = idx.rows.map((_, d) => d).filter(keep0)
+    let order = idx.rows.map((_, d) => d).filter(keep0)
       .sort((a, b) => (idx.rows[a][1] < idx.rows[b][1] ? -1 : 1) * (sort === "old" ? 1 : -1));
+    countTimeline(order);
+    order = order.filter(inRange());
     if (!typing) shown = PAGE;
     last = { order, info: { arm: sort === "old" ? "oldest first" : "newest first", terms: new Set() }, q };
     renderResults(order, last.info, performance.now() - ts);
@@ -444,7 +489,9 @@ async function search({ typing = false } = {}) {
   // Second ranking: the SparseUp encoder's query vector (Hybrid), else BM25 over the posts' SparseUp terms.
   let second = null;
   if (hybrid && pq.text) {
+    const te = performance.now();
     second = await sparseScores(pq.text);
+    info.encodeMs = performance.now() - te;
     if (my !== seq) return;
   } else if (sparse && vocab && pq.raw.length) second = termScores(pq.raw);
   if (second) {
@@ -454,12 +501,14 @@ async function search({ typing = false } = {}) {
     spRank.forEach((d, r) => fused.set(d, (fused.get(d) ?? 0) + 1 / (RRF_K + r + 1)));
     const inBm = new Set(bmRank.slice(0, ARM_DEPTH)), inSp = new Set(spRank);
     order = [...fused.keys()].sort((a, b) => fused.get(b) - fused.get(a));
-    info = { ...info, arm: hybrid ? "hybrid" : "BM25 · text + SparseUp terms", qv: second.qv, inBm, inSp, hybrid };
+    info = { ...info, arm: hybrid ? `hybrid (query encoded on the GPU in ${info.encodeMs.toFixed(0)} ms)` : "BM25 · text + SparseUp terms", qv: second.qv, inBm, inSp, hybrid };
     if (partial && order.length > bmRank.length) info.partial = false;
   }
   if (my !== seq) return;
   const sort = $("sort").value;
   if (sort !== "rel") order = [...order].sort((a, b) => (idx.rows[a][1] < idx.rows[b][1] ? -1 : 1) * (sort === "old" ? 1 : -1));
+  countTimeline(order);
+  order = order.filter(inRange());
   if (!typing) shown = PAGE;
   last = { order, info, q };
   renderResults(order, info, performance.now() - ts);
@@ -555,15 +604,19 @@ function renderResults(order, info, took) {
 }
 
 function renderEmpty() {
-  const md = new Date().toISOString().slice(5, 10), keep = filters();
-  const today = idx.rows.map((_, d) => d).filter((d) => keep(d) && idx.rows[d][1].slice(5, 10) === md && !idx.rows[d][1].startsWith(new Date().getFullYear()));
-  const recent = idx.rows.map((_, d) => d).filter(keep).sort((a, b) => (idx.rows[a][1] < idx.rows[b][1] ? 1 : -1)).slice(0, 20);
+  const md = new Date().toISOString().slice(5, 10), keep0 = filters(), within = inRange();
+  const base = idx.rows.map((_, d) => d).filter(keep0);
+  countTimeline(base);
+  const keep = (d) => within(d);
+  const narrowed = tl && (tl.range[0] > 0 || tl.range[1] < months.length - 1);
+  const today = narrowed ? [] : base.filter((d) => idx.rows[d][1].slice(5, 10) === md && !idx.rows[d][1].startsWith(new Date().getFullYear()));
+  const recent = base.filter(keep).sort((a, b) => (idx.rows[a][1] < idx.rows[b][1] ? 1 : -1)).slice(0, 20);
   const info = { terms: new Set() };
   $("summary").textContent = "";
   $("results").innerHTML = (today.length ? `<h2>On this day</h2>${today.map((d) => card(d, info)).join("")}` : "")
-    + `<h2>Newest</h2>${recent.map((d) => card(d, info)).join("")}`;
+    + `<h2>${narrowed ? `Newest from ${months[tl.range[0]]} to ${months[tl.range[1]]}` : "Newest"}</h2>${recent.map((d) => card(d, info)).join("")}`;
   $("more").hidden = true;
-  renderEntityPanel(idx.rows.map((_, d) => d));
+  renderEntityPanel(base.filter(keep));
 }
 
 // ---------- controls ----------
@@ -575,6 +628,8 @@ function syncUrl() {
   if ($("sort").value !== "rel") p.set("sort", $("sort").value);
   if ($("src").value !== "all") p.set("src", $("src").value);
   for (const k of efilt) p.append("e", k);
+  if (tl && tl.range[0] > 0) p.set("from", months[tl.range[0]]);
+  if (tl && tl.range[1] < months.length - 1) p.set("to", months[tl.range[1]]);
   for (const k of ["data", "log"]) { const v = new URLSearchParams(location.search).get(k); if (v) p.set(k, v); }
   history.replaceState(null, "", p.toString() ? "?" + p : location.pathname);
 }
@@ -643,6 +698,7 @@ async function main() {
   idx.bm.finish();
   indexEntities();
   efilt = p.getAll("e").map(entKey).filter((k) => ents.has(k));
+  initTimeline(p);
   const built = new Date(snap.header.built);
   status(`${idx.rows.length.toLocaleString()} posts, snapshot of ${built.toLocaleDateString()}`);
   if (p.get("q") || efilt.length) search();

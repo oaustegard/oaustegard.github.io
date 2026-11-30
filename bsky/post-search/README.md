@@ -32,6 +32,11 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   than the snapshot, and merges the two rankings by reciprocal rank fusion (k = 60, top 300 of each). Each result
   says whether BM25, SparseUp or both found it, and shows the terms that matched, in italics when SparseUp
   added them.
+- **Timeline.** `timeline.js` draws the current results per month, stacked by source (Twitter, Mastodon,
+  Bluesky in fixed colours that the source badges share). Dragging across it or moving its two handles keeps a
+  date range (`from=`/`to=` in the URL, `YYYY` or `YYYY-MM`); double-click clears it. The counts always cover
+  every match, so a range can be widened again. It renders with WebGPU (one instanced quad per bar segment,
+  heights easing between result sets) and with Canvas 2D where WebGPU is missing or its device is lost.
 - **Entities.** The build also runs [GLiNER](https://huggingface.co/knowledgator/gliner-bi-base-v2.0) (threshold 0.5)
   over each post not already tagged in the previous snapshot, for eight types: person, organization, AI model, software, programming language, product,
   location and event. The page groups them by name (case, a leading `@`/`#` and a trailing `'s` ignored) under
@@ -53,4 +58,4 @@ open the page with `?data=` pointing at the output, e.g. a `<dir>` under the ser
 ## Parameters
 
 `q` query · `hybrid=1` · `sort=rel|new|old` (default `rel`, relevance) · `src=all|bluesky|mastodon|twitter`
-(default `all`) · `e=<name>` entity filter, repeatable (all must match) · `data=<url>` a `PSN1` snapshot file to load instead of the published one.
+(default `all`) · `e=<name>` entity filter, repeatable (all must match) · `from=`/`to=` date range · `data=<url>` a `PSN1` snapshot file to load instead of the published one.
