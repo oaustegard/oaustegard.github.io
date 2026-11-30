@@ -15,15 +15,18 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   posts already in the previous snapshot (matched by record cid) are reused, so a daily run encodes only new posts, on the runner's
   CPU. The model's Hugging Face repo ships custom Python; `scripts/post-search/sparseup_ref.py` instead loads
   its weights into transformers' standard ModernBERT class and applies the sparse head itself.
-- **File format.** `b"PSN1"`, a u32 header length, a JSON header, then two gzip sections: `posts` (one JSON
+- **File format.** `b"PSN1"`, a u32 header length, a JSON header, then three gzip sections: `posts` (one JSON
   row per post, with its entities) and `vecs` (per post: u16 term ids, u8 weights and a per-post f32 scale that multiplies them). Term ids are the model's
-  vocabulary ids after its built-in fold, which maps case and spacing variants of a word to one id. Posts and
+  vocabulary ids after its built-in fold, which maps case and spacing variants of a word to one id. `vocab`
+  maps each lowercased word to the term ids the posts use. Posts and
   vectors share one file so a cached copy of one can never be paired with a newer copy of the other.
 - **Page.** `search.js` builds a BM25 index in the tab (Harman S-stemmer, a short stop list, k1 1.2, b 0.75)
   and adds posts written since the snapshot straight from the PDS. Search runs as you type: every word must
   match, the word still being typed is a prefix, `"phrases"` must match exactly and `-word` excludes.
-  `?q=` links answer with BM25 at once.
-- **Hybrid.** The checkbox (or `?hybrid=1`) needs WebGPU and is disabled without it. It downloads SparseUp v2
+  A second BM25 runs over the posts' SparseUp terms, with each term's weight as its frequency: query words
+  are looked up in the snapshot's `vocab` section, so posts are found by their expansions without loading
+  the model. The two rankings are merged by reciprocal rank fusion; `?q=` links answer at once.
+- **Hybrid.** The checkbox (or `?hybrid=1`) needs WebGPU and is disabled without it. It replaces the SparseUp-terms ranking with the real query encoder: it downloads SparseUp v2
   quantized to int8 and compiled to WebGPU shaders (151 MB, from `model-packs.austegard.workers.dev`, kept in
   Cache Storage), encodes the query on the GPU, scores it against the snapshot vectors, encodes any posts newer
   than the snapshot, and merges the two rankings by reciprocal rank fusion (k = 60, top 300 of each). Each result

@@ -13,6 +13,7 @@ The file is one self-describing blob, so a CDN can never pair parts of two build
             entities = [[text, labelIndex]] from GLiNER (header "labels" names the indexes)
     vecs    gzip(u32 offsets[n+1] | u16 ids[total] | u8 vals[total] | f32 scale[n])
             doc i's terms are ids[off[i]:off[i+1]], weight = vals * scale[i]; folded SparseUp ids
+    vocab   gzip(JSON {word: [term ids]}) for the ids the documents use (query lookup without the model)
 Text indexed and encoded = the post text without the archive prefix, plus image alt text and the
 link card's title and description.
 """
@@ -166,6 +167,26 @@ def tag(rows, texts, todo):
     print(f"tagged {len(todo)} in {time.time() - t1:.0f}s", flush=True)
 
 
+def vocab_section(rows_vec, hf_dir):
+    """{word: [term ids]} for every term id the documents use, so the page can look query words up among the
+    documents' SparseUp terms without the model. Word = the token lowercased, without its word-start marker."""
+    if hf_dir:
+        path = Path(hf_dir) / "tokenizer.json"
+    else:
+        from huggingface_hub import hf_hub_download
+        path = Path(hf_hub_download(MODEL_ID, "tokenizer.json", revision=MODEL_REV))
+    tj = json.loads(path.read_text())
+    tok = {i: s for s, i in tj["model"]["vocab"].items()}
+    tok.update({a["id"]: a["content"] for a in tj.get("added_tokens", [])})
+    used = sorted({int(i) for x in rows_vec for i in x[0]})
+    out = {}
+    for i in used:
+        w = tok.get(i, "").replace("Ġ", " ").strip().lower()
+        if w:
+            out.setdefault(w, []).append(i)
+    return out
+
+
 def quantize(vec):
     nz = np.nonzero(vec)[0]
     if len(nz) > TOPK:
@@ -230,7 +251,8 @@ def main():
             + np.concatenate([x[1] for x in rows_vec]).tobytes()
             + np.array([x[2] for x in rows_vec], "<f4").tobytes())
     sections = {"posts": gzip.compress(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0),
-                "vecs": gzip.compress(vecs, 9, mtime=0)}
+                "vecs": gzip.compress(vecs, 9, mtime=0),
+                "vocab": gzip.compress(json.dumps(vocab_section(rows_vec, hf_dir), ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)}
     built = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     header = {"did": did, "n": len(rows), "built": built, "topk": TOPK, "model": MODEL_ID, "model_rev": MODEL_REV,
               "ner": NER_KEY, "labels": NER_LABELS,

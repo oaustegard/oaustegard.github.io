@@ -6,7 +6,7 @@
 // from the snapshot, and fuses that ranking with BM25 by reciprocal rank. Posts newer than the snapshot come
 // straight from the PDS; they get BM25 at once and SparseUp vectors once the model is loaded.
 
-const BUILD = "2026-11-30-3";
+const BUILD = "2026-11-30-4";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -49,7 +49,8 @@ async function loadSnapshot() {
   const sec = (name) => { const [o, n] = header.sections[name]; return b.subarray(8 + hl + o, 8 + hl + o + n); };
   const posts = JSON.parse(new TextDecoder().decode(await gunzip(sec("posts"))));
   R.log("snapshot", { n: posts.length, built: header.built, bytes: buf.byteLength, from, ms: ms() });
-  return { header, posts, vecsGz: sec("vecs") };
+  const vocab = header.sections.vocab ? JSON.parse(new TextDecoder().decode(await gunzip(sec("vocab")))) : null;
+  return { header, posts, vecsGz: sec("vecs"), vocab };
 }
 
 async function parseVecs(gz, n) {
@@ -175,16 +176,17 @@ function parseQuery(q, typing) {
   q = q.replace(/(^|\s)-([\p{L}\p{N}]+)/gu, (_, s, w) => { neg.push(stem(w.toLowerCase())); return s; });
   const ws = words(q);
   const open = typing && ws.length && /[\p{L}\p{N}]$/u.test(q);   // still typing the last word: treat it as a prefix
-  const groups = [];
+  const groups = [], raw = [];
   ws.forEach((w, i) => {
     const t = stem(w);
     if (open && i === ws.length - 1 && w.length >= 2) {
       const ex = idx.bm.prefixTerms(w);
       if (!ex.includes(t)) ex.unshift(t);
       groups.push(ex);
-    } else if (!STOP.has(w) && (w.length > 1 || /\d/.test(w))) groups.push([t]);
+      raw.push(vocab ? [w, ...vocabPrefix(w)] : [w]);
+    } else if (!STOP.has(w) && (w.length > 1 || /\d/.test(w))) { groups.push([t]); raw.push(t === w ? [w] : [w, t]); }
   });
-  return { groups, phrases, neg, text: q.trim() };
+  return { groups, raw, phrases, neg, text: q.trim() };
 }
 
 // ---------- hybrid (SparseUp) ----------
@@ -225,8 +227,13 @@ function buildSparseIndex(v, n) {
   for (let i = 0; i < ids.length; i++) start[ids[i] + 1]++;
   for (let i = 1; i < start.length; i++) start[i] += start[i - 1];
   const fill = start.slice(0, -1), doc = new Uint32Array(ids.length), w = new Float32Array(ids.length);
-  for (let d = 0; d < n; d++) for (let j = off[d]; j < off[d + 1]; j++) { const p = fill[ids[j]]++; doc[p] = d; w[p] = vals[j] * scale[d]; }
-  return { start, doc, w, extra: new Map() };   // extra: doc -> {id: weight} for posts encoded in the browser
+  const dl = new Float32Array(n);   // a post's total term weight: its "length" for BM25 over the SparseUp terms
+  for (let d = 0; d < n; d++) for (let j = off[d]; j < off[d + 1]; j++) {
+    const p = fill[ids[j]]++, x = vals[j] * scale[d];
+    doc[p] = d; w[p] = x; dl[d] += x;
+  }
+  const avg = dl.reduce((a, b) => a + b, 0) / Math.max(1, n);
+  return { start, doc, w, dl, avg, n, extra: new Map() };   // extra: doc -> {id: weight} for posts encoded in the browser
 }
 
 async function ensureModel() {
@@ -241,7 +248,7 @@ async function ensureModel() {
     try {
       const { loadSparseUp } = await import("./sparseup/sparseup.js");
       const model = await loadSparseUp(PACK, { maxSeqs: 16, maxTokens: 512, fetch: (u) => cachedFetch(u, (n, c) => { got += n; if (!c) fromCache = false; }) });
-      if (!sparse) { idx.vecs = await parseVecs(idx.vecsGz, idx.nSnap); sparse = buildSparseIndex(idx.vecs, idx.nSnap); }
+      await ensureSparse();
       R.log("model ready", { ms: Math.round(performance.now() - tl), mb: Math.round(got / 1e6), fromCache, adapter: model.info.adapter });
       sp = model;
       // Posts newer than the snapshot get their vectors in the background; search again once they have them.
@@ -285,6 +292,59 @@ async function sparseScores(q) {
   for (const [d, dv] of extra) for (const k in qv) if (k in dv) sc[d] += qv[k] * dv[k];
   return { sc, qv };
 }
+
+async function ensureSparse() {
+  if (!sparse) { idx.vecs = await parseVecs(idx.vecsGz, idx.nSnap); sparse = buildSparseIndex(idx.vecs, idx.nSnap); }
+}
+
+// ---------- BM25 over the SparseUp terms (no model) ----------
+// Every post's SparseUp vector is a bag of weighted vocabulary terms, many of them words the post never uses.
+// Query words are looked up in that vocabulary (the snapshot's vocab section) and scored with BM25, taking a
+// term's weight as its frequency. This finds posts by their expansions with nothing to download.
+
+let vocab = null, vocabKeys = null, idWord = [];
+
+function setVocab(v) {
+  vocab = new Map(Object.entries(v ?? {}));
+  vocabKeys = [...vocab.keys()].sort();
+  idWord = [];
+  for (const [word, ids] of vocab) for (const id of ids) idWord[id] ??= word;
+}
+
+function vocabPrefix(p, cap = 20) {
+  let lo = 0, hi = vocabKeys.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (vocabKeys[m] < p) lo = m + 1; else hi = m; }
+  const out = [];
+  for (let i = lo; i < vocabKeys.length && vocabKeys[i].startsWith(p) && out.length < cap; i++) out.push(vocabKeys[i]);
+  return out;
+}
+
+function termScores(rawGroups) {
+  const { start, doc, w, dl, avg, n, extra } = sparse, k1 = 1.2, b = 0.75;
+  const N = idx.rows.length, sc = new Float32Array(N), qv = {};
+  for (const words of rawGroups) {
+    const ids = new Set();
+    for (const word of words) for (const id of vocab.get(word) ?? []) ids.add(id);
+    const best = new Map();
+    for (const id of ids) {
+      if (id + 1 >= start.length) continue;
+      const df = start[id + 1] - start[id];
+      if (!df) continue;
+      const idf = Math.log(1 + (n - df + 0.5) / (df + 0.5));
+      qv[id] = idf;
+      for (let p = start[id]; p < start[id + 1]; p++) {
+        const d = doc[p], f = w[p];
+        const s = idf * f * (k1 + 1) / (f + k1 * (1 - b + b * dl[d] / avg));
+        if (s > (best.get(d) ?? 0)) best.set(d, s);
+      }
+      for (const [d, dv] of extra) if (id in dv) { const s = idf * dv[id]; if (s > (best.get(d) ?? 0)) best.set(d, s); }
+    }
+    for (const [d, s] of best) sc[d] += s;
+  }
+  return { sc, qv };
+}
+
+const tokenOf = (id) => (sp ? sp.token(id) : idWord[id] ?? "").trim().toLowerCase();
 
 function docTermWeights(d) {   // {id: weight} for one document (for the expansion chips)
   if (sparse.extra.has(d)) return sparse.extra.get(d);
@@ -381,16 +441,21 @@ async function search({ typing = false } = {}) {
   if (!bmRank.length && pq.groups.length > 1) { bmRank = rank(sc, keep); partial = true; }
   if (!pq.groups.length && pq.phrases.length) bmRank = idx.rows.map((_, d) => d).filter(keep);
   let order = bmRank, info = { arm: "BM25", partial, qv: null, terms: new Set(pq.groups.flat()) };
+  // Second ranking: the SparseUp encoder's query vector (Hybrid), else BM25 over the posts' SparseUp terms.
+  let second = null;
   if (hybrid && pq.text) {
-    const { sc: ss, qv } = await sparseScores(pq.text);
+    second = await sparseScores(pq.text);
     if (my !== seq) return;
-    const spRank = rank(ss, keep).slice(0, ARM_DEPTH);
+  } else if (sparse && vocab && pq.raw.length) second = termScores(pq.raw);
+  if (second) {
+    const spRank = rank(second.sc, keep).slice(0, ARM_DEPTH);
     const fused = new Map();
     bmRank.slice(0, ARM_DEPTH).forEach((d, r) => fused.set(d, (fused.get(d) ?? 0) + 1 / (RRF_K + r + 1)));
     spRank.forEach((d, r) => fused.set(d, (fused.get(d) ?? 0) + 1 / (RRF_K + r + 1)));
     const inBm = new Set(bmRank.slice(0, ARM_DEPTH)), inSp = new Set(spRank);
     order = [...fused.keys()].sort((a, b) => fused.get(b) - fused.get(a));
-    info = { ...info, arm: "hybrid", qv, inBm, inSp };
+    info = { ...info, arm: hybrid ? "hybrid" : "BM25 · text + SparseUp terms", qv: second.qv, inBm, inSp, hybrid };
+    if (partial && order.length > bmRank.length) info.partial = false;
   }
   if (my !== seq) return;
   const sort = $("sort").value;
@@ -452,7 +517,7 @@ function embedLine(e) {
 function chips(d, info) {
   if (!info.qv) return "";
   const dv = docTermWeights(d), lit = info.terms, out = [];
-  for (const k in info.qv) if (k in dv) out.push([info.qv[k] * dv[k], sp.token(+k).trim().toLowerCase()]);
+  for (const k in info.qv) if (k in dv) out.push([info.qv[k] * dv[k], tokenOf(+k)]);
   out.sort((a, b) => b[0] - a[0]);
   const seen = new Set(), list = [];
   for (const [, t] of out) { if (!t || seen.has(t)) continue; seen.add(t); list.push(t); if (list.length === 6) break; }
@@ -472,7 +537,8 @@ function card(d, info) {
   const row = idx.rows[d];
   const date = row[1].slice(0, 10);
   const reply = row[4] ? `<span class="badge">${row[4].startsWith("at://") ? "reply" : "thread"}</span>` : "";
-  const arms = info.inBm ? `<span class="badge arms">${info.inBm.has(d) && info.inSp.has(d) ? "both" : info.inBm.has(d) ? "BM25 only" : "SparseUp only"}</span>` : "";
+  const [ta, tb] = info.hybrid ? ["BM25", "SparseUp"] : ["text", "SparseUp terms"];
+  const arms = info.inBm ? `<span class="badge arms" title="found by ${info.inBm.has(d) && info.inSp.has(d) ? `${ta} and ${tb}` : info.inBm.has(d) ? ta : tb}">${info.inBm.has(d) && info.inSp.has(d) ? "both" : info.inBm.has(d) ? `${ta} only` : `${tb} only`}</span>` : "";
   return `<li class="post"><div class="pmeta"><a href="${postUrl(row[0])}" rel="noopener" class="date">${date}</a>
     <span class="badge src-${row[3]}">${SRC[row[3]]}</span>${reply}${arms}</div>
     ${renderText(row, info.terms)}${embedLine(row[6])}${chips(d, info)}${entLine(row)}</li>`;
@@ -565,6 +631,7 @@ async function main() {
   status("Loading the snapshot…");
   const snap = await loadSnapshot();
   idx.header = snap.header; idx.vecsGz = snap.vecsGz; idx.nSnap = snap.posts.length;
+  if (snap.vocab) { setVocab(snap.vocab); await ensureSparse(); }
   const srcOf = new Map(snap.posts.map((r) => [r[0], r[3]]));
   const add = (row, extra = "") => {
     idx.rows.push(row);
