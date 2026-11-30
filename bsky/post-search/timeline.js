@@ -34,7 +34,7 @@ export class Timeline {
     root.innerHTML = `<div class="tl-plot"><canvas></canvas><div class="tl-sel"></div><div class="tl-tip" hidden></div></div>
       <div class="tl-sliders"><input type="range" class="tl-lo" min="0" max="${this.M - 1}" value="0" aria-label="from">
       <input type="range" class="tl-hi" min="0" max="${this.M - 1}" value="${this.M - 1}" aria-label="to"></div>
-      <div class="tl-labels"><span class="tl-from"></span><span class="tl-mid"></span><button type="button" class="tl-clear" hidden>clear dates</button><span class="tl-to"></span></div>`;
+      <div class="tl-labels"><span class="tl-from"></span><span class="tl-mid"></span><button type="button" class="tl-play" hidden>▶ play</button><button type="button" class="tl-clear" hidden>clear dates</button><span class="tl-to"></span></div>`;
     this.root = root;
     this.canvas = root.querySelector("canvas");
     this.lo = root.querySelector(".tl-lo"); this.hi = root.querySelector(".tl-hi");
@@ -45,7 +45,7 @@ export class Timeline {
       this.setRange(a, b, true);
     };
     this.lo.addEventListener("input", fromSliders); this.hi.addEventListener("input", fromSliders);
-    root.querySelector(".tl-clear").addEventListener("click", () => this.setRange(0, this.M - 1, true));
+    root.querySelector(".tl-clear").addEventListener("click", () => { this.stop(); this.setRange(0, this.M - 1, true); });
     this._pointer();
     new ResizeObserver(() => this._size()).observe(this.canvas);
     this.ready = this._initGpu().catch((e) => { console.warn("timeline: WebGPU unavailable, using Canvas 2D", e); return null; }).then((ok) => { this.backend = ok ? "webgpu" : "canvas2d"; this.onBackend?.(this.backend); this._size(); this._kick(); return this.backend; });
@@ -60,8 +60,9 @@ export class Timeline {
     const full = lo === 0 && hi === this.M - 1;
     this.root.querySelector(".tl-from").textContent = this.months[lo];
     this.root.querySelector(".tl-to").textContent = this.months[hi];
-    this.root.querySelector(".tl-mid").textContent = full ? "drag across the bars to pick dates" : "";
+    this.root.querySelector(".tl-mid").textContent = full ? "drag across the bars to pick dates" : "drag the window to slide it";
     this.root.querySelector(".tl-clear").hidden = full;
+    this.root.querySelector(".tl-play").hidden = full;
     this.root.classList.toggle("narrowed", !full);
     this._kick();
     if (user) this.onRange?.(lo, hi);
@@ -159,13 +160,33 @@ export class Timeline {
   }
 
   _pointer() {
+    // Drag across the bars to select a range. Inside a selected range, drag to slide it; results follow live
+    // (at most one update per frame). Arrow keys slide it a month (Shift: a year); "play" sweeps it to the end.
     const plot = this.root.querySelector(".tl-plot");
+    plot.tabIndex = 0;
     const at = (e) => { const r = plot.getBoundingClientRect(); return Math.max(0, Math.min(this.M - 1, Math.floor((e.clientX - r.left) / r.width * this.M))); };
-    let start = null;
-    plot.addEventListener("pointerdown", (e) => { start = at(e); plot.setPointerCapture(e.pointerId); });
+    const narrowed = () => this.range[0] > 0 || this.range[1] < this.M - 1;
+    const inside = (m) => narrowed() && m >= this.range[0] && m <= this.range[1];
+    let drag = null, frame = 0;
+    const live = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; this.onRange?.(...this.range); }); };
+    this.slide = (lo) => {   // keep the width, move the start
+      const w = this.range[1] - this.range[0];
+      lo = Math.max(0, Math.min(this.M - 1 - w, lo));
+      if (lo !== this.range[0]) { this.setRange(lo, lo + w, false); live(); }
+      return lo;
+    };
+    plot.addEventListener("pointerdown", (e) => {
+      const m = at(e);
+      this.stop();
+      drag = inside(m) ? { mode: "move", from: m, lo: this.range[0] } : { mode: "select", from: m };
+      plot.setPointerCapture(e.pointerId);
+      plot.classList.toggle("moving", drag.mode === "move");
+    });
     plot.addEventListener("pointermove", (e) => {
       const m = at(e);
-      if (start !== null) this.setRange(Math.min(start, m), Math.max(start, m), false);
+      if (drag?.mode === "move") this.slide(drag.lo + m - drag.from);
+      else if (drag?.mode === "select" && m !== drag.from) { this.setRange(Math.min(drag.from, m), Math.max(drag.from, m), false); live(); }
+      plot.style.cursor = drag?.mode === "move" ? "grabbing" : inside(m) ? "grab" : "crosshair";
       let n = 0; for (let s = 0; s < this.S; s++) n += this.target[m * this.S + s];
       this.tip.hidden = false;
       this.tip.textContent = `${this.months[m]} · ${n | 0} post${n === 1 ? "" : "s"}`;
@@ -173,12 +194,28 @@ export class Timeline {
       this.tip.style.left = `${Math.min(r.width - 120, Math.max(0, e.clientX - r.left - 40))}px`;
     });
     plot.addEventListener("pointerleave", () => { this.tip.hidden = true; });
-    plot.addEventListener("pointerup", (e) => {
-      if (start === null) return;
-      const m = at(e);
-      if (m !== start) this.setRange(Math.min(start, m), Math.max(start, m), true);
-      start = null;
+    const end = () => {
+      if (!drag) return;
+      drag = null;
+      plot.classList.remove("moving");
+      this.onRange?.(...this.range);
+    };
+    plot.addEventListener("pointerup", end);
+    plot.addEventListener("pointercancel", end);
+    plot.addEventListener("dblclick", () => { this.stop(); this.setRange(0, this.M - 1, true); });
+    plot.addEventListener("keydown", (e) => {
+      if (!narrowed() || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+      e.preventDefault();
+      this.stop();
+      this.slide(this.range[0] + (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 12 : 1));
     });
-    plot.addEventListener("dblclick", () => this.setRange(0, this.M - 1, true));
+    const play = this.root.querySelector(".tl-play");
+    this.stop = () => { clearInterval(this.timer); this.timer = 0; play.textContent = "▶ play"; };
+    play.addEventListener("click", () => {
+      if (this.timer) return this.stop();
+      if (this.range[1] >= this.M - 1) this.slide(0);   // at the end: start over
+      play.textContent = "❚❚ pause";
+      this.timer = setInterval(() => { const lo = this.range[0]; if (this.slide(lo + 1) === lo) this.stop(); }, 140);
+    });
   }
 }

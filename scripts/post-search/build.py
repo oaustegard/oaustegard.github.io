@@ -14,6 +14,7 @@ The file is one self-describing blob, so a CDN can never pair parts of two build
     vecs    gzip(u32 offsets[n+1] | u16 ids[total] | u8 vals[total] | f32 scale[n])
             doc i's terms are ids[off[i]:off[i+1]], weight = vals * scale[i]; folded SparseUp ids
     vocab   gzip(JSON {word: [term ids]}) for the ids the documents use (query lookup without the model)
+    lsa     gzip(int8 [n x lsa_dims]) topic coordinates per post (lsa_section), x127, rows in post order
     senses  gzip(JSON {"senses": [[key, name, labelIndex, posts, nameKey, how]], "posts": [[sense index]],
                        "aliases": {alias: nameKey}, "drop": [name or sense keys]})
             entities after the correction pass in entities.py (one list of sense indexes per post)
@@ -192,6 +193,46 @@ def vocab_section(rows_vec, hf_dir):
     return out
 
 
+LSA_DIMS = 100
+
+
+def lsa_section(rows_vec, vocab, n_vocab=50400):
+    """Dense topic coordinates per post for the page's clustering: the SparseUp vectors, IDF-weighted (terms in
+    fewer than 3 posts and byte-level tokenizer pieces dropped), reduced by truncated SVD to LSA_DIMS and
+    L2-normalised, as int8 (x127). k-means on the raw sparse vectors puts most posts in one cluster (short
+    posts share few terms); on these it finds coherent subjects."""
+    from scipy.sparse import csr_matrix
+    from sklearn.decomposition import TruncatedSVD
+    from sklearn.preprocessing import normalize
+    word = {}
+    for w, ids_ in vocab.items():
+        for i in ids_:
+            word.setdefault(i, w)
+    junk = re.compile(r"[\u00a0-\u00bf\u0100-\u024f]|^[^\w]")
+    # Terms that come from link text rather than subject: twitter.com/i/web/status photo links on old tweets,
+    # files.mastodon.social/.../original/... attachments, bsky.app/profile links. Left in, they make clusters of
+    # "posts with that kind of link".
+    url_terms = {"http", "https", "www", "com", "org", "net", "html", "htm", "status", "statuses", "web", "twitter",
+                 "original", "files", "media", "attachments", "attachment", "mastodon", "social", "bsky", "app",
+                 "profile", "tags", "users", "pic", "amp", "utm", "jpg", "png", "gif", "ly", "bit"}
+    n = len(rows_vec)
+    df = np.bincount(np.concatenate([x[0] for x in rows_vec]).astype(np.int64), minlength=n_vocab)
+    idf = np.where(df >= 3, np.log(n / np.maximum(df, 1)), 0.0)
+    for i in range(n_vocab):
+        w = word.get(i, "")
+        if idf[i] and (len(w) < 2 or junk.search(w) or w in url_terms):
+            idf[i] = 0.0
+    r, c, d = [], [], []
+    for k, (ids_, vals, scale) in enumerate(rows_vec):
+        ids_ = ids_.astype(np.int64)
+        w = vals.astype(np.float64) * scale * idf[ids_]
+        keep = w > 0
+        r.append(np.full(int(keep.sum()), k)); c.append(ids_[keep]); d.append(w[keep])
+    M = normalize(csr_matrix((np.concatenate(d), (np.concatenate(r), np.concatenate(c))), shape=(n, n_vocab)))
+    Z = normalize(TruncatedSVD(LSA_DIMS, random_state=1).fit_transform(M))
+    return np.clip(np.rint(Z * 127), -127, 127).astype(np.int8)
+
+
 def quantize(vec):
     nz = np.nonzero(vec)[0]
     if len(nz) > TOPK:
@@ -287,13 +328,14 @@ def main():
     sections = {"posts": gzip.compress(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0),
                 "vecs": gzip.compress(vecs, 9, mtime=0),
                 "vocab": gzip.compress(json.dumps(vocab, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0),
+                "lsa": gzip.compress(lsa_section(rows_vec, vocab).tobytes(), 9, mtime=0),
                 "senses": gzip.compress(json.dumps({"senses": senses, "posts": post_senses,
                                                     "aliases": {k: E.ent_key(v.get("name", k)) for k, v in overrides["aliases"].items()},
                                                     "drop": sorted(overrides["drop"])},
                                                    ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)}
     built = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     header = {"did": did, "n": len(rows), "built": built, "topk": TOPK, "model": MODEL_ID, "model_rev": MODEL_REV,
-              "ner": NER_KEY, "labels": NER_LABELS,
+              "ner": NER_KEY, "labels": NER_LABELS, "lsa_dims": LSA_DIMS,
               "label_vecs": {"key": lv_key, "vecs": {lab: [[i, round(w, 5)] for i, w in v.items()] for lab, v in label_vecs.items()}},
               "max_rkey": max(r[0] for r in rows), "sections": {}}
     o = 0

@@ -22,8 +22,13 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   too, not only the posts: "machine learning hype" also matches "ml", "training" and "intelligence". That
   ranking replaces the term ranking. It needs WebGPU; without it the checkbox is disabled.
 - **Timeline.** Bars count the matching posts per month, coloured by source (Twitter, Mastodon, Bluesky). Drag
-  across them or move the two handles to keep only a date range; "clear dates" (or a double-click) undoes it.
+  across them or move the two handles to keep only a date range; drag inside the range, or use ←/→ (Shift: a
+  year), to slide it, ▶ play sweeps it to the end, and "clear dates" (or a double-click) undoes it.
   The bars keep showing matches outside the range, so it can be widened again.
+- **Topics over time.** The posts are clustered into topics (6–40, slider, `k=`), and a streamgraph shows each
+  topic's share of the current matches per month (smoothed over five months). With a date window set, a list
+  ranks the topics inside it and marks those at 1.5× or more (▲) or 0.67× or less (▼) of their share over the
+  whole span. Clicking a band or a row keeps only that topic's posts (`topic=`).
 - **Entities.** A post's named people, organizations, AI models, software, programming languages, products,
   places and events (the eight entity types) show under it, and the ones most mentioned across the results
   appear above the list. Clicking one keeps only the posts that mention it; with no query they are listed by
@@ -49,13 +54,13 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   applies the sparse head itself, so the workflow never executes the custom Python that ships in the model's
   Hugging Face repo.
 - **File format.** `b"PSN1"`, a little-endian u32 header length, a JSON header (build time, account, model
-  revisions, entity type names and each section's offset and length after the header), then four gzip
+  revisions, entity type names and each section's offset and length after the header), then five gzip
   sections. `posts`: one JSON array per post, newest first, `[rkey, createdAt, text, source, parent, facets,
   embed, cid, GLiNER entities]`. `vecs`: u32 offsets (n + 1), then u16 term ids, u8 weights and one f32 scale
   per post; post i's terms are `ids[off[i]:off[i+1]]` and a term's weight is its u8 value times the post's
   scale. Term ids are the model's vocabulary ids after its built-in fold, which maps case and spacing variants
   of a word to one id. `vocab`: each lowercased word to the term ids the posts use, for the term ranking.
-  `senses`: each post's entities after the correction described below. Everything is in one file so the
+  `lsa`: topic coordinates (below). `senses`: each post's entities after the correction described below. Everything is in one file so the
   5-minute cache of `raw.githubusercontent.com` can never hand the page posts from one build and vectors from
   another.
 - **Entities.** The build tags each post not in the previous snapshot with
@@ -90,9 +95,18 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   Gemini, Sonnet, Haiku and Muninn, the account's AI agent) and 40 others. On 2026-11-30: GLiNER's own types
   got 43 right (14 of those 60); steps 1–3 with only a starter drop list, 85 (60 of 60); after the first
   adjudication, 88. Most remaining misses are names mentioned in one post, which the review list leaves out.
+- **Topics.** The build reduces each post's SparseUp vector to 100 numbers (`lsa` section): terms weighted by
+  inverse document frequency, terms in fewer than 3 posts, tokenizer byte pieces and link-path words (`status`,
+  `original`, `profile` ...) dropped, then truncated SVD (latent semantic analysis) and int8. k-means on the raw
+  sparse vectors put most posts in one cluster, since short posts share few terms; hashing them to a dense vector
+  instead gave clusters of unrelated subjects. `topics.js` runs spherical k-means on those rows in the browser,
+  on WebGPU when available (4 seeded k-means++ restarts × 25 rounds, one thread per post for the assignment and one
+  per centre coordinate for the update; same assignments as its JS fallback on the snapshot), numbers topics by
+  size, and labels each by the words (links removed) its posts use far more than posts overall. Posts newer than
+  the snapshot have no topic until the next build.
 - **Page files.** `index.html` and `search.js` do the loading, both rankings and the rendering in the browser;
-  the BM25 index is built when the page loads. `timeline.js` draws the timeline with WebGPU, or Canvas 2D where
-  WebGPU is missing. `build.json` holds a build id, and a page cached with an older id reloads itself.
+  the BM25 index is built when the page loads. `timeline.js` draws the timeline and `topics.js` the topics (both WebGPU, or Canvas 2D where
+  WebGPU is missing). `build.json` holds a build id, and a page cached with an older id reloads itself.
   `sparseup/` is the WebGPU implementation of SparseUp that Hybrid runs, copied from
   [oaustegard/experiments](https://github.com/oaustegard/experiments) (`sparseup-v2/pack/web` and `_lib/wgsl`,
   commit noted at the top of each file), plus an `opts.fetch` hook in `sparseup.js` for the cached download.

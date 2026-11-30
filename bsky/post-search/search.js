@@ -7,8 +7,9 @@
 // straight from the PDS; they get BM25 at once and SparseUp vectors once the model is loaded.
 
 import { Timeline } from "./timeline.js";
+import { Topics, topicColor, denseRows } from "./topics.js";
 
-const BUILD = "2026-11-30-8";
+const BUILD = "2026-11-30-11";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -52,7 +53,8 @@ async function loadSnapshot() {
   const posts = JSON.parse(new TextDecoder().decode(await gunzip(sec("posts"))));
   R.log("snapshot", { n: posts.length, built: header.built, bytes: buf.byteLength, from, ms: ms() });
   const json = async (name) => header.sections[name] ? JSON.parse(new TextDecoder().decode(await gunzip(sec(name)))) : null;
-  return { header, posts, vecsGz: sec("vecs"), vocab: await json("vocab"), senses: await json("senses") };
+  const lsa = header.sections.lsa ? new Int8Array((await gunzip(sec("lsa"))).buffer) : null;
+  return { header, posts, vecsGz: sec("vecs"), vocab: await json("vocab"), senses: await json("senses"), lsa };
 }
 
 async function parseVecs(gz, n) {
@@ -475,7 +477,7 @@ function renderEntityPanel(docs) {
   for (const d of docs) for (const k of docEnts[d] ?? []) if (!efilt.includes(k) && !efilt.includes(ents.get(k)?.nameKey)) count.set(k, (count.get(k) ?? 0) + 1);
   const top = [...count].filter(([, n]) => n > 1 || docs.length < 20).sort((a, b) => b[1] - a[1]).slice(0, 14);
   $("ents").innerHTML = top.length ? `<span class="lab">${docs.length === idx.rows.length ? "Most mentioned" : "Mentioned in these posts"}</span>${top.map(([k, n]) => entButton(k, n)).join("")}` : "";
-  $("efilters").innerHTML = efilt.map((k) => `<button type="button" class="ent on l${ents.get(k)?.label ?? ents.get(nameSenses.get(k)?.[0])?.label}" data-unent="${esc(k)}" title="remove filter">${esc(entName(k))} ×</button>`).join("");
+  $("efilters").innerHTML = (tfilt >= 0 && topics ? `<button type="button" class="ent on topic" data-untopic="1" style="--c:${(([r, g, b]) => `rgb(${r * 255 | 0},${g * 255 | 0},${b * 255 | 0})`)(topicColor(tfilt))}" title="remove topic filter">topic: ${esc(topics.label(tfilt))} ×</button>` : "") + efilt.map((k) => `<button type="button" class="ent on l${ents.get(k)?.label ?? ents.get(nameSenses.get(k)?.[0])?.label}" data-unent="${esc(k)}" title="remove filter">${esc(entName(k))} ×</button>`).join("");
 }
 
 // ---------- search ----------
@@ -493,6 +495,66 @@ function filters() {   // source and entity filters; the date range is applied a
   const src = $("src").value;
   const sets = efilt.map(entDocs);
   return (d) => (src === "all" || idx.rows[d][3] === src) && sets.every((s) => s.has(d));
+}
+
+// ---------- topics ----------
+
+let topics = null, tfilt = -1;
+
+async function initTopics(p) {
+  $("topics-box").hidden = false;
+  topics = new Topics($("topics"), { onPick: (c) => { tfilt = tfilt === c ? -1 : c; topics.setPicked(tfilt); shown = PAGE; search(); } });
+  topics.monthName = (m) => months[m];
+  const k = Math.max(6, Math.min(40, +(p.get("k") ?? 16) || 16));
+  topics.kInput.value = k; $("topics").querySelector(".tp-kv").textContent = k;
+  topics.kInput.addEventListener("input", () => { $("topics").querySelector(".tp-kv").textContent = topics.kInput.value; });
+  topics.kInput.addEventListener("change", () => recluster(+topics.kInput.value));
+  await recluster(k, +(p.get("topic") ?? -1));
+}
+
+// Label each topic with the words its posts use far more than posts overall: share of the topic's posts that
+// contain the word, times log(that share / the word's share of all posts).
+const LABEL_SKIP = new Set("http https www com org net html htm php status amp ly bit gt lt quot rt via cc pic jpg png gif utm ref".split(" "));
+// Words are taken from the post text with links removed, so link paths ("original", "status") do not label topics.
+const URLISH = /https?:\/\/\S+|\b[\w.-]+\.(?:com|org|net|io|ly|social|app|co|no|be|gl|me|us|uk|ai|dev)\b\S*/gi;
+let _labelPosts = null;
+function labelPosts() {   // word -> posts using it (snapshot posts only)
+  if (_labelPosts) return _labelPosts;
+  const m = new Map();
+  for (let d = 0; d < idx.nSnap; d++) for (const t of new Set(terms(idx.indexText[d].replace(URLISH, " ")))) {
+    let a = m.get(t); if (!a) m.set(t, (a = [])); a.push(d);
+  }
+  return (_labelPosts = m);
+}
+function topicLabels(assign, k, size) {
+  const N = idx.nSnap, best = Array.from({ length: k }, () => []), cnt = new Float32Array(k);
+  for (const [term, docs] of labelPosts()) {
+    if (term.length < 3 || /^\d+$/.test(term) || STOP.has(term) || LABEL_SKIP.has(term)) continue;
+    const df = docs.length;
+    if (df < 4) continue;
+    cnt.fill(0);
+    for (const d of docs) if (assign[d] >= 0) cnt[assign[d]]++;
+    for (let c = 0; c < k; c++) {
+      if (cnt[c] < 3) continue;
+      const fc = cnt[c] / size[c], fa = df / N, sc = fc * Math.log(fc / fa);
+      if (sc <= 0) continue;
+      const b = best[c];
+      if (b.length < 3 || sc > b[b.length - 1][0]) { b.push([sc, term]); b.sort((x, y) => y[0] - x[0]); b.length = Math.min(b.length, 3); }
+    }
+  }
+  return best.map((b) => b.map(([, t]) => t));
+}
+
+let rowsLSA = null;
+async function recluster(k, pick = -1) {
+  if (!idx.lsa) return;
+  rowsLSA ??= { ...denseRows(idx.lsa, idx.nSnap, idx.header.lsa_dims), n: idx.nSnap };
+  const r = await topics.cluster(rowsLSA, k, { labeler: topicLabels });
+  R.log("topics", r);
+  tfilt = pick >= 0 && pick < k ? pick : -1;
+  topics.setPicked(tfilt);
+  shown = PAGE;
+  search();
 }
 
 // ---------- timeline ----------
@@ -523,11 +585,17 @@ function inRange() {
   return (d) => { const m = monthOf(d); return m >= lo && m <= hi; };
 }
 
-function countTimeline(docs) {   // the timeline always shows every match, so the range can be widened again
-  if (!tl) return;
+// Count the matches for the timeline and the topics, and return them with the topic filter applied. The
+// streamgraph counts every topic, so a picked one shows against the rest; the timeline counts the picked topic's
+// posts. Neither applies the date window, so it can be widened again.
+function countTimeline(docs) {
+  topics?.update(docs, (d) => monthOf(d), months.length, tl?.range ?? [0, months.length - 1]);
+  const tA = topics?.assign, kept = tfilt >= 0 && tA ? docs.filter((d) => tA[d] === tfilt) : docs;
+  if (!tl) return kept;
   const c = new Float32Array(months.length * SOURCES.length);
-  for (const d of docs) { const m = monthOf(d); if (m >= 0 && m < months.length) c[m * SOURCES.length + SOURCES.indexOf(idx.rows[d][3])]++; }
+  for (const d of kept) { const m = monthOf(d); if (m >= 0 && m < months.length) c[m * SOURCES.length + SOURCES.indexOf(idx.rows[d][3])]++; }
   tl.setCounts(c);
+  return kept;
 }
 
 async function search({ typing = false } = {}) {
@@ -536,12 +604,11 @@ async function search({ typing = false } = {}) {
   const keep0 = filters();
   syncUrl();
   if (!q.trim()) {
-    if (!efilt.length) { renderEmpty(); return; }
+    if (!efilt.length && tfilt < 0) { renderEmpty(); return; }
     const sort = $("sort").value;
     let order = idx.rows.map((_, d) => d).filter(keep0)
       .sort((a, b) => (idx.rows[a][1] < idx.rows[b][1] ? -1 : 1) * (sort === "old" ? 1 : -1));
-    countTimeline(order);
-    order = order.filter(inRange());
+    order = countTimeline(order).filter(inRange());
     if (!typing) shown = PAGE;
     last = { order, info: { arm: sort === "old" ? "oldest first" : "newest first", terms: new Set() }, q };
     renderResults(order, last.info, performance.now() - ts);
@@ -579,8 +646,7 @@ async function search({ typing = false } = {}) {
   if (my !== seq) return;
   const sort = $("sort").value;
   if (sort !== "rel") order = [...order].sort((a, b) => (idx.rows[a][1] < idx.rows[b][1] ? -1 : 1) * (sort === "old" ? 1 : -1));
-  countTimeline(order);
-  order = order.filter(inRange());
+  order = countTimeline(order).filter(inRange());
   if (!typing) shown = PAGE;
   last = { order, info, q };
   renderResults(order, info, performance.now() - ts);
@@ -677,8 +743,7 @@ function renderResults(order, info, took) {
 
 function renderEmpty() {
   const md = new Date().toISOString().slice(5, 10), keep0 = filters(), within = inRange();
-  const base = idx.rows.map((_, d) => d).filter(keep0);
-  countTimeline(base);
+  const base = countTimeline(idx.rows.map((_, d) => d).filter(keep0));
   const keep = (d) => within(d);
   const narrowed = tl && (tl.range[0] > 0 || tl.range[1] < months.length - 1);
   const today = narrowed ? [] : base.filter((d) => idx.rows[d][1].slice(5, 10) === md && !idx.rows[d][1].startsWith(new Date().getFullYear()));
@@ -702,6 +767,8 @@ function syncUrl() {
   for (const k of efilt) p.append("e", k);
   if (tl && tl.range[0] > 0) p.set("from", months[tl.range[0]]);
   if (tl && tl.range[1] < months.length - 1) p.set("to", months[tl.range[1]]);
+  if (topics?.k && topics.k !== 16) p.set("k", topics.k);
+  if (tfilt >= 0) p.set("topic", tfilt);
   for (const k of ["data", "log"]) { const v = new URLSearchParams(location.search).get(k); if (v) p.set(k, v); }
   history.replaceState(null, "", p.toString() ? "?" + p : location.pathname);
 }
@@ -757,7 +824,7 @@ async function main() {
   if (!navigator.gpu) { $("hybrid").disabled = true; setToggle("error", "needs WebGPU"); }
   status("Loading the snapshot…");
   const snap = await loadSnapshot();
-  idx.header = snap.header; idx.vecsGz = snap.vecsGz; idx.nSnap = snap.posts.length; idx.senses = snap.senses;
+  idx.header = snap.header; idx.vecsGz = snap.vecsGz; idx.nSnap = snap.posts.length; idx.senses = snap.senses; idx.lsa = snap.lsa;
   if (snap.vocab) { setVocab(snap.vocab); await ensureSparse(); }
   const srcOf = new Map(snap.posts.map((r) => [r[0], r[3]]));
   const add = (row, extra = "") => {
@@ -771,6 +838,7 @@ async function main() {
   indexEntities();
   efilt = p.getAll("e").map(entFilterKey).filter(Boolean);
   initTimeline(p);
+  if (idx.lsa) setTimeout(() => initTopics(p).catch((e) => R.warn("topics failed", { err: String(e.stack ?? e) })), 0);
   const built = new Date(snap.header.built);
   status(`${idx.rows.length.toLocaleString()} posts, snapshot of ${built.toLocaleDateString()}`);
   if (p.get("q") || efilt.length) search();
@@ -808,6 +876,7 @@ $("hybrid").addEventListener("change", onHybrid);
 $("sort").addEventListener("change", () => search());
 $("src").addEventListener("change", () => search());
 document.addEventListener("click", (ev) => {
+  if (ev.target.closest("[data-untopic]")) { tfilt = -1; topics?.setPicked(-1); search(); return; }
   const add = ev.target.closest("[data-ent]"), rm = ev.target.closest("[data-unent]");
   if (!add && !rm) return;
   ev.preventDefault();

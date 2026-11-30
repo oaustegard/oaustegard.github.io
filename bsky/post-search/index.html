@@ -66,7 +66,24 @@
   .tl-sliders input::-webkit-slider-thumb { pointer-events:auto; -webkit-appearance:none; width:12px; height:16px; border-radius:3px; background:var(--accent); cursor:ew-resize; }
   .tl-sliders input::-moz-range-thumb { pointer-events:auto; width:12px; height:16px; border-radius:3px; background:var(--accent); border:0; cursor:ew-resize; }
   .tl-labels { display:flex; justify-content:space-between; font:.7rem ui-monospace, Menlo, monospace; color:var(--dim); }
-  .tl-clear { font-size:.7rem; padding:0 .4rem; }
+  .tl-clear, .tl-play { font-size:.7rem; padding:0 .4rem; }
+  #topics-box { margin:.6rem 0; } #topics-box summary { cursor:pointer; font:.78rem ui-monospace, Menlo, monospace; color:var(--dim); }
+  .tp-head { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; font:.72rem ui-monospace, Menlo, monospace; color:var(--dim); margin:.3rem 0; }
+  .tp-head input { vertical-align:middle; width:9rem; }
+  .tp-plot { position:relative; height:110px; cursor:pointer; touch-action:none; }
+  .tp-plot canvas { width:100%; height:100%; display:block; }
+  .tp-sel { position:absolute; top:0; bottom:0; border-left:1px solid var(--fg); border-right:1px solid var(--fg); pointer-events:none; display:none; }
+  .tp-tip { position:absolute; top:-1.4rem; font:.7rem ui-monospace, Menlo, monospace; background:var(--card); border:1px solid var(--line); border-radius:3px; padding:0 .35rem; white-space:nowrap; pointer-events:none; }
+  ol.tp-list { list-style:none; padding:0; margin:.4rem 0 0; font:.74rem ui-monospace, Menlo, monospace; }
+  ol.tp-list li { display:grid; grid-template-columns:.8rem minmax(8rem, 15rem) 1fr 3.2rem 4rem; gap:.4rem; align-items:center; padding:.12rem .2rem; cursor:pointer; border-radius:3px; }
+  ol.tp-list li:hover, ol.tp-list li.on { background:var(--soft); }
+  ol.tp-list li.tp-cap { display:block; color:var(--dim); cursor:default; background:none; }
+  ol.tp-list i { width:.7rem; height:.7rem; border-radius:2px; display:inline-block; }
+  .tp-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tp-bar { background:var(--soft); height:.5rem; border-radius:2px; overflow:hidden; } .tp-bar b { display:block; height:100%; }
+  .tp-pct { text-align:right; color:var(--dim); }
+  .up { color:var(--ok); } .down { color:var(--bad); }
+  .tl-plot.moving { cursor:grabbing; }
   .legend { display:flex; gap:.8rem; font:.7rem ui-monospace, Menlo, monospace; color:var(--dim); margin-top:.15rem; }
   .legend i { display:inline-block; width:.7rem; height:.7rem; border-radius:2px; vertical-align:-.05rem; margin-right:.25rem; }
   .prog { height:3px; background:var(--soft); border-radius:2px; overflow:hidden; margin:.2rem 0; }
@@ -115,6 +132,7 @@
   <div id="counts"></div>
   <div id="timeline"></div>
   <div class="legend"><span><i style="background:var(--tw)"></i>Twitter</span><span><i style="background:var(--ma)"></i>Mastodon</span><span><i style="background:var(--bs)"></i>Bluesky</span></div>
+  <details id="topics-box" open hidden><summary>Topics over time</summary><div id="topics"></div></details>
   <div id="efilters"></div>
   <div id="summary"></div>
   <div id="ents"></div>
@@ -135,8 +153,14 @@
     expanded too: "machine learning hype" also matches posts about "ml", "training" and "intelligence". That ranking takes the place
     of the term lookup. It needs WebGPU, and the checkbox stays off without it.</p>
     <p><b>Timeline.</b> The bars count the matching posts per month, coloured by where they were first posted. Drag across them,
-    or move the two handles, to keep only a date range; "clear dates" or a double-click undoes it. Bars outside the range stay, so
+    or move the two handles, to keep only a date range; drag inside the range (or use the arrow keys) to slide it, and
+    "clear dates" or a double-click undoes it. Bars outside the range stay, so
     it can be widened again.</p>
+    <p><b>Topics over time.</b> The posts are grouped into topics by what SparseUp makes of them, and the band chart shows each
+    topic's share of the matching posts month by month. With a date window set, the list beside it ranks the topics inside the
+    window and marks with ▲ or ▼ those well above or below their usual share; slide the window, or press play, to watch them
+    change. Click a band or a row to keep only that topic's posts; the slider sets how many topics there are. The grouping runs
+    in your browser, on the GPU where WebGPU is available.</p>
     <p><b>Entities.</b> <a href="https://huggingface.co/knowledgator/gliner-bi-base-v2.0">GLiNER</a>, an entity-recognition model,
     tags each post's <span class="key l0">people</span>, <span class="key l1">organizations</span>, <span class="key l2">AI models</span>,
     <span class="key l3">software</span>, <span class="key l4">programming languages</span>, <span class="key l5">products</span>,
