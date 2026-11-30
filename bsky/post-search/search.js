@@ -8,7 +8,7 @@
 
 import { Timeline } from "./timeline.js";
 
-const BUILD = "2026-11-30-5";
+const BUILD = "2026-11-30-6";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -51,8 +51,8 @@ async function loadSnapshot() {
   const sec = (name) => { const [o, n] = header.sections[name]; return b.subarray(8 + hl + o, 8 + hl + o + n); };
   const posts = JSON.parse(new TextDecoder().decode(await gunzip(sec("posts"))));
   R.log("snapshot", { n: posts.length, built: header.built, bytes: buf.byteLength, from, ms: ms() });
-  const vocab = header.sections.vocab ? JSON.parse(new TextDecoder().decode(await gunzip(sec("vocab")))) : null;
-  return { header, posts, vecsGz: sec("vecs"), vocab };
+  const json = async (name) => header.sections[name] ? JSON.parse(new TextDecoder().decode(await gunzip(sec(name)))) : null;
+  return { header, posts, vecsGz: sec("vecs"), vocab: await json("vocab"), senses: await json("senses") };
 }
 
 async function parseVecs(gz, n) {
@@ -366,44 +366,75 @@ function docTermWeights(d) {   // {id: weight} for one document (for the expansi
 // ---------- entities (GLiNER, tagged at build time) ----------
 
 const entKey = (t) => t.normalize("NFKC").toLowerCase().replace(/^[@#]+/, "").replace(/['’]s$/, "").replace(/\s+/g, " ").trim();
-let ents = new Map(), efilt = [];   // key -> { name, label, docs: Set }, active filters (keys)
+// ents: key -> { name, label, docs: Set, nameKey }. A name with one sense is keyed by its name ("claude"); a name the
+// build split into senses has one entry per sense ("haiku#0", "haiku#1") and nameSenses maps the name to them.
+let ents = new Map(), efilt = [], nameSenses = new Map(), aliasOf = new Map(), dropped = new Set(), docEnts = [];
 
 function indexEntities() {
-  ents = new Map();
-  const names = new Map(), labels = new Map();
-  idx.rows.forEach((row, d) => {
-    for (const [text, li] of row[8] ?? []) {
-      const k = entKey(text);
-      if (k.length < 2) continue;
-      if (!ents.has(k)) { ents.set(k, { name: text, label: li, docs: new Set() }); names.set(k, new Map()); labels.set(k, new Map()); }
-      ents.get(k).docs.add(d);
-      const nm = names.get(k), lm = labels.get(k);
-      nm.set(text, (nm.get(text) ?? 0) + 1); lm.set(li, (lm.get(li) ?? 0) + 1);
-    }
-  });
-  for (const [k, e] of ents) {   // most common spelling and label
-    e.name = [...names.get(k)].sort((a, b) => b[1] - a[1])[0][0];
-    e.label = [...labels.get(k)].sort((a, b) => b[1] - a[1])[0][0];
+  ents = new Map(); nameSenses = new Map(); docEnts = idx.rows.map(() => []);
+  const S = idx.senses;
+  const add = (key, name, label, nameKey, d) => {
+    if (!ents.has(key)) ents.set(key, { name, label, docs: new Set(), nameKey });
+    ents.get(key).docs.add(d);
+    if (!docEnts[d].includes(key)) docEnts[d].push(key);
+  };
+  if (S) {   // corrected entities from the build (scripts/post-search/entities.py)
+    aliasOf = new Map(Object.entries(S.aliases ?? {})); dropped = new Set(S.drop ?? []);
+    for (const [key, , , , nameKey] of S.senses) if (key !== nameKey) nameSenses.set(nameKey, [...(nameSenses.get(nameKey) ?? []), key]);
+    S.posts.forEach((list, d) => {
+      for (const si of list) { const [key, name, label, , nameKey] = S.senses[si]; add(key, name, label, nameKey, d); }
+    });
   }
+  // Posts the snapshot has no corrected entities for (newer than it, or an old snapshot): GLiNER's tags,
+  // mapped through the build's aliases; a split name goes to its largest sense.
+  const names = new Map(), labels = new Map();
+  for (let d = S ? idx.nSnap : 0; d < idx.rows.length; d++) {
+    for (const [text, li] of idx.rows[d][8] ?? []) {
+      let k = entKey(text);
+      k = aliasOf.get(k) ?? k;
+      if (k.length < 2 || dropped.has(k)) continue;
+      const key = nameSenses.get(k)?.[0] ?? k;
+      const known = ents.get(key);
+      add(key, known?.name ?? text, known?.label ?? li, k, d);
+      if (!known) { names.set(key, (names.get(key) ?? new Map()).set(text, (names.get(key)?.get(text) ?? 0) + 1));
+                    labels.set(key, (labels.get(key) ?? new Map()).set(li, (labels.get(key)?.get(li) ?? 0) + 1)); }
+    }
+  }
+  for (const [k, m] of names) { const e = ents.get(k); e.name = [...m].sort((a, b) => b[1] - a[1])[0][0]; e.label = [...labels.get(k)].sort((a, b) => b[1] - a[1])[0][0]; }
 }
+
+// A filter key from the URL or a chip: a sense key, a name (all its senses), or an alias of either.
+function entFilterKey(raw) {
+  const k = entKey(raw);
+  const base = k.replace(/#\d+$/, ""), suffix = k.slice(base.length);
+  const canon = (aliasOf.get(base) ?? base) + suffix;
+  return ents.has(canon) || nameSenses.has(canon) ? canon : null;
+}
+
+function entDocs(k) {
+  if (ents.has(k)) return ents.get(k).docs;
+  const out = new Set();
+  for (const s of nameSenses.get(k) ?? []) for (const d of ents.get(s).docs) out.add(d);
+  return out;
+}
+
+const entName = (k) => ents.get(k)?.name ?? ents.get(nameSenses.get(k)?.[0])?.name ?? k;
 
 const labelName = (li) => idx.header?.labels?.[li] ?? "";
 
 function entButton(k, n) {
   const e = ents.get(k);
   if (!e) return "";
-  return `<button type="button" class="ent l${e.label}" data-ent="${esc(k)}" title="${esc(labelName(e.label))}${n ? ` · ${n} post${n > 1 ? "s" : ""}` : ""}">${esc(e.name)}${n ? ` <small>${n}</small>` : ""}</button>`;
+  const sense = k !== e.nameKey ? ` <small>· ${esc(labelName(e.label))}</small>` : "";   // one of several senses
+  return `<button type="button" class="ent l${e.label}" data-ent="${esc(k)}" title="${esc(labelName(e.label))}${n ? ` · ${n} post${n > 1 ? "s" : ""}` : ""}">${esc(e.name)}${sense}${n ? ` <small>${n}</small>` : ""}</button>`;
 }
 
 function renderEntityPanel(docs) {
   const count = new Map();
-  for (const d of docs) {   // posts, not mentions: a post can carry one name under two labels
-    const seen = new Set((idx.rows[d][8] ?? []).map(([text]) => entKey(text)));
-    for (const k of seen) if (ents.has(k) && !efilt.includes(k)) count.set(k, (count.get(k) ?? 0) + 1);
-  }
+  for (const d of docs) for (const k of docEnts[d] ?? []) if (!efilt.includes(k) && !efilt.includes(ents.get(k)?.nameKey)) count.set(k, (count.get(k) ?? 0) + 1);
   const top = [...count].filter(([, n]) => n > 1 || docs.length < 20).sort((a, b) => b[1] - a[1]).slice(0, 14);
   $("ents").innerHTML = top.length ? `<span class="lab">${docs.length === idx.rows.length ? "Most mentioned" : "Mentioned in these posts"}</span>${top.map(([k, n]) => entButton(k, n)).join("")}` : "";
-  $("efilters").innerHTML = efilt.map((k) => `<button type="button" class="ent on l${ents.get(k)?.label}" data-unent="${esc(k)}" title="remove filter">${esc(ents.get(k)?.name ?? k)} ×</button>`).join("");
+  $("efilters").innerHTML = efilt.map((k) => `<button type="button" class="ent on l${ents.get(k)?.label ?? ents.get(nameSenses.get(k)?.[0])?.label}" data-unent="${esc(k)}" title="remove filter">${esc(entName(k))} ×</button>`).join("");
 }
 
 // ---------- search ----------
@@ -419,7 +450,7 @@ function rank(sc, keep) {
 
 function filters() {   // source and entity filters; the date range is applied after the timeline is counted
   const src = $("src").value;
-  const sets = efilt.map((k) => ents.get(k)?.docs ?? new Set());
+  const sets = efilt.map(entDocs);
   return (d) => (src === "all" || idx.rows[d][3] === src) && sets.every((s) => s.has(d));
 }
 
@@ -574,9 +605,8 @@ function chips(d, info) {
   return `<div class="chips">${list.map((t) => `<span class="${lit.has(stem(t)) ? "lit" : "exp"}" title="${lit.has(stem(t)) ? "query word" : "SparseUp expansion"}">${esc(t)}</span>`).join("")}</div>`;
 }
 
-function entLine(row) {
-  const seen = new Set(), keys = [];
-  for (const [text] of row[8] ?? []) { const k = entKey(text); if (ents.has(k) && !seen.has(k)) { seen.add(k); keys.push(k); } }
+function entLine(d) {
+  const keys = docEnts[d] ?? [];
   return keys.length ? `<div class="ents">${keys.slice(0, 8).map((k) => entButton(k, 0)).join("")}</div>` : "";
 }
 
@@ -590,7 +620,7 @@ function card(d, info) {
   const arms = info.inBm ? `<span class="badge arms" title="found by ${info.inBm.has(d) && info.inSp.has(d) ? `${ta} and ${tb}` : info.inBm.has(d) ? ta : tb}">${info.inBm.has(d) && info.inSp.has(d) ? "both" : info.inBm.has(d) ? `${ta} only` : `${tb} only`}</span>` : "";
   return `<li class="post"><div class="pmeta"><a href="${postUrl(row[0])}" rel="noopener" class="date">${date}</a>
     <span class="badge src-${row[3]}">${SRC[row[3]]}</span>${reply}${arms}</div>
-    ${renderText(row, info.terms)}${embedLine(row[6])}${chips(d, info)}${entLine(row)}</li>`;
+    ${renderText(row, info.terms)}${embedLine(row[6])}${chips(d, info)}${entLine(d)}</li>`;
 }
 
 function renderResults(order, info, took) {
@@ -685,7 +715,7 @@ async function main() {
   if (!navigator.gpu) { $("hybrid").disabled = true; setToggle("error", "needs WebGPU"); }
   status("Loading the snapshot…");
   const snap = await loadSnapshot();
-  idx.header = snap.header; idx.vecsGz = snap.vecsGz; idx.nSnap = snap.posts.length;
+  idx.header = snap.header; idx.vecsGz = snap.vecsGz; idx.nSnap = snap.posts.length; idx.senses = snap.senses;
   if (snap.vocab) { setVocab(snap.vocab); await ensureSparse(); }
   const srcOf = new Map(snap.posts.map((r) => [r[0], r[3]]));
   const add = (row, extra = "") => {
@@ -697,7 +727,7 @@ async function main() {
   for (const row of snap.posts) add(row);
   idx.bm.finish();
   indexEntities();
-  efilt = p.getAll("e").map(entKey).filter((k) => ents.has(k));
+  efilt = p.getAll("e").map(entFilterKey).filter(Boolean);
   initTimeline(p);
   const built = new Date(snap.header.built);
   status(`${idx.rows.length.toLocaleString()} posts, snapshot of ${built.toLocaleDateString()}`);

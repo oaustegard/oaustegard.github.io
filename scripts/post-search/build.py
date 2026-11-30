@@ -14,6 +14,10 @@ The file is one self-describing blob, so a CDN can never pair parts of two build
     vecs    gzip(u32 offsets[n+1] | u16 ids[total] | u8 vals[total] | f32 scale[n])
             doc i's terms are ids[off[i]:off[i+1]], weight = vals * scale[i]; folded SparseUp ids
     vocab   gzip(JSON {word: [term ids]}) for the ids the documents use (query lookup without the model)
+    senses  gzip(JSON {"senses": [[key, name, labelIndex, posts, nameKey, how]], "posts": [[sense index]],
+                       "aliases": {alias: nameKey}, "drop": [name or sense keys]})
+            entities after the correction pass in entities.py (one list of sense indexes per post)
+Also writes SNAP_DIR/entities-review.json: senses that scripts/post-search/entities.json does not settle yet.
 Text indexed and encoded = the post text without the archive prefix, plus image alt text and the
 link card's title and description.
 """
@@ -125,8 +129,9 @@ def index_text(text, extra):
 
 
 def read_snapshot(path):
+    """-> ({cid: (vector or None, entities or None)}, header or {})."""
     if not path.exists():
-        return {}
+        return {}, {}
     b = path.read_bytes()
     assert b[:4] == b"PSN1", "not a post-search snapshot"
     hl = struct.unpack("<I", b[4:8])[0]
@@ -143,7 +148,7 @@ def read_snapshot(path):
     scale = np.frombuffer(v, np.float32, n, 4 * (n + 1) + 3 * tot)
     same_model, same_ner = h.get("model_rev") == MODEL_REV, h.get("ner") == NER_KEY
     return {p[7]: ((ids[off[i]:off[i + 1]].copy(), vals[off[i]:off[i + 1]].copy(), float(scale[i])) if same_model else None,
-                   p[8] if same_ner and len(p) > 8 else None) for i, p in enumerate(posts)}
+                   p[8] if same_ner and len(p) > 8 else None) for i, p in enumerate(posts)}, h
 
 
 def tag(rows, texts, todo):
@@ -205,7 +210,7 @@ def main():
     snap.mkdir(parents=True, exist_ok=True)
     hf_dir = args[args.index("--model") + 1] if "--model" in args else None
     did = args[args.index("--did") + 1] if "--did" in args else DID
-    old = read_snapshot(snap / "post-search.bin")
+    old, old_header = read_snapshot(snap / "post-search.bin")
 
     t0 = time.time()
     recs = records(did)
@@ -224,13 +229,21 @@ def main():
         if prev_vec is None:
             todo.append((len(rows) - 1, texts[-1]))
         rows_vec.append(prev_vec)
+    ref = None
+
+    def model():
+        nonlocal ref, hf_dir
+        if ref is None:
+            if not hf_dir:
+                from huggingface_hub import snapshot_download
+                hf_dir = snapshot_download(MODEL_ID, revision=MODEL_REV, allow_patterns=["*.json", "*.safetensors"])
+            sys.path.insert(0, str(Path(__file__).parent))
+            from sparseup_ref import Reference
+            ref = Reference(hf_dir, threads=None)
+        return ref
+
     if todo:
-        if not hf_dir:
-            from huggingface_hub import snapshot_download
-            hf_dir = snapshot_download(MODEL_ID, revision=MODEL_REV, allow_patterns=["*.json", "*.safetensors"])
-        sys.path.insert(0, str(Path(__file__).parent))
-        from sparseup_ref import Reference
-        ref = Reference(hf_dir, threads=None)
+        ref = model()
         t1 = time.time()
         for j, (i, text) in enumerate(todo):
             vec = ref.encode([text or " "])[0].numpy()
@@ -245,6 +258,27 @@ def main():
     order = sorted(range(len(rows)), key=lambda i: rows[i][1], reverse=True)
     rows = [rows[i] for i in order]
     rows_vec = [rows_vec[i] for i in order]
+    texts = [texts[i] for i in order]
+
+    # Entity correction (entities.py): label vectors are cached in the header, keyed by model and descriptions.
+    sys.path.insert(0, str(Path(__file__).parent))
+    import entities as E
+    vocab = vocab_section(rows_vec, hf_dir)
+    lv_key = f"{MODEL_REV}:" + json.dumps(E.LABEL_DESCRIPTIONS, sort_keys=True)
+    cached = old_header.get("label_vecs", {})
+    if cached.get("key") == lv_key:
+        label_vecs = {lab: {int(i): w for i, w in pairs} for lab, pairs in cached["vecs"].items()}
+    else:
+        r = model()
+        label_vecs = {}
+        for lab, desc in E.LABEL_DESCRIPTIONS.items():
+            v = r.encode([desc])[0].numpy()
+            label_vecs[lab] = {int(i): float(v[i]) for i in np.nonzero(v)[0]}
+    overrides = E.load_overrides(Path(__file__).parent / "entities.json")
+    t2 = time.time()
+    senses, post_senses, review = E.resolve(rows, rows_vec, texts, vocab, label_vecs, NER_LABELS, overrides)
+    split = sum(1 for x in senses if x[0] != x[4])
+    print(f"entities: {len(senses)} senses ({split} from split names), {len(review)} to review, {time.time() - t2:.0f}s", flush=True)
     off = np.zeros(len(rows) + 1, np.uint32)
     off[1:] = np.cumsum([len(x[0]) for x in rows_vec])
     vecs = (off.tobytes() + np.concatenate([x[0] for x in rows_vec]).astype("<u2").tobytes()
@@ -252,10 +286,15 @@ def main():
             + np.array([x[2] for x in rows_vec], "<f4").tobytes())
     sections = {"posts": gzip.compress(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0),
                 "vecs": gzip.compress(vecs, 9, mtime=0),
-                "vocab": gzip.compress(json.dumps(vocab_section(rows_vec, hf_dir), ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)}
+                "vocab": gzip.compress(json.dumps(vocab, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0),
+                "senses": gzip.compress(json.dumps({"senses": senses, "posts": post_senses,
+                                                    "aliases": {k: E.ent_key(v.get("name", k)) for k, v in overrides["aliases"].items()},
+                                                    "drop": sorted(overrides["drop"])},
+                                                   ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)}
     built = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     header = {"did": did, "n": len(rows), "built": built, "topk": TOPK, "model": MODEL_ID, "model_rev": MODEL_REV,
               "ner": NER_KEY, "labels": NER_LABELS,
+              "label_vecs": {"key": lv_key, "vecs": {lab: [[i, round(w, 5)] for i, w in v.items()] for lab, v in label_vecs.items()}},
               "max_rkey": max(r[0] for r in rows), "sections": {}}
     o = 0
     for name, b in sections.items():
@@ -263,6 +302,7 @@ def main():
         o += len(b)
     hb = json.dumps(header).encode()
     (snap / "post-search.bin").write_bytes(b"PSN1" + struct.pack("<I", len(hb)) + hb + b"".join(sections.values()))
+    (snap / "entities-review.json").write_text(json.dumps({"built": built, "senses": review}, ensure_ascii=False, indent=1))
     counts = {s: sum(r[3] == s for r in rows) for s in ("bluesky", "mastodon", "twitter")}
     (snap / "index.json").write_text(json.dumps({"built": built, "n": len(rows), "added": len(todo), "tagged": len(ner_todo), "sources": counts,
                                                  "bytes": (snap / "post-search.bin").stat().st_size}, indent=1))

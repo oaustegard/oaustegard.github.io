@@ -1,5 +1,5 @@
 // Timeline: a month-by-month histogram of the current results, stacked by source, with a date range that
-// filters them. Drag across the bars (or move either slider) to pick a range; double-click to clear it.
+// filters them. Drag across the bars (or move either slider) to pick a range; "clear dates" or a double-click clears it.
 // Bars are drawn with WebGPU when the browser has it (one instanced quad per bar segment, heights easing
 // between result sets), else with Canvas 2D. Same picture either way.
 //
@@ -34,7 +34,7 @@ export class Timeline {
     root.innerHTML = `<div class="tl-plot"><canvas></canvas><div class="tl-sel"></div><div class="tl-tip" hidden></div></div>
       <div class="tl-sliders"><input type="range" class="tl-lo" min="0" max="${this.M - 1}" value="0" aria-label="from">
       <input type="range" class="tl-hi" min="0" max="${this.M - 1}" value="${this.M - 1}" aria-label="to"></div>
-      <div class="tl-labels"><span class="tl-from"></span><span class="tl-mid"></span><span class="tl-to"></span></div>`;
+      <div class="tl-labels"><span class="tl-from"></span><span class="tl-mid"></span><button type="button" class="tl-clear" hidden>clear dates</button><span class="tl-to"></span></div>`;
     this.root = root;
     this.canvas = root.querySelector("canvas");
     this.lo = root.querySelector(".tl-lo"); this.hi = root.querySelector(".tl-hi");
@@ -45,6 +45,7 @@ export class Timeline {
       this.setRange(a, b, true);
     };
     this.lo.addEventListener("input", fromSliders); this.hi.addEventListener("input", fromSliders);
+    root.querySelector(".tl-clear").addEventListener("click", () => this.setRange(0, this.M - 1, true));
     this._pointer();
     new ResizeObserver(() => this._size()).observe(this.canvas);
     this.ready = this._initGpu().catch((e) => { console.warn("timeline: WebGPU unavailable, using Canvas 2D", e); return null; }).then((ok) => { this.backend = ok ? "webgpu" : "canvas2d"; this.onBackend?.(this.backend); this._size(); this._kick(); return this.backend; });
@@ -59,7 +60,8 @@ export class Timeline {
     const full = lo === 0 && hi === this.M - 1;
     this.root.querySelector(".tl-from").textContent = this.months[lo];
     this.root.querySelector(".tl-to").textContent = this.months[hi];
-    this.root.querySelector(".tl-mid").textContent = full ? "drag across the bars to pick dates" : "double-click to clear";
+    this.root.querySelector(".tl-mid").textContent = full ? "drag across the bars to pick dates" : "";
+    this.root.querySelector(".tl-clear").hidden = full;
     this.root.classList.toggle("narrowed", !full);
     this._kick();
     if (user) this.onRange?.(lo, hi);

@@ -58,6 +58,7 @@
   .tl-sliders input::-webkit-slider-thumb { pointer-events:auto; -webkit-appearance:none; width:12px; height:16px; border-radius:3px; background:var(--accent); cursor:ew-resize; }
   .tl-sliders input::-moz-range-thumb { pointer-events:auto; width:12px; height:16px; border-radius:3px; background:var(--accent); border:0; cursor:ew-resize; }
   .tl-labels { display:flex; justify-content:space-between; font:.7rem ui-monospace, Menlo, monospace; color:var(--dim); }
+  .tl-clear { font-size:.7rem; padding:0 .4rem; }
   .legend { display:flex; gap:.8rem; font:.7rem ui-monospace, Menlo, monospace; color:var(--dim); margin-top:.15rem; }
   .legend i { display:inline-block; width:.7rem; height:.7rem; border-radius:2px; vertical-align:-.05rem; margin-right:.25rem; }
   .prog { height:3px; background:var(--soft); border-radius:2px; overflow:hidden; margin:.2rem 0; }
@@ -111,21 +112,26 @@
   <button id="more" hidden>Show more</button>
   <details class="box">
     <summary>How it works</summary>
-    <p>A GitHub Action rebuilds a snapshot of the account's posts every morning and writes, for each post, its
-    <a href="https://huggingface.co/Linkup-Platform/linkup-sparseup-embed-v2">SparseUp v2</a> vector: up to 128 weighted
-    vocabulary terms, some of them words the post never uses. Posts written since the snapshot come straight from the account's PDS.</p>
-    <p><b>BM25</b> (the default, a classic keyword ranking) ranks posts by the query's words, and needs every word to match. It also searches every post's SparseUp
-    terms, so posts that never use your word but are about it still turn up. A word still being typed counts as a prefix. <code>"quotes"</code> require the exact phrase; <code>-word</code> excludes it. A link with <code>?q=…</code> answers with BM25 at once.</p>
-    <p><b>Hybrid</b> downloads the SparseUp model (151 MB, cached after the first time), runs it on your GPU with WebGPU to turn the query
-    into weighted terms, scores every post's vector, and combines the two rankings. A badge on each post says
-    whether BM25, SparseUp or both found it, and the grey terms under the post are the ones that matched, in italics when SparseUp added them.
-    Browsers without WebGPU keep the checkbox switched off.</p>
-    <p><b>Timeline.</b> The bars count the matching posts per month, coloured by where they were first posted. Drag across them, or
-    move the two handles, to keep only a date range; double-click to clear it. It draws with WebGPU where the browser has it.</p>
-    <p><b>Entities.</b> The morning build also tags each post's people, organizations, AI models, software, programming languages,
-    products, places and events with <a href="https://huggingface.co/knowledgator/gliner-bi-base-v2.0">GLiNER</a>. Click one to show only
-    the posts that mention it; with no words in the box they are listed by date, so sorting oldest first shows when a name first appears.
-    These entity chips are a model's guesses, so expect some misses and misfires.</p>
+    <p>Every morning a GitHub Action saves a snapshot of the account's posts. For each post it stores what
+    <a href="https://huggingface.co/Linkup-Platform/linkup-sparseup-embed-v2">SparseUp v2</a>, a learned sparse retrieval model,
+    makes of it: up to 128 weighted vocabulary terms, some of them words the post never uses. Posts written since then come
+    straight from the server Bluesky keeps the account on.</p>
+    <p><b>Search</b> merges two rankings as you type. One is BM25, a classic keyword ranking, over the post text: it needs every
+    word, and a word still being typed counts as a prefix. The other is BM25 over the posts' SparseUp terms, so posts that never
+    use your word but are about it turn up too. <code>"quotes"</code> require the exact phrase; <code>-word</code> excludes it. A link
+    with <code>?q=…</code> answers the moment the snapshot loads. A badge on each post says which ranking found it, and the shaded
+    terms under it are the SparseUp terms that matched, in italics when they are not your words.</p>
+    <p><b>Hybrid</b> downloads the SparseUp model itself (151 MB, kept after the first time) and runs it on your GPU, so your query
+    gets expanded as well as the posts, with the model's own weights; that replaces the SparseUp-terms ranking. It needs WebGPU,
+    and the checkbox stays off without it.</p>
+    <p><b>Timeline.</b> The bars count the matching posts per month, coloured by where they were first posted. Drag across them,
+    or move the two handles, to keep only a date range; "clear dates" undoes it.</p>
+    <p><b>Entities.</b> Each post's people, organizations, AI models, software, programming languages, products, places and events
+    show as coloured buttons under it, tagged by <a href="https://huggingface.co/knowledgator/gliner-bi-base-v2.0">GLiNER</a>. Each
+    name's type is then settled from all the posts that mention it, so "Claude" is an AI model throughout. A name used in clearly
+    different ways can split into senses, shown with their type. Click one to show only the posts that mention it; with no words
+    in the box they are listed by date, so sorting oldest first shows when a name first appears. The types are a model's reading,
+    so expect some misses.</p>
   </details>
   <footer>
     <p>The page downloads the posts and, for Hybrid, the model; your queries never leave the browser.</p>
