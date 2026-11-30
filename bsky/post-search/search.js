@@ -8,7 +8,7 @@
 
 import { Timeline } from "./timeline.js";
 
-const BUILD = "2026-11-30-7";
+const BUILD = "2026-11-30-8";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -172,10 +172,14 @@ class BM25 {
 
 // ---------- query parsing ----------
 
+// +word: the post must contain the word; -word: it must not. Both are whole words (after the same plural
+// stemming BM25 uses), in the text, image alt text or link card, and apply to every ranking. A +word still
+// being typed counts as a prefix. "a phrase" must appear exactly.
 function parseQuery(q, typing) {
-  const phrases = [], neg = [];
+  const phrases = [], neg = [], req = [];
   q = q.replace(/"([^"]+)"/g, (_, p) => { phrases.push(p.toLowerCase()); return " " + p + " "; });
   q = q.replace(/(^|\s)-([\p{L}\p{N}]+)/gu, (_, s, w) => { neg.push(stem(w.toLowerCase())); return s; });
+  q = q.replace(/(^|\s)\+([\p{L}\p{N}]+)/gu, (_, s, w) => { req.push(w.toLowerCase()); return s + w; });
   const ws = words(q);
   const open = typing && ws.length && /[\p{L}\p{N}]$/u.test(q);   // still typing the last word: treat it as a prefix
   const groups = [], raw = [];
@@ -188,7 +192,23 @@ function parseQuery(q, typing) {
       raw.push(vocab ? [w, ...vocabPrefix(w)] : [w]);
     } else if (!STOP.has(w) && (w.length > 1 || /\d/.test(w))) { groups.push([t]); raw.push(t === w ? [w] : [w, t]); }
   });
-  return { groups, raw, phrases, neg, text: q.trim() };
+  // A required word still being typed matches as a prefix, so results do not blank out mid-word.
+  const reqSets = req.map((w) => {
+    const last = open && ws.length && ws[ws.length - 1] === w;
+    return termDocs(last ? [stem(w), ...idx.bm.prefixTerms(w, 200)] : [stem(w)]);
+  });
+  return { groups, raw, phrases, neg, reqSets, negSets: neg.map((t) => termDocs([t])), text: q.trim() };
+}
+
+function termDocs(terms) {   // posts whose BM25 tokens include any of terms
+  const out = new Set();
+  for (const t of terms) {
+    const id = idx.bm.vocab.get(t);
+    if (id === undefined) continue;
+    const p = idx.bm.post[id];
+    for (let i = 0; i < p.length; i += 2) out.add(p[i]);
+  }
+  return out;
 }
 
 // ---------- hybrid (SparseUp) ----------
@@ -530,7 +550,7 @@ async function search({ typing = false } = {}) {
   const pq = parseQuery(q, typing);
   const keep = (d) => keep0(d)
     && pq.phrases.every((p) => idx.indexText[d].toLowerCase().includes(p))
-    && !pq.neg.some((n) => idx.bm.text[d].includes(n));
+    && pq.reqSets.every((set) => set.has(d)) && !pq.negSets.some((set) => set.has(d));
   const { sc, hit } = idx.bm.score(pq.groups);
   // Every query word should match (AND); fall back to the best partial matches when none match them all.
   let bmRank = rank(sc, (d) => keep(d) && hit[d] === pq.groups.length);
