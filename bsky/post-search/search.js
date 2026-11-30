@@ -7,9 +7,9 @@
 // straight from the PDS; they get BM25 at once and SparseUp vectors once the model is loaded.
 
 import { Timeline } from "./timeline.js";
-import { Topics, topicColor, denseRows } from "./topics.js";
+import { Topics, denseRows } from "./topics.js";
 
-const BUILD = "2026-11-30-11";
+const BUILD = "2026-11-30-12";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -477,7 +477,7 @@ function renderEntityPanel(docs) {
   for (const d of docs) for (const k of docEnts[d] ?? []) if (!efilt.includes(k) && !efilt.includes(ents.get(k)?.nameKey)) count.set(k, (count.get(k) ?? 0) + 1);
   const top = [...count].filter(([, n]) => n > 1 || docs.length < 20).sort((a, b) => b[1] - a[1]).slice(0, 14);
   $("ents").innerHTML = top.length ? `<span class="lab">${docs.length === idx.rows.length ? "Most mentioned" : "Mentioned in these posts"}</span>${top.map(([k, n]) => entButton(k, n)).join("")}` : "";
-  $("efilters").innerHTML = (tfilt >= 0 && topics ? `<button type="button" class="ent on topic" data-untopic="1" style="--c:${(([r, g, b]) => `rgb(${r * 255 | 0},${g * 255 | 0},${b * 255 | 0})`)(topicColor(tfilt))}" title="remove topic filter">topic: ${esc(topics.label(tfilt))} ×</button>` : "") + efilt.map((k) => `<button type="button" class="ent on l${ents.get(k)?.label ?? ents.get(nameSenses.get(k)?.[0])?.label}" data-unent="${esc(k)}" title="remove filter">${esc(entName(k))} ×</button>`).join("");
+  $("efilters").innerHTML = (tfilt >= 0 && topics ? `<button type="button" class="ent on topic" data-untopic="1" style="--c:${(([r, g, b]) => `rgb(${r * 255 | 0},${g * 255 | 0},${b * 255 | 0})`)(topics.colorOf(tfilt))}" title="remove topic filter">topic: ${esc(topics.label(tfilt))} ×</button>` : "") + efilt.map((k) => `<button type="button" class="ent on l${ents.get(k)?.label ?? ents.get(nameSenses.get(k)?.[0])?.label}" data-unent="${esc(k)}" title="remove filter">${esc(entName(k))} ×</button>`).join("");
 }
 
 // ---------- search ----------
@@ -526,6 +526,13 @@ function labelPosts() {   // word -> posts using it (snapshot posts only)
   }
   return (_labelPosts = m);
 }
+// One cluster always gathers everyday asides and replies whose subject lives elsewhere ("worst part of the book
+// honestly"): it survives dropping common terms, replies to others and low-fit posts from the clustering, so it is
+// a real group, and it is named for what it is. A topic counts as such when at least two of its three label words
+// are conversational. (A lift threshold looked cleaner offline but did not separate it on the page's own labels.)
+const CHATTER = new Set(("yeah yes yep nope thanks thank lol haha joke never really sure guess honestly people don mean " +
+  "agree right though actually maybe probably pretty feel love hate wow damn sorry fun funny stupid seriously exactly " +
+  "true wrong point said saying ever always nothing anything everything someone anyone kind bit lot").split(" "));
 function topicLabels(assign, k, size) {
   const N = idx.nSnap, best = Array.from({ length: k }, () => []), cnt = new Float32Array(k);
   for (const [term, docs] of labelPosts()) {
@@ -536,13 +543,16 @@ function topicLabels(assign, k, size) {
     for (const d of docs) if (assign[d] >= 0) cnt[assign[d]]++;
     for (let c = 0; c < k; c++) {
       if (cnt[c] < 3) continue;
-      const fc = cnt[c] / size[c], fa = df / N, sc = fc * Math.log(fc / fa);
+      const fc = cnt[c] / size[c], fa = df / N, lift = fc / fa, sc = fc * Math.log(lift);
       if (sc <= 0) continue;
       const b = best[c];
-      if (b.length < 3 || sc > b[b.length - 1][0]) { b.push([sc, term]); b.sort((x, y) => y[0] - x[0]); b.length = Math.min(b.length, 3); }
+      if (b.length < 3 || sc > b[b.length - 1][0]) { b.push([sc, term, lift]); b.sort((x, y) => y[0] - x[0]); b.length = Math.min(b.length, 3); }
     }
   }
-  return best.map((b) => b.map(([, t]) => t));
+  return {
+    labels: best.map((b) => b.map(([, t]) => t)),
+    generic: best.map((b) => !b.length || b.filter(([, t]) => CHATTER.has(t)).length >= 2),
+  };
 }
 
 let rowsLSA = null;

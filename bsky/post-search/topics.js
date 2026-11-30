@@ -178,7 +178,8 @@ function hsl(h, s, l) {
   return [f(0), f(8), f(4)];
 }
 const dark = () => matchMedia("(prefers-color-scheme: dark)").matches;
-export const topicColor = (c) => hsl((c * 137.508 + 200) % 360, 0.55, dark() ? 0.6 : 0.52);
+export const topicColor = (c) => hsl((c * 137.508 + 200) % 360, dark() ? 0.6 : 0.55, dark() ? 0.62 : 0.52);
+const GREY = [0.55, 0.55, 0.55];
 const css = ([r, g, b], a = 1) => `rgba(${r * 255 | 0},${g * 255 | 0},${b * 255 | 0},${a})`;
 
 // ---------- streamgraph rendering ----------
@@ -247,14 +248,21 @@ export class Topics {
     for (let d = 0; d < n; d++) if (assign[d] >= 0) assign[d] = rank[assign[d]];
     this.assign = assign; this.k = k; this.n = n;
     this.size = order.map((c) => size[c]);
-    this.labels = labeler(assign, k, this.size);
+    const named = labeler(assign, k, this.size);   // { labels: [[word]], generic: [bool] }
+    this.labels = named.labels; this.generic = named.generic;
     this.ms = performance.now() - t0; this.backend = backend;
     this.root.querySelector(".tp-note").textContent =
       `${n.toLocaleString()} posts in ${k} topics, clustered ${backend === "webgpu" ? `on WebGPU (${RESTARTS} restarts × ${ROUNDS} rounds)` : "on the CPU"} in ${this.ms.toFixed(0)} ms`;
     return { k, ms: this.ms, backend };
   }
 
-  label(c) { return this.labels[c]?.join(" · ") ?? ""; }
+  // A topic held together only by everyday words (see the labeler) is named for what it is.
+  label(c) {
+    const w = this.labels[c]?.join(" · ") ?? "";
+    return this.generic?.[c] ? `no single subject${w ? ` (${w})` : ""}` : w;
+  }
+
+  colorOf(c) { return this.generic?.[c] ? GREY : topicColor(c); }
 
   // Redraw for a set of posts: monthOf(d) in 0..M-1, range = the timeline window [lo, hi].
   update(docs, monthOf, M, range) {
@@ -298,8 +306,8 @@ export class Topics {
       const lift = narrowed && sa > 0 ? sw / sa : 1;
       const mark = lift >= 1.5 ? `<span class="up" title="${lift.toFixed(1)}× its usual share">▲ ${lift.toFixed(1)}×</span>`
         : lift <= 0.67 ? `<span class="down" title="${lift.toFixed(1)}× its usual share">▼ ${lift.toFixed(1)}×</span>` : "";
-      return `<li data-topic="${c}" class="${c === this.picked ? "on" : ""}"><i style="background:${css(topicColor(c))}"></i>
-        <span class="tp-name">${this.label(c)}</span><span class="tp-bar"><b style="width:${(sw * 100).toFixed(1)}%;background:${css(topicColor(c), 0.8)}"></b></span>
+      return `<li data-topic="${c}" class="${c === this.picked ? "on" : ""}"><i style="background:${css(this.colorOf(c))}"></i>
+        <span class="tp-name">${this.label(c)}</span><span class="tp-bar"><b style="width:${(sw * 100).toFixed(1)}%;background:${css(this.colorOf(c), 0.8)}"></b></span>
         <span class="tp-pct">${(sw * 100).toFixed(1)}%</span>${mark}</li>`;
     }).join("");
   }
@@ -335,11 +343,11 @@ export class Topics {
       const push = (x, y, c, a) => { v[o++] = x; v[o++] = y; v[o++] = c[0]; v[o++] = c[1]; v[o++] = c[2]; v[o++] = a; };
       const cum = new Float32Array(M);
       for (let c = 0; c < k; c++) {
-        const col = topicColor(c), dim = this.picked >= 0 && this.picked !== c;
+        const col = this.colorOf(c), dim = this.picked >= 0 && this.picked !== c;
         for (let m = 0; m < M - 1; m++) {
           const y0a = cum[m], y1a = y0a + sh[m * k + c], y0b = cum[m + 1], y1b = y0b + sh[(m + 1) * k + c];
           if (y1a - y0a + y1b - y0b <= 0) continue;
-          const a = dim ? 0.15 : m <= hi && m + 1 >= lo ? 0.92 : 0.4;
+          const a = dim ? 0.15 : m <= hi && m + 1 >= lo ? 0.95 : 0.6;
           const xa = xs(m), xb = xs(m + 1);
           push(xa, y0a, col, a); push(xb, y0b, col, a); push(xa, y1a, col, a);
           push(xa, y1a, col, a); push(xb, y0b, col, a); push(xb, y1b, col, a);
@@ -361,7 +369,7 @@ export class Topics {
     g.clearRect(0, 0, W, H);
     for (let c = 0; c < k; c++) {
       const dim = this.picked >= 0 && this.picked !== c;
-      g.fillStyle = css(topicColor(c), dim ? 0.15 : 0.85);
+      g.fillStyle = css(this.colorOf(c), dim ? 0.15 : 0.85);
       g.beginPath();
       for (let m = 0; m < M; m++) g.lineTo(xs(m) * W, H - (cum[m] + sh[m * k + c]) * H);
       for (let m = M - 1; m >= 0; m--) g.lineTo(xs(m) * W, H - cum[m] * H);

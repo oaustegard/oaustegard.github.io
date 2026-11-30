@@ -102,7 +102,10 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   instead gave clusters of unrelated subjects. `topics.js` runs spherical k-means on those rows in the browser,
   on WebGPU when available (4 seeded k-means++ restarts × 25 rounds, one thread per post for the assignment and one
   per centre coordinate for the update; same assignments as its JS fallback on the snapshot), numbers topics by
-  size, and labels each by the words (links removed) its posts use far more than posts overall. Posts newer than
+  size, and labels each by the words (links removed) its posts use far more than posts overall. One cluster
+  always gathers everyday asides and replies whose subject lives elsewhere ("worst part of the book honestly"); it
+  survived dropping common terms, replies to others and poorly described posts from the clustering, so it is shown
+  in grey as "no single subject" (two of its three label words conversational, such as "yeah" or "people"). Posts newer than
   the snapshot have no topic until the next build.
 - **Page files.** `index.html` and `search.js` do the loading, both rankings and the rendering in the browser;
   the BM25 index is built when the page loads. `timeline.js` draws the timeline and `topics.js` the topics (both WebGPU, or Canvas 2D where
