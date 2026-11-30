@@ -110,7 +110,8 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   instead gave clusters of unrelated subjects. `topics.js` runs spherical k-means on those rows in the browser,
   on WebGPU when available (4 seeded k-means++ restarts × 25 rounds, one thread per post for the assignment and one
   per centre coordinate for the update; same assignments as its JS fallback on the snapshot), numbers topics by
-  size, and labels each by the words (links removed) its posts use far more than posts overall. One cluster
+  size, and labels each by up to two named entities its posts mention at 3× or more their usual rate,
+  then by the words (links removed) its posts use far more than posts overall. One cluster
   always gathers everyday asides and replies whose subject lives elsewhere ("worst part of the book honestly"); it
   survived dropping common terms, replies to others and poorly described posts from the clustering, so it is shown
   in grey as "no single subject" (two of its three label words conversational, such as "yeah" or "people"). Posts newer than

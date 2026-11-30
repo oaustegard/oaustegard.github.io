@@ -9,7 +9,7 @@
 import { Timeline } from "./timeline.js";
 import { Topics, denseRows } from "./topics.js";
 
-const BUILD = "2026-11-30-13";
+const BUILD = "2026-11-30-14";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -568,10 +568,28 @@ function topicLabels(assign, k, size) {
       if (b.length < 3 || sc > b[b.length - 1][0]) { b.push([sc, term, lift]); b.sort((x, y) => y[0] - x[0]); b.length = Math.min(b.length, 3); }
     }
   }
-  return {
-    labels: best.map((b) => b.map(([, t]) => t)),
-    generic: best.map((b) => !b.length || b.filter(([, t]) => CHATTER.has(t)).length >= 2),
-  };
+  const generic = best.map((b) => !b.length || b.filter(([, t]) => CHATTER.has(t)).length >= 2);
+  // Prefer named entities as labels (cleaner than words): up to two that the topic's posts mention at least 3
+  // times and at 3x or more their rate over all posts, ranked like the words; words fill the rest.
+  const entBest = Array.from({ length: k }, () => []);
+  for (const [key, e] of ents) {
+    let df = 0; cnt.fill(0);
+    for (const d of e.docs) if (d < N) { df++; if (assign[d] >= 0) cnt[assign[d]]++; }
+    if (df < 4) continue;
+    for (let c = 0; c < k; c++) {
+      if (cnt[c] < 3) continue;
+      const fc = cnt[c] / size[c], lift = fc / (df / N);
+      if (lift < 3) continue;
+      const b = entBest[c], sc = fc * Math.log(lift);
+      if (b.length < 2 || sc > b[b.length - 1][0]) { b.push([sc, e.name]); b.sort((x, y) => y[0] - x[0]); b.length = Math.min(b.length, 2); }
+    }
+  }
+  const labels = best.map((b, c) => {
+    const out = entBest[c].map(([, n]) => n), low = new Set(out.map((n) => n.toLowerCase()));
+    for (const [, t] of b) { if (out.length === 3) break; if (![...low].some((n) => n.includes(t) || t.includes(n))) { out.push(t); low.add(t); } }
+    return out;
+  });
+  return { labels, generic };
 }
 
 let rowsLSA = null;
