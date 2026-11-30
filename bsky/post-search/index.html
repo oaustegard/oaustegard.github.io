@@ -3,10 +3,10 @@
 <meta charset="utf-8">
 <title>Post Search</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Search every post on austegard.com's Bluesky account, including the Twitter (2009–2022) and Mastodon (2022–2024) archives imported into it. BM25 answers as you type; switch on Hybrid to add SparseUp v2 learned sparse retrieval, run on your GPU.">
+<meta name="description" content="Search every post on austegard.com's Bluesky account, including the Twitter (2009–2022) and Mastodon (2022–2024) archives imported into it: keyword and SparseUp v2 term search as you type, a timeline, entity filters, and an optional query encoder on your GPU.">
 <meta name="ai-disclosure" content="ai-assisted">
 <meta property="og:title" content="Post Search">
-<meta property="og:description" content="Search every post on austegard.com's Bluesky account, Twitter and Mastodon archives included: BM25 as you type, hybrid with SparseUp v2 on your GPU.">
+<meta property="og:description" content="Search every post on austegard.com's Bluesky account, Twitter and Mastodon archives included: keyword and SparseUp v2 term search as you type, a timeline and entity filters.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://austegard.com/bsky/post-search/">
 <style>
@@ -75,12 +75,14 @@
   #ents .lab { font-size:.72rem; color:var(--dim); font-family:ui-monospace, Menlo, monospace; margin-right:.2rem; }
   button.ent { font-size:.7rem; padding:.05rem .4rem; border-radius:10px; border-width:1px; }
   button.ent small { color:var(--dim); }
+  .key { border-bottom:2px solid var(--c); }
   button.ent.on { background:var(--soft); font-weight:600; }
   /* entity types: people warm, organizations blue, AI models violet, software teal, languages green,
      products amber, places rose, events slate */
   .l0 { --c:#e8590c; } .l1 { --c:#1c7ed6; } .l2 { --c:#9c36b5; } .l3 { --c:#0ca678; }
   .l4 { --c:#2f9e44; } .l5 { --c:#f08c00; } .l6 { --c:#d6336c; } .l7 { --c:#5c6b7a; }
   button.ent { border-color:var(--c); background:color-mix(in srgb, var(--c) 9%, var(--card)); }
+  .key { border-bottom:2px solid var(--c); }
   button.ent.on { background:color-mix(in srgb, var(--c) 22%, var(--card)); }
   details.box { border:1px solid var(--line); border-radius:6px; padding:.45rem .8rem; margin:1.2rem 0; font-size:.85rem; }
   details.box summary { cursor:pointer; color:var(--dim); }
@@ -95,7 +97,7 @@
     <button type="submit">Search</button>
   </form>
   <div class="ctl">
-    <label title="Add SparseUp v2 (learned sparse retrieval) to BM25. Downloads a 151 MB model once and runs it on your GPU.">
+    <label title="Expand your query with the SparseUp v2 model on your GPU, as well as the posts. Downloads 151 MB once.">
       <input type="checkbox" id="hybrid"> Hybrid</label><span id="hybrid-note"></span>
     <label>Sort <select id="sort"><option value="rel">relevance</option><option value="new">newest</option><option value="old">oldest</option></select></label>
     <label>From <select id="src"><option value="all">everywhere</option><option value="bluesky">Bluesky</option><option value="mastodon">Mastodon</option><option value="twitter">Twitter</option></select></label>
@@ -112,26 +114,29 @@
   <button id="more" hidden>Show more</button>
   <details class="box">
     <summary>How it works</summary>
-    <p>Every morning a GitHub Action saves a snapshot of the account's posts. For each post it stores what
+    <p>Every day at 06:17 UTC a GitHub Action saves a snapshot of the account's posts. For each post it stores what
     <a href="https://huggingface.co/Linkup-Platform/linkup-sparseup-embed-v2">SparseUp v2</a>, a learned sparse retrieval model,
     makes of it: up to 128 weighted vocabulary terms, some of them words the post never uses. Posts written since then come
     straight from the server Bluesky keeps the account on.</p>
     <p><b>Search</b> merges two rankings as you type. One is BM25, a classic keyword ranking, over the post text: it needs every
-    word, and a word still being typed counts as a prefix. The other is BM25 over the posts' SparseUp terms, so posts that never
-    use your word but are about it turn up too. <code>"quotes"</code> require the exact phrase; <code>-word</code> excludes it. A link
-    with <code>?q=…</code> answers the moment the snapshot loads. A badge on each post says which ranking found it, and the shaded
-    terms under it are the SparseUp terms that matched, in italics when they are not your words.</p>
-    <p><b>Hybrid</b> downloads the SparseUp model itself (151 MB, kept after the first time) and runs it on your GPU, so your query
-    gets expanded as well as the posts, with the model's own weights; that replaces the SparseUp-terms ranking. It needs WebGPU,
-    and the checkbox stays off without it.</p>
+    word, and a word still being typed counts as a prefix. The other looks your words up among the posts' SparseUp terms, so posts
+    that never use your word but are about it turn up too. <code>"quotes"</code> require the exact phrase and <code>-word</code>
+    excludes it, in both. A badge on each post says which ranking found it, and the shaded terms under it are the SparseUp terms
+    that matched, in italics when they are not your words.</p>
+    <p><b>Hybrid</b> downloads the SparseUp model itself (151 MB, kept after the first time) and runs it on your GPU, so your query is
+    expanded too: "machine learning hype" also matches posts about "ml", "training" and "intelligence". That ranking takes the place
+    of the term lookup. It needs WebGPU, and the checkbox stays off without it.</p>
     <p><b>Timeline.</b> The bars count the matching posts per month, coloured by where they were first posted. Drag across them,
-    or move the two handles, to keep only a date range; "clear dates" undoes it.</p>
-    <p><b>Entities.</b> Each post's people, organizations, AI models, software, programming languages, products, places and events
-    show as coloured buttons under it, tagged by <a href="https://huggingface.co/knowledgator/gliner-bi-base-v2.0">GLiNER</a>. Each
-    name's type is then settled from all the posts that mention it, so "Claude" is an AI model throughout. A name used in clearly
-    different ways can split into senses, shown with their type. Click one to show only the posts that mention it; with no words
-    in the box they are listed by date, so sorting oldest first shows when a name first appears. The types are a model's reading,
-    so expect some misses.</p>
+    or move the two handles, to keep only a date range; "clear dates" or a double-click undoes it. Bars outside the range stay, so
+    it can be widened again.</p>
+    <p><b>Entities.</b> <a href="https://huggingface.co/knowledgator/gliner-bi-base-v2.0">GLiNER</a>, an entity-recognition model,
+    tags each post's <span class="key l0">people</span>, <span class="key l1">organizations</span>, <span class="key l2">AI models</span>,
+    <span class="key l3">software</span>, <span class="key l4">programming languages</span>, <span class="key l5">products</span>,
+    <span class="key l6">places</span> and <span class="key l7">events</span>. It judges each mention alone and called "Claude" a person
+    in two posts out of three, so each name's type is then settled from all the posts that mention it. A name used in clearly
+    different ways can split into senses, shown with their type. The names most mentioned in the results sit above them; click one to
+    show only the posts that mention it. With no words in the box those are listed by date, so sorting oldest first shows when a
+    name first appears. The types are a model's reading, so expect some misses.</p>
   </details>
   <footer>
     <p>The page downloads the posts and, for Hybrid, the model; your queries never leave the browser.</p>
