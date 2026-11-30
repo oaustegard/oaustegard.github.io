@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Post Search</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Search every post on austegard.com's Bluesky account, including the Twitter (2009–2022) and Mastodon (2022–2024) archives imported into it. BM25 answers as you type; switch on Hybrid to add SparseUp v2 learned sparse retrieval, run on your GPU.">
+<meta name="ai-disclosure" content="ai-assisted">
+<meta property="og:title" content="Post Search">
+<meta property="og:description" content="Search every post on austegard.com's Bluesky account, Twitter and Mastodon archives included: BM25 as you type, hybrid with SparseUp v2 on your GPU.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://austegard.com/bsky/post-search/">
+<style>
+  :root { color-scheme: light dark; --fg:#151515; --dim:#686660; --bg:#fbfbf9; --line:#d8d6d0;
+          --card:#fff; --soft:#f2f1ec; --accent:#2d5b8a; --ok:#1a7f4b; --warn:#9a5b00; --bad:#b3261e; --mark:#fff1a8; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg:#e8e6e1; --dim:#9a978f; --bg:#16171a; --line:#33353a; --card:#1d1f23;
+            --soft:#23252a; --accent:#8db6e0; --ok:#4fbf87; --warn:#e0a54a; --bad:#f2836b; --mark:#5a4b12; }
+  }
+  * { box-sizing: border-box; }
+  html, body { overflow-x: hidden; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 ui-serif, Georgia, "Times New Roman", serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 1.6rem 1rem 3rem; }
+  h1 { font-size: 1.55rem; margin: 0 0 .25rem; font-weight: 600; }
+  h2 { font-size: 1rem; margin: 1.2rem 0 .4rem; color: var(--dim); font-weight: 600; }
+  p.sub { color: var(--dim); margin: 0 0 1rem; font-size: .95rem; }
+  a { color: var(--accent); }
+  code, button, select, input, .badge, .pmeta, #status, #summary, .ctl, .chips, #counts { font-family: ui-monospace,
+    SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+  form { display:flex; gap:.5rem; }
+  input[type=search] { flex:1; min-width:0; font-size:1rem; padding:.6rem .75rem; border:1px solid var(--line); border-radius:5px;
+             background:var(--card); color:var(--fg); }
+  button, select { font-size:.82rem; padding:.42rem .7rem; border:1px solid var(--line); border-radius:4px; background:var(--card); color:var(--fg); cursor:pointer; }
+  .ctl { display:flex; gap:.8rem; flex-wrap:wrap; align-items:center; margin:.6rem 0; font-size:.8rem; color:var(--dim); }
+  .ctl label { display:inline-flex; gap:.35rem; align-items:center; }
+  #hybrid-note { font-size:.74rem; }
+  #hybrid-note.loading { color:var(--warn); } #hybrid-note.ready { color:var(--ok); } #hybrid-note.error { color:var(--bad); }
+  #status, #counts { font-size:.76rem; color:var(--dim); }
+  #status.bad { color:var(--bad); }
+  #summary { font-size:.78rem; color:var(--dim); margin:.8rem 0 .3rem; }
+  ol#results { list-style:none; padding:0; margin:0; }
+  li.post { border-bottom:1px solid var(--line); padding:.7rem 0; overflow-wrap:anywhere; }
+  .pmeta { font-size:.74rem; color:var(--dim); display:flex; gap:.4rem; flex-wrap:wrap; align-items:center; margin:.1rem 0; }
+  .pmeta a.date { color:var(--dim); }
+  .ptext { white-space:pre-wrap; margin:.2rem 0; }
+  .badge { font-size:.68rem; padding:.05rem .4rem; border:1px solid var(--line); border-radius:3px; }
+  .src-twitter { border-color:#1d9bf0; } .src-mastodon { border-color:#6364ff; } .src-bluesky { border-color:#0a7aff; }
+  .arms { letter-spacing:.1em; }
+  mark { background:var(--mark); color:inherit; padding:0 .05em; border-radius:2px; }
+  .chips { display:flex; gap:.3rem; flex-wrap:wrap; margin-top:.25rem; font-size:.68rem; }
+  .chips span { padding:.02rem .35rem; border-radius:3px; background:var(--soft); }
+  .chips span.exp { font-style:italic; color:var(--dim); }
+  #more { margin:1rem 0; }
+  #ents, #efilters, .ents { display:flex; gap:.3rem; flex-wrap:wrap; align-items:center; margin:.3rem 0; }
+  #ents .lab { font-size:.72rem; color:var(--dim); font-family:ui-monospace, Menlo, monospace; margin-right:.2rem; }
+  button.ent { font-size:.7rem; padding:.05rem .4rem; border-radius:10px; border-width:1px; }
+  button.ent small { color:var(--dim); }
+  button.ent.on { background:var(--soft); font-weight:600; }
+  .l0 { border-color:#c2410c; } .l1 { border-color:#2563eb; } .l2 { border-color:#7c3aed; } .l3 { border-color:#0d9488; }
+  .l4 { border-color:#4d7c0f; } .l5 { border-color:#b45309; } .l6 { border-color:#be185d; } .l7 { border-color:#64748b; }
+  details.box { border:1px solid var(--line); border-radius:6px; padding:.45rem .8rem; margin:1.2rem 0; font-size:.85rem; }
+  details.box summary { cursor:pointer; color:var(--dim); }
+  footer { font-size:.8rem; color:var(--dim); border-top:1px solid var(--line); padding-top:.8rem; margin-top:1.5rem; }
+</style>
+<script src="/experiments/gpu-bridge/web/relay.js"></script>
+<main>
+  <h1>Post Search</h1>
+  <p class="sub">Every post on <a href="https://bsky.app/profile/austegard.com">@austegard.com</a>, including the Twitter and Mastodon archives imported into it.</p>
+  <form id="form" action="" method="get" role="search">
+    <input type="search" id="q" name="q" placeholder="Search posts — words, &quot;a phrase&quot;, -exclude" autocomplete="off" autofocus>
+    <button type="submit">Search</button>
+  </form>
+  <div class="ctl">
+    <label title="Add SparseUp v2 (learned sparse retrieval) to BM25. Downloads a 151 MB model once and runs it on your GPU.">
+      <input type="checkbox" id="hybrid"> Hybrid</label><span id="hybrid-note"></span>
+    <label>Sort <select id="sort"><option value="rel">relevance</option><option value="new">newest</option><option value="old">oldest</option></select></label>
+    <label>From <select id="src"><option value="all">everywhere</option><option value="bluesky">Bluesky</option><option value="mastodon">Mastodon</option><option value="twitter">Twitter</option></select></label>
+  </div>
+  <div id="status">Loading…</div>
+  <div id="counts"></div>
+  <div id="efilters"></div>
+  <div id="summary"></div>
+  <div id="ents"></div>
+  <ol id="results"></ol>
+  <button id="more" hidden>Show more</button>
+  <details class="box">
+    <summary>How it works</summary>
+    <p>A GitHub Action rebuilds a snapshot of the account's posts every morning and writes, for each post, its
+    <a href="https://huggingface.co/Linkup-Platform/linkup-sparseup-embed-v2">SparseUp v2</a> vector: up to 128 weighted
+    vocabulary terms, some of them words the post never uses. Posts written since the snapshot come straight from the account's PDS.</p>
+    <p><b>BM25</b> (the default, a classic keyword ranking) ranks posts by the query's words, and needs every word to match. A word still being typed counts as a
+    prefix. <code>"quotes"</code> require the exact phrase; <code>-word</code> excludes it. A link with <code>?q=…</code> answers with BM25 at once.</p>
+    <p><b>Hybrid</b> downloads the SparseUp model (151 MB, cached after the first time), runs it on your GPU with WebGPU to turn the query
+    into weighted terms, scores every post's vector, and combines the two rankings. A badge on each post says
+    whether BM25, SparseUp or both found it, and the grey terms under the post are the ones that matched, in italics when SparseUp added them.
+    Browsers without WebGPU keep the checkbox switched off.</p>
+    <p><b>Entities.</b> The morning build also tags each post's people, organizations, AI models, software, programming languages,
+    products, places and events with <a href="https://huggingface.co/knowledgator/gliner-bi-base-v2.0">GLiNER</a>. Click one to show only
+    the posts that mention it; with no words in the box they are listed by date, so sorting oldest first shows when a name first appears.
+    These entity chips are a model's guesses, so expect some misses and misfires.</p>
+  </details>
+  <footer>
+    <p>The page downloads the posts and, for Hybrid, the model; your queries never leave the browser.</p>
+  </footer>
+</main>
+<script type="module" src="search.js"></script>
