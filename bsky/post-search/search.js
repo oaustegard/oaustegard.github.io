@@ -6,7 +6,7 @@
 // from the snapshot, and fuses that ranking with BM25 by reciprocal rank. Posts newer than the snapshot come
 // straight from the PDS; they get BM25 at once and SparseUp vectors once the model is loaded.
 
-const BUILD = "2026-11-30-2";
+const BUILD = "2026-11-30-3";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -329,9 +329,9 @@ function entButton(k, n) {
 
 function renderEntityPanel(docs) {
   const count = new Map();
-  for (const d of docs) for (const [text] of idx.rows[d][8] ?? []) {
-    const k = entKey(text);
-    if (ents.has(k) && !efilt.includes(k)) count.set(k, (count.get(k) ?? 0) + 1);
+  for (const d of docs) {   // posts, not mentions: a post can carry one name under two labels
+    const seen = new Set((idx.rows[d][8] ?? []).map(([text]) => entKey(text)));
+    for (const k of seen) if (ents.has(k) && !efilt.includes(k)) count.set(k, (count.get(k) ?? 0) + 1);
   }
   const top = [...count].filter(([, n]) => n > 1 || docs.length < 20).sort((a, b) => b[1] - a[1]).slice(0, 14);
   $("ents").innerHTML = top.length ? `<span class="lab">${docs.length === idx.rows.length ? "Most mentioned" : "Mentioned in these posts"}</span>${top.map(([k, n]) => entButton(k, n)).join("")}` : "";
