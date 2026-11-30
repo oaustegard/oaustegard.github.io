@@ -8,7 +8,7 @@
 
 import { Timeline } from "./timeline.js";
 
-const BUILD = "2026-11-30-6";
+const BUILD = "2026-11-30-7";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -220,6 +220,16 @@ async function cachedFetch(url, onBytes) {
   return new Response(blob, { headers });
 }
 
+// The term ranking only matches a post on its TERM_TOP heaviest SparseUp terms. Further down its 128 the
+// model's expansions turn into noise: "Musk" sits around rank 50 in posts that @-mention "aseemk" (subword
+// pieces "ase", "esk"), and 108 of the 127 posts carrying the term without the word have it below rank 16,
+// against none of the 5 that use the word (likewise "jquery": 35 of 38 against 1 of 16).
+const TERM_TOP = 16;
+function nthLargest(a, k) {
+  if (a.length <= k) return 0;
+  return Float64Array.from(a).sort().reverse()[k - 1];
+}
+
 function buildSparseIndex(v, n) {
   // Inverted index over the snapshot's document vectors: term id -> (doc, weight) postings.
   const { off, ids, vals, scale } = v;
@@ -229,13 +239,17 @@ function buildSparseIndex(v, n) {
   for (let i = 0; i < ids.length; i++) start[ids[i] + 1]++;
   for (let i = 1; i < start.length; i++) start[i] += start[i - 1];
   const fill = start.slice(0, -1), doc = new Uint32Array(ids.length), w = new Float32Array(ids.length);
+  const top = new Uint8Array(ids.length);   // 1 when the term is among the post's TERM_TOP heaviest
   const dl = new Float32Array(n);   // a post's total term weight: its "length" for BM25 over the SparseUp terms
-  for (let d = 0; d < n; d++) for (let j = off[d]; j < off[d + 1]; j++) {
-    const p = fill[ids[j]]++, x = vals[j] * scale[d];
-    doc[p] = d; w[p] = x; dl[d] += x;
+  for (let d = 0; d < n; d++) {
+    const cut = nthLargest(vals.subarray(off[d], off[d + 1]), TERM_TOP);
+    for (let j = off[d]; j < off[d + 1]; j++) {
+      const p = fill[ids[j]]++, x = vals[j] * scale[d];
+      doc[p] = d; w[p] = x; top[p] = vals[j] >= cut ? 1 : 0; dl[d] += x;
+    }
   }
   const avg = dl.reduce((a, b) => a + b, 0) / Math.max(1, n);
-  return { start, doc, w, dl, avg, n, extra: new Map() };   // extra: doc -> {id: weight} for posts encoded in the browser
+  return { start, doc, w, top, dl, avg, n, extra: new Map() };   // extra: doc -> {id: weight} for posts encoded in the browser
 }
 
 async function ensureModel() {
@@ -328,7 +342,7 @@ function vocabPrefix(p, cap = 20) {
 }
 
 function termScores(rawGroups) {
-  const { start, doc, w, dl, avg, n, extra } = sparse, k1 = 1.2, b = 0.75;
+  const { start, doc, w, top, dl, avg, n, extra } = sparse, k1 = 1.2, b = 0.75;
   const N = idx.rows.length, sc = new Float32Array(N), qv = {};
   for (const words of rawGroups) {
     const ids = new Set();
@@ -341,15 +355,22 @@ function termScores(rawGroups) {
       const idf = Math.log(1 + (n - df + 0.5) / (df + 0.5));
       qv[id] = idf;
       for (let p = start[id]; p < start[id + 1]; p++) {
+        if (!top[p]) continue;
         const d = doc[p], f = w[p];
         const s = idf * f * (k1 + 1) / (f + k1 * (1 - b + b * dl[d] / avg));
         if (s > (best.get(d) ?? 0)) best.set(d, s);
       }
-      for (const [d, dv] of extra) if (id in dv) { const s = idf * dv[id]; if (s > (best.get(d) ?? 0)) best.set(d, s); }
+      for (const [d, dv] of extra) if (id in dv && dv[id] >= extraCut(d, dv)) { const s = idf * dv[id]; if (s > (best.get(d) ?? 0)) best.set(d, s); }
     }
     for (const [d, s] of best) sc[d] += s;
   }
   return { sc, qv };
+}
+
+const extraCuts = new Map();
+function extraCut(d, dv) {
+  if (!extraCuts.has(d)) extraCuts.set(d, nthLargest(Object.values(dv), TERM_TOP));
+  return extraCuts.get(d);
 }
 
 const tokenOf = (id) => (sp ? sp.token(id) : idWord[id] ?? "").trim().toLowerCase();
@@ -625,9 +646,10 @@ function card(d, info) {
 
 function renderResults(order, info, took) {
   const n = order.length;
-  $("summary").textContent = n
-    ? `${n.toLocaleString()} post${n === 1 ? "" : "s"}${info.partial ? " match some of the words" : ""} · ${info.arm} · ${took.toFixed(0)} ms`
-    : "No posts match.";
+  const textHits = info.inBm ? order.filter((d) => info.inBm.has(d)).length : n;
+  $("summary").textContent = !n ? "No posts match."
+    : !textHits && info.inBm ? `No post uses these words; ${n.toLocaleString()} post${n === 1 ? "" : "s"} about them, found by ${info.hybrid ? "SparseUp" : "their SparseUp terms"} · ${took.toFixed(0)} ms`
+    : `${n.toLocaleString()} post${n === 1 ? "" : "s"}${info.partial ? " match some of the words" : ""} · ${info.arm} · ${took.toFixed(0)} ms`;
   $("results").innerHTML = order.slice(0, shown).map((d) => card(d, info)).join("");
   $("more").hidden = n <= shown;
   renderEntityPanel(order);

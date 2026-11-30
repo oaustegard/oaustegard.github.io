@@ -9,8 +9,10 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
 
 - **Search as you type.** Results merge two rankings. The text ranking is BM25 over the post text and needs
   every query word (the word still being typed counts as a prefix). The term ranking looks the query words up
-  among the vocabulary terms that SparseUp, a learned sparse retrieval model, stored for each post, and scores
-  them with BM25; it also finds posts that never use the word but are about it. `"phrases"` and `-word` filter
+  among the 16 heaviest vocabulary terms that SparseUp, a learned sparse retrieval model, stored for each post,
+  and scores them with BM25; it also finds posts that never use the word but are about it (`@elonmusk` and
+  "Elon" posts for "musk"). Lower-ranked terms are left out because they turn into noise: "Musk" sits around
+  rank 50 of 128 in replies to "@aseemk". When no post uses the words, the summary says so. `"phrases"` and `-word` filter
   both rankings. `?q=` links answer from the snapshot as soon as it loads.
 - **Badges and terms.** Each result says which ranking found it (text, SparseUp terms or both; with Hybrid on,
   BM25, SparseUp or both), and shows the SparseUp terms it matched, in italics when they are not query words.
