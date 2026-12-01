@@ -9,7 +9,7 @@
 import { Timeline } from "./timeline.js";
 import { Topics, denseRows } from "./topics.js";
 
-const BUILD = "2026-11-30-14";
+const BUILD = "2026-11-30-15";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -585,6 +585,7 @@ function topicLabels(assign, k, size) {
     }
   }
   const labels = best.map((b, c) => {
+    if (generic[c]) return b.map(([, t]) => t);   // a topic without a subject: its words say so, stray names do not
     const out = entBest[c].map(([, n]) => n), low = new Set(out.map((n) => n.toLowerCase()));
     for (const [, t] of b) { if (out.length === 3) break; if (![...low].some((n) => n.includes(t) || t.includes(n))) { out.push(t); low.add(t); } }
     return out;
