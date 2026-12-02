@@ -33,7 +33,7 @@ The 34-second loop, by default:
 - **The address bar** carries every setting and layer change as it happens, so a link reproduces the effect. Layers are numbered far to near, so "shape 7 of 8 in red" means the same thing on any picture: pick another picture and the changes apply to it. **Copy link** copies it. **From a web address** loads a picture whose server allows cross-origin use (Wikimedia's does), and that address goes in the link too; a picture from your computer stays on your computer.
 - **Size**: the longest side the picture is traced at (700, 1000 or 1400 px). Larger means more patches, a bigger file and slower playback.
 - **Paint it** re-runs with the current settings.
-- **Download**: the animated file or just the finished picture, each as `.svg` or `.svgz` (the same file gzipped, about a quarter of the size). The finished picture has no animation and no sketch.
+- **Download**: the animated file or just the finished picture, each as `.svg` or `.svgz` (the same file gzipped, about a quarter of the size). The finished picture has no animation and no sketch. **Web Tile .tile** packs the animated painting as a [Web Tile](https://webtil.es/), a small app that runs inside posts and chats without network access; open it at [make.webtil.es](https://make.webtil.es/) to preview it, or publish it at [appmosphe.re](https://appmosphe.re/publish).
 - The **scrubber** pauses the animation and jumps to any moment. The labels under it mark the beats.
 
 Nothing is uploaded; the whole thing runs on the page.
@@ -50,5 +50,6 @@ Nothing is uploaded; the whole thing runs on the page.
 - Depth: [Depth Anything V2 Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf) (Apache-2.0) via [Transformers.js](https://huggingface.co/docs/transformers.js) and the [onnx-community export](https://huggingface.co/onnx-community/depth-anything-v2-small).
 - Color shifts: [OKLab](https://bottosson.github.io/posts/oklab/) by Björn Ottosson.
 - Faces: Google's [MediaPipe face detector](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector) (Apache-2.0); focus maps after [image-to-wgsl](https://github.com/oaustegard/experiments/tree/main/image-to-wgsl).
+- Web Tile format: [Web Tiles](https://webtil.es/) and [DASL](https://dasl.ing/) by Robin Berjon and contributors; the `.tile` writer matches their `@dasl/tile-writer`.
 - Primitive drawings: in the spirit of Michael Fogleman's [primitive](https://github.com/fogleman/primitive).
 - Inspired by [svjeez](https://github.com/saiashirwad/svjeez) by Sai Ashirwad; tracer from [image-to-svg](https://github.com/oaustegard/claude-skills/tree/main/image-to-svg).
