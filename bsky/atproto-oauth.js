@@ -126,7 +126,7 @@ export class BskyOAuth {
   async load() {
     if (this.client) return this.client;
     const { BrowserOAuthClient } = await import(LIB);
-    const redirect = location.origin.replace('//localhost', '//127.0.0.1') + this.path;
+    const redirect = this.redirect = location.origin.replace('//localhost', '//127.0.0.1') + this.path;
     const clientId = this.loopback
       ? `http://localhost?redirect_uri=${encodeURIComponent(redirect)}&scope=${encodeURIComponent(this.scope + ' transition:generic')}`
       : location.origin + this.metadata;
@@ -200,7 +200,8 @@ export class BskyOAuth {
     } catch (e) { /* ignore */ }
     try {
       const client = await this.load();
-      await client.signInRedirect(h, { scope: this.currentScope() });
+      /* the shared client lists every page; without redirect_uri the server returns to the first one */
+      await client.signInRedirect(h, { scope: this.currentScope(), redirect_uri: this.redirect });
     } catch (e) {
       if (retry && /scope/i.test(String(e && e.message || e)) && this.stepDown()) return this.signIn(h, { retry: false, intent });
       throw e;

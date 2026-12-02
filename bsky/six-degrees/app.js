@@ -7,7 +7,7 @@ import { createApi, createCache } from './api.js';
 import { findPath } from './path.js';
 import { TIERS } from './metrics.js';
 
-const BUILD = '2026-12-02a';
+const BUILD = '2026-12-02b';
 const OAUTH_LIB = 'https://cdn.jsdelivr.net/npm/@atproto/oauth-client-browser@0.5.11/+esm';
 // One OAuth client for every /bsky page: the browser keeps one session per origin, so each page asks for
 // the same union of permissions (atproto-oauth.js) and a sign-in on any page works on the others.
@@ -262,7 +262,7 @@ async function signIn(h) {
   h = String(h || $('handle').value).trim().replace(/^@/, '');
   if (!h) { $('handle').focus(); return; }
   LS.set('lastHandle', h);
-  try { await (await oauthClient()).signInRedirect(h, { scope: LS.get('scopeFallback', false) ? 'atproto transition:generic' : SCOPE }); }
+  try { await (await oauthClient()).signInRedirect(h, { scope: LS.get('scopeFallback', false) ? 'atproto transition:generic' : SCOPE, redirect_uri: REDIRECT.replace('//localhost', '//127.0.0.1') }); }   // shared client: name this page
   catch (e) { log(`sign-in: ${e.message || e}`, 'bad'); }
 }
 $('signin').onclick = async () => {
