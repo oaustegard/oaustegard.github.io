@@ -25,6 +25,7 @@ The 34-second loop, by default:
 - **Loop**: 26, 34 or 44 seconds. Every beat scales with it.
 - **Order**: back to front by depth (the default), or the original order: large forms first, then a left-to-right sweep. The sweep needs no model download.
 - **Ending**: the paint falls off and the whole thing loops (the default), or it plays once and stops on the finished painting. The downloaded animated file does the same. **Replay** starts it again.
+- **Layers** (the panel beside the picture): the shapes grouped into 4, 6 or 8 depth layers, farthest first, or into the picture's colors. Each row has a small picture of that layer alone, a box that hides it, a color well that shifts every color in the layer together (the well starts at the layer's average color, and the shift is made in OKLab, so light and dark patches keep their difference), and ↺ to undo. Hovering a row dims everything else. The downloads include the changes. The depth model sees the whole sky as equally far away, so the sky is one depth layer; group by color to split it.
 - **Size**: the longest side the picture is traced at (700, 1000 or 1400 px). Larger means more patches, a bigger file and slower playback.
 - **Paint it** re-runs with the current settings.
 - **Download**: the animated file or just the finished picture, each as `.svg` or `.svgz` (the same file gzipped, about a quarter of the size). The finished picture has no animation and no sketch.
