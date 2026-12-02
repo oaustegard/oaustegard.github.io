@@ -81,8 +81,9 @@ they stay in localStorage.
 
 ## Records
 
-Sign-in is Bluesky OAuth (`@atproto/oauth-client-browser`, `client-metadata.json` in this directory),
-asking for
+Sign-in is Bluesky OAuth (`@atproto/oauth-client-browser`, through `/bsky/oauth-client-metadata.json`, the one
+client every /bsky page shares, because the browser keeps one session per site). Among the permissions
+listed in `bsky/atproto-oauth.js`, Sky Mixtape uses
 
     space:com.austegard.mixtape?collection=com.austegard.mixtape.playlist&collection=com.austegard.mixtape.rating&manage=create
     repo:com.austegard.mixtape.rating repo:com.austegard.mixtape.playlist

@@ -143,7 +143,9 @@ hours, keyed by DID. A cached result costs no requests. "Clear cache" at the bot
 "Make a Bluesky list…" under any table of accounts creates a curated list in your account and adds the accounts
 with `com.atproto.repo.applyWrites`, 200 per request. Bluesky lists are public, so anyone can see a list of, say,
 accounts that don't follow you back. Making one needs sign-in with atproto OAuth (`@atproto/oauth-client-browser`,
-client metadata in `client-metadata.json`), which asks only to write list and list-item records. Sign-in leaves
+through `/bsky/oauth-client-metadata.json`, the one client every /bsky page shares). The browser keeps one
+session per site, so all those pages ask for the same permissions, listed in `bsky/atproto-oauth.js`; Six
+Degrees uses only the list and list-item writes. Sign-in leaves
 the page and reloads it, which clears the results on screen; the cache makes running the same search or tier
 again free. Signing in before running anything avoids that.
 
@@ -157,7 +159,6 @@ again free. Signing in before running anything avoids that.
 | `api.js` | reads from the AppView, PDSes, PLC and Constellation; the IndexedDB cache |
 | `path.js` | path search, stopping rule, gap check |
 | `metrics.js` | the seven tiers; Louvain, betweenness, bootstrap |
-| `client-metadata.json` | OAuth client description |
 | `build.json` | current build; a cached older copy of the page that sees a newer one reloads itself |
 | `prototype/sixdeg.py` | the Python prototype the search was ported from |
 

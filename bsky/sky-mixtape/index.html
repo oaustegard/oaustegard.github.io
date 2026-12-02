@@ -416,7 +416,7 @@
 
 <script src="/experiments/gpu-bridge/web/relay.js"></script>
 <script type="module">
-const V = '2026-12-02a';
+const V = '2026-12-02b';
 const Relay = window.Relay || { start() {}, log: (m, a) => console.debug(m, a ?? ''), warn: (m, a) => console.warn(m, a ?? ''), error: (m, a) => console.error(m, a ?? '') };
 Relay.start({ page: 'sky-mixtape', build: V });
 const core = await import(`./mix-core.js?v=${V}`);
@@ -424,8 +424,9 @@ const core = await import(`./mix-core.js?v=${V}`);
 const NS = 'com.austegard.mixtape';
 // Records live in a personal space (only the account can read it). The repo: scopes stay so records
 // written to the public repo before spaces existed can be moved, and as the fallback for a PDS without spaces.
-const SPACE_SCOPE = `space:${NS}?collection=${NS}.playlist&collection=${NS}.rating&manage=create`;
-const SCOPE = `atproto repo:${NS}.rating repo:${NS}.playlist ${SPACE_SCOPE}`;
+// One OAuth client for every /bsky page: the browser keeps one session per origin, so each page asks
+// for the same union of permissions (atproto-oauth.js) and any page's sign-in works on the others.
+const { SHARED_SCOPE: SCOPE, SHARED_FALLBACK, scopeFits } = await import('/bsky/atproto-oauth.js');
 const PUBLIC_API = 'https://public.api.bsky.app/xrpc/';
 const OAUTH_LIB = 'https://cdn.jsdelivr.net/npm/@atproto/oauth-client-browser@0.5.11/+esm';
 const EMB = new URL('../embedders/models/ettin/', location.href).href;
@@ -493,7 +494,7 @@ async function getOAuth() {
   const { BrowserOAuthClient } = await import(OAUTH_LIB);
   const clientId = isLoopback
     ? `http://localhost?redirect_uri=${encodeURIComponent(REDIRECT.replace('localhost', '127.0.0.1'))}&scope=${encodeURIComponent(SCOPE + " transition:generic")}`
-    : `${location.origin}/bsky/sky-mixtape/client-metadata.json`;
+    : `${location.origin}/bsky/oauth-client-metadata.json`;   // shared by every /bsky page that signs in
   // allowHttp only on loopback, so a local development PDS (http://localhost) can be signed in to.
   oauthClient = await BrowserOAuthClient.load({ clientId, handleResolver: 'https://bsky.social', allowHttp: isLoopback });
   oauthClient.addEventListener?.('deleted', () => { state.session = null; renderAccount(); });
@@ -529,7 +530,11 @@ async function initAuth() {
     }
     const client = await getOAuth();
     const res = await client.init();
-    if (res?.session) await onSession(res.session);
+    if (res?.session) {
+      const granted = await res.session.getTokenInfo(false).then(t => t.scope, () => '');
+      if (scopeFits(granted)) await onSession(res.session);
+      else status('Sign in again: this browser holds a sign-in from an older version of these pages.', { err: true });
+    }
   } catch (e) {
     console.warn('oauth init', e);
     const h = LS.get('lastHandle');
@@ -554,7 +559,7 @@ async function onSession(session) {
 // alone (a server without spaces; remembered for a week), then the broad legacy permission.
 const noSpaceScope = () => Date.now() - (LS.get('noSpaceScope') || 0) < 7 * 864e5;
 function currentScope() {
-  return LS.get('scopeFallback') ? 'atproto transition:generic' : noSpaceScope() ? `atproto repo:${NS}.rating repo:${NS}.playlist` : SCOPE;
+  return LS.get('scopeFallback') ? 'atproto transition:generic' : noSpaceScope() ? SHARED_FALLBACK : SCOPE;
 }
 function stepDownScope() {
   if (!noSpaceScope() && !LS.get('scopeFallback')) {

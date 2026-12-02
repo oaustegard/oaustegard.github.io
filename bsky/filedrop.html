@@ -264,13 +264,7 @@ const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
 
 const isLoopback = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
 const NS = 'com.austegard.filedrop';
-const auth = new BskyOAuth({
-  metadata: '/bsky/filedrop-client-metadata.json',
-  /* Every space: token names its collection. A token without one makes the server look up the
-     space type's Lexicon declaration, which is not published, and the request fails invalid_scope. */
-  scope: `atproto repo:${NS}.signal repo:${NS}.declaration space:${NS}.inbox?authority=*&collection=${NS}.signal space:${NS}.inbox?collection=${NS}.signal&manage=create`,
-  /* keeps the declaration collection, so a session without spaces can withdraw an old declaration */
-  fallbackScope: `atproto repo:${NS}.signal repo:${NS}.declaration`,
+const auth = new BskyOAuth({   /* the shared /bsky client: one sign-in serves every page */
   onStatus: (t) => { $('status').textContent = t; },
 });
 /* auth.url, not location: on the sign-in callback load the page's own fragment is not back yet */
@@ -674,6 +668,7 @@ $('signout-btn').addEventListener('click', async () => {
 
 /* An OAuth session restored, or a sign-in redirect completing */
 auth.init().then(async (res) => {
+  if (!res && auth.stale) setStatus('Sign in again: this browser holds a sign-in from an older version of these pages, without FileDrop\'s permissions.');
   if (res) await useSession(res);
 }).catch((e) => { showErr(e.message || String(e)); setStatus('Not signed in'); Relay.error('sign-in', { message: String(e.message || e) }); });
 

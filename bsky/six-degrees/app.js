@@ -7,9 +7,11 @@ import { createApi, createCache } from './api.js';
 import { findPath } from './path.js';
 import { TIERS } from './metrics.js';
 
-const BUILD = '2026-11-19a';
+const BUILD = '2026-12-02a';
 const OAUTH_LIB = 'https://cdn.jsdelivr.net/npm/@atproto/oauth-client-browser@0.5.11/+esm';
-const SCOPE = 'atproto repo:app.bsky.graph.list repo:app.bsky.graph.listitem';
+// One OAuth client for every /bsky page: the browser keeps one session per origin, so each page asks for
+// the same union of permissions (atproto-oauth.js) and a sign-in on any page works on the others.
+import { SHARED_SCOPE as SCOPE, SHARED_METADATA, scopeFits } from '../atproto-oauth.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -225,7 +227,7 @@ async function oauthClient() {
   const { BrowserOAuthClient } = await import(OAUTH_LIB);
   const clientId = isLoopback
     ? `http://localhost?redirect_uri=${encodeURIComponent(REDIRECT.replace('localhost', '127.0.0.1'))}&scope=${encodeURIComponent(SCOPE + ' transition:generic')}`
-    : `${location.origin}/bsky/six-degrees/client-metadata.json`;
+    : location.origin + SHARED_METADATA;
   oauth.client = await BrowserOAuthClient.load({ clientId, handleResolver: 'https://bsky.social' });
   return oauth.client;
 }
@@ -243,7 +245,9 @@ async function initAuth() {
     if (isLoopback && location.hostname === 'localhost') { location.replace(location.href.replace('//localhost', '//127.0.0.1')); return; }
     const client = await oauthClient();
     const res = await client.init();
-    if (res?.session) {
+    const granted = res?.session ? await res.session.getTokenInfo(false).then(t => t.scope, () => '') : '';
+    if (res?.session && !scopeFits(granted)) log('sign-in: this browser holds a sign-in from an older version of these pages; sign in again', 'bad');
+    if (res?.session && scopeFits(granted)) {
       oauth.session = res.session;
       LS.set('signedIn', true);
       try { oauth.handle = (await api.resolve(res.session.did)).handle; } catch { /* handle optional */ }

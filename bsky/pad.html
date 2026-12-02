@@ -292,21 +292,7 @@ Relay.start({ page: 'pad', build: BUILD });
 
 const isLoopback = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
 const LEX_SPACE = '/bsky/lex-space.vendor.mjs';
-/* Every space: token names its collection; a token without one makes the server
-   look up the space type's Lexicon declaration, which is not published. */
-const PAD_SCOPE = [
-  'atproto',
-  'repo:com.austegard.rtc.signal', 'repo:com.austegard.rtc.declaration',
-  'repo:com.austegard.pad.outbox', 'repo:sh.tangled.string',
-  'space:com.austegard.rtc.inbox?authority=*&collection=com.austegard.rtc.signal',
-  'space:com.austegard.rtc.inbox?collection=com.austegard.rtc.signal&manage=create',
-  'space:com.austegard.pad?authority=*&collection=com.austegard.pad.outbox',
-  'space:com.austegard.pad?collection=com.austegard.pad.outbox&manage=create'
-].join(' ');
-const auth = new BskyOAuth({
-  metadata: '/bsky/pad-client-metadata.json',
-  scope: PAD_SCOPE,
-  fallbackScope: 'atproto repo:com.austegard.rtc.signal repo:com.austegard.rtc.declaration repo:com.austegard.pad.outbox repo:sh.tangled.string',
+const auth = new BskyOAuth({   /* the shared /bsky client: one sign-in serves every page */
   onStatus: (t) => { Relay.log('scope step-down', { note: t }); }
 });
 
@@ -482,7 +468,10 @@ rtc.on('spaces', (s) => s.inbox ? Relay.log('inbox open', s) : Relay.warn('no in
    what the user clicked before it (share, join or publish). The UI works
    signed out; a guest reads the pad without an account. */
 auth.init().then(async (res) => {
-  if (!res) return;
+  if (!res) {
+    if (auth.stale) setHint('Sign in again (Share or Join): this browser still holds a sign-in from an older version of these pages, without Pad\'s permissions.');
+    return;
+  }
   const me = await rtc.useOAuthSession(res.session, res.handle);
   Relay.log('signed in', { did: me.did, pds: me.pds, spaces: rtc.spaces, intent: res.intent });
   await ensureOutbox();

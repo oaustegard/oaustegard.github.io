@@ -16,7 +16,7 @@ async function open(acct, query = '', { noSpaces = false } = {}) {
     /* the page's own step-down state: ask for the fallback scope */
     if (location.port === '8000' && !sessionStorage.getItem('e2e-step')) {
       sessionStorage.setItem('e2e-step', '1')
-      localStorage.setItem('bsky-oauth:/bsky/filedrop.html:step', JSON.stringify({ n: 1, at: Date.now() }))
+      localStorage.setItem('bsky-oauth:step', JSON.stringify({ n: 1, at: Date.now() }))
     }
   })
   const page = await ctx.newPage()
@@ -65,6 +65,14 @@ try {
   check(true, 'file received, SHA-256 verified')
   await new Promise(r => setTimeout(r, 1500))
   check(watch.stop() === 0, 'no public signal record during the private run')
+  /* one sign-in per site: Pad, opened in the same browser, must use FileDrop's sign-in with its own permissions */
+  const pp = await pa.context().newPage()
+  await pp.goto(`${SITE}/bsky/pad.html`)
+  await pp.waitForSelector('#signOutBtn:visible', { timeout: 30000 })
+  check(true, 'Pad in the same browser is signed in by FileDrop\'s sign-in')
+  await pp.click('#shareBtn')
+  await pp.waitForFunction(() => /synced via a Bluesky space/.test(document.querySelector('#statusText').textContent), null, { timeout: 30000 })
+  check(true, 'and can share a pad into a space with it')
   await pa.context().close(); await pb.context().close()
 
   /* 2. public fallback */

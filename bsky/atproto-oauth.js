@@ -2,7 +2,7 @@
  * atproto-oauth.js — Bluesky OAuth for the static /bsky/ pages.
  *
  * Loads @atproto/oauth-client-browser from jsDelivr. In production the client
- * is the page's client-metadata JSON (its URL is the client_id); on 127.0.0.1
+ * is /bsky/oauth-client-metadata.json, shared by every page (its URL is the client_id); on 127.0.0.1
  * it is a loopback client, so a page can be signed in to a local development
  * PDS (http://localhost:2583 typed as the handle) without publishing anything.
  *
@@ -19,13 +19,49 @@
  *
  * @example
  *   import { BskyOAuth } from '/bsky/atproto-oauth.js';
- *   const auth = new BskyOAuth({ metadata: '/bsky/filedrop-client-metadata.json', scope, fallbackScope });
+ *   const auth = new BskyOAuth({ onStatus });   // the shared client and scope by default
  *   const docId = auth.url.searchParams.get('d');
  *   const res = await auth.init();          // { session, handle, intent } | null
  *   button.onclick = () => auth.signIn(handleInput.value, { intent: 'share' });
  */
 
 const LIB = 'https://cdn.jsdelivr.net/npm/@atproto/oauth-client-browser@0.5.11/+esm';
+
+/*
+ * ONE client for every /bsky page that signs in. The browser library keeps one session store and
+ * one "current account" per origin, so a page restores whatever session another page on
+ * austegard.com made last. Separate client ids per page meant Pad restored Sky Mixtape's session,
+ * without Pad's permissions. So every page asks for the union below, through the one client
+ * metadata file, and a session from any page works on all of them.
+ * Every space: token names its collection: a token without one makes the server look up the
+ * space type's Lexicon declaration, which is not published, and sign-in fails invalid_scope.
+ */
+const REPO = [
+  'com.austegard.mixtape.rating', 'com.austegard.mixtape.playlist',
+  'com.austegard.filedrop.signal', 'com.austegard.filedrop.declaration',
+  'com.austegard.rtc.signal', 'com.austegard.rtc.declaration',
+  'com.austegard.pad.outbox', 'sh.tangled.string',
+  'app.bsky.graph.list', 'app.bsky.graph.listitem'   /* Six Degrees makes lists */
+].map(c => 'repo:' + c);
+const SPACE = [
+  'space:com.austegard.mixtape?collection=com.austegard.mixtape.playlist&collection=com.austegard.mixtape.rating&manage=create',
+  'space:com.austegard.filedrop.inbox?authority=*&collection=com.austegard.filedrop.signal',
+  'space:com.austegard.filedrop.inbox?collection=com.austegard.filedrop.signal&manage=create',
+  'space:com.austegard.rtc.inbox?authority=*&collection=com.austegard.rtc.signal',
+  'space:com.austegard.rtc.inbox?collection=com.austegard.rtc.signal&manage=create',
+  'space:com.austegard.pad?authority=*&collection=com.austegard.pad.outbox',
+  'space:com.austegard.pad?collection=com.austegard.pad.outbox&manage=create'
+];
+export const SHARED_METADATA = '/bsky/oauth-client-metadata.json';
+export const SHARED_SCOPE = ['atproto', ...REPO, ...SPACE].join(' ');
+/** without the space grants, for a server that refuses them */
+export const SHARED_FALLBACK = ['atproto', ...REPO].join(' ');
+
+/** Whether a granted scope string covers the repo writes these pages make. */
+export function scopeFits(granted) {
+  const g = new Set(String(granted || '').split(/\s+/));
+  return g.has('transition:generic') || REPO.every(t => g.has(t));
+}
 const WEEK = 7 * 864e5;
 
 export class BskyOAuth {
@@ -36,10 +72,12 @@ export class BskyOAuth {
    * @param {string} [o.fallbackScope] asked for when a server refuses `scope`
    * @param {Function} [o.onStatus]   (text) => void, for "asking again…" notes
    */
-  constructor(o) {
-    this.metadata = o.metadata;
-    this.scope = o.scope;
-    this.fallbackScope = o.fallbackScope || 'atproto transition:generic';
+  constructor(o = {}) {
+    this.metadata = o.metadata || SHARED_METADATA;
+    this.scope = o.scope || SHARED_SCOPE;
+    this.fallbackScope = o.fallbackScope || SHARED_FALLBACK;
+    /** true when init() found a session this client can't use (one from an older per-page client) */
+    this.stale = false;
     this.onStatus = o.onStatus || (() => {});
     this.path = location.pathname;
     this.loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
@@ -65,7 +103,8 @@ export class BskyOAuth {
 
   /** 0: the page's scope, 1: without space grants, 2: transition:generic. */
   get step() {
-    const s = this._get('step');
+    let s = null;
+    try { s = JSON.parse(localStorage.getItem('bsky-oauth:step')); } catch (e) { /* ignore */ }
     return s && Date.now() - s.at < WEEK ? s.n : 0;
   }
   currentScope() {
@@ -75,14 +114,14 @@ export class BskyOAuth {
   stepDown() {
     const n = this.step;
     if (n >= 2) return false;
-    this._set('step', { n: n + 1, at: Date.now() });
+    try { localStorage.setItem('bsky-oauth:step', JSON.stringify({ n: n + 1, at: Date.now() })); } catch (e) { /* ignore */ }
     this.onStatus(n === 0
       ? 'Your Bluesky server did not accept the private-space permission; asking without it…'
       : 'Your Bluesky server does not support narrow permissions; asking for general access instead…');
     return true;
   }
   /** Forget a step-down, e.g. when the user asks for private spaces again. */
-  resetScope() { this._del('step'); }
+  resetScope() { try { localStorage.removeItem('bsky-oauth:step'); } catch (e) { /* ignore */ } }
 
   async load() {
     if (this.client) return this.client;
@@ -123,6 +162,14 @@ export class BskyOAuth {
     if (callback) this._restoreUrl();
     const intent = callback ? this._takeIntent() : null;
     if (!res || !res.session) return null;
+    /* a session another page made with its own, narrower client: treat as signed out */
+    let granted = '';
+    try { granted = (await res.session.getTokenInfo(false)).scope; } catch (e) { /* unknown */ }
+    if (!scopeFits(granted)) {
+      console.warn('[atproto-oauth] restored session lacks this page\'s permissions:', granted);
+      this.stale = true;
+      return null;
+    }
     this.session = res.session;
     return { session: res.session, handle: await handleOf(res.session.did), intent };
   }
