@@ -3,8 +3,9 @@
 https://austegard.com/bsky/sky-mixtape/
 
 Makes a playlist from someone's last 50, 100 or 200 Bluesky posts, from a few keywords, or from a photo, for Spotify,
-YouTube Music, Apple Music or Amazon Music. Thumbs up and down are written to the signed-in user's own
-repo as `com.austegard.mixtape.rating` records, and every later mix reads them back.
+YouTube Music, Apple Music or Amazon Music. Thumbs up and down are written as `com.austegard.mixtape.rating`
+records to a private [atproto space](https://atproto.com/guides/spaces) on the signed-in user's account, and every
+later mix reads them back.
 
 ## How posts become songs
 
@@ -81,15 +82,31 @@ they stay in localStorage.
 ## Records
 
 Sign-in is Bluesky OAuth (`@atproto/oauth-client-browser`, `client-metadata.json` in this directory),
-asking for `repo:com.austegard.mixtape.rating` and `repo:com.austegard.mixtape.playlist`. If a PDS
-rejects granular scopes, the page retries once with `transition:generic`.
+asking for
+
+    space:com.austegard.mixtape?collection=com.austegard.mixtape.playlist&collection=com.austegard.mixtape.rating&manage=create
+    repo:com.austegard.mixtape.rating repo:com.austegard.mixtape.playlist
+
+The records live in one personal space per account, `at:space/<did>/com.austegard.mixtape/self`, created
+on first sign-in with a `com.atproto.personalspace.policy`: only the account, and apps it grants, can read
+it. They are written and read with `com.atproto.space.putRecord`, `createRecord`, `deleteRecord` and
+`listRecords` on the user's own PDS, so no space credential or sync service is involved. The scope names
+the two collections because a bare `space:` grant carries no write targets unless the PDS can resolve the
+space type's Lexicon. Space data is access-controlled, not encrypted: the PDS operator can read it.
+
+The `repo:` scopes stay for two reasons. Ratings and mixes saved before 2026-12-02 are public records in the
+repo: at sign-in the page copies each into the space under the same record key, deletes the public copy,
+and points ratings at the moved mix's new `at:space/…` URI. And when the space cannot be used, the page
+falls back to public records as before and says why in the account menu: a session granted before the space
+scope existed gets a "Make them private" button that signs in again; a server that rejects the space scope
+is asked again without it (remembered for a week), then with `transition:generic`.
 
 `com.austegard.mixtape.rating`, record key `s` + the first 20 hex digits of SHA-256 of the normalized
 `artist|title`, so rating a song again overwrites the old record and clearing a rating deletes it:
 
 ```json
 { "subject": { "artist": "Brian Eno", "title": "An Ending (Ascent)", "isrc": "GBUM71900378", "deezer": "674055242" },
-  "rating": 1, "tags": ["serene", "awe", "dreamy", "ambient", "space", "programming", "focus-study", "minimal"], "mix": "at://…/com.austegard.mixtape.playlist/…",
+  "rating": 1, "tags": ["serene", "awe", "dreamy", "ambient", "space", "programming", "focus-study", "minimal"], "mix": "at:space/…/com.austegard.mixtape/self/…/com.austegard.mixtape.playlist/…",
   "createdAt": "2026-11-04T15:30:00.000Z" }
 ```
 

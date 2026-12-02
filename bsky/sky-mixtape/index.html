@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Sky Mixtape</title>
-<meta name="description" content="Turn your recent Bluesky posts, a few keywords or a photo into a playlist for Spotify, YouTube Music, Apple Music or Amazon Music. Thumbs up and down are saved to your own Bluesky repo and steer the next mix.">
+<meta name="description" content="Turn your recent Bluesky posts, a few keywords or a photo into a playlist for Spotify, YouTube Music, Apple Music or Amazon Music. Thumbs up and down are saved privately on your Bluesky account, in an atproto space, and steer the next mix.">
 <meta name="ai-disclosure" content="ai-assisted">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Sky Mixtape">
@@ -272,7 +272,7 @@
             <input type="text" id="handle" placeholder="you.bsky.social" autocomplete="username" autocapitalize="off" spellcheck="false" aria-label="Bluesky handle">
             <button class="pri" id="signInBtn">Sign in</button>
           </div>
-          <p>Bluesky sign-in asks only to write Sky Mixtape records: your ratings and saved mixes. Without it, ratings stay in this browser.</p>
+          <p>Bluesky sign-in asks only for Sky Mixtape's own records: your ratings and saved mixes, kept in a private space on your account that only you can read. Without it, ratings stay in this browser.</p>
         </div>
         <div id="signedIn" hidden>
           <div class="line"><img id="avatar" alt="" style="width:36px;height:36px;border-radius:50%"><div style="flex:1;min-width:0"><b id="whoName"></b><div id="whoHandle" style="color:var(--mute);font-size:13px"></div></div><button id="signOutBtn">Sign out</button></div>
@@ -385,7 +385,7 @@
   <footer>
     Songs: 7,000 picked per tag by a language model and checked against Deezer's catalog; previews from Deezer.
     Text model: <a href="/bsky/embedders/">Ettin-17m</a>, on your GPU with WebGPU or your CPU otherwise. Posts are only read from Bluesky's public API and never sent anywhere else.
-    Ratings and mixes are <code>com.austegard.mixtape.rating</code> and <code>com.austegard.mixtape.playlist</code> records in your own repo.
+    Ratings and mixes are <code>com.austegard.mixtape.rating</code> and <code>com.austegard.mixtape.playlist</code> records in a private atproto space on your own account (<code>at:space/&lt;you&gt;/com.austegard.mixtape/self</code>), not in your public repo.
     <a href="https://github.com/oaustegard/oaustegard.github.io/tree/main/bsky/sky-mixtape">Source and README</a>.
     <details class="dev" id="settings">
       <summary>Use your own Spotify or Google app</summary>
@@ -414,12 +414,18 @@
   </div>
 </div>
 
+<script src="/experiments/gpu-bridge/web/relay.js"></script>
 <script type="module">
-const V = '2026-11-05e';
+const V = '2026-12-02a';
+const Relay = window.Relay || { start() {}, log: (m, a) => console.debug(m, a ?? ''), warn: (m, a) => console.warn(m, a ?? ''), error: (m, a) => console.error(m, a ?? '') };
+Relay.start({ page: 'sky-mixtape', build: V });
 const core = await import(`./mix-core.js?v=${V}`);
 
 const NS = 'com.austegard.mixtape';
-const SCOPE = `atproto repo:${NS}.rating repo:${NS}.playlist`;
+// Records live in a personal space (only the account can read it). The repo: scopes stay so records
+// written to the public repo before spaces existed can be moved, and as the fallback for a PDS without spaces.
+const SPACE_SCOPE = `space:${NS}?collection=${NS}.playlist&collection=${NS}.rating&manage=create`;
+const SCOPE = `atproto repo:${NS}.rating repo:${NS}.playlist ${SPACE_SCOPE}`;
 const PUBLIC_API = 'https://public.api.bsky.app/xrpc/';
 const OAUTH_LIB = 'https://cdn.jsdelivr.net/npm/@atproto/oauth-client-browser@0.5.11/+esm';
 const EMB = new URL('../embedders/models/ettin/', location.href).href;
@@ -488,7 +494,8 @@ async function getOAuth() {
   const clientId = isLoopback
     ? `http://localhost?redirect_uri=${encodeURIComponent(REDIRECT.replace('localhost', '127.0.0.1'))}&scope=${encodeURIComponent(SCOPE + " transition:generic")}`
     : `${location.origin}/bsky/sky-mixtape/client-metadata.json`;
-  oauthClient = await BrowserOAuthClient.load({ clientId, handleResolver: 'https://bsky.social' });
+  // allowHttp only on loopback, so a local development PDS (http://localhost) can be signed in to.
+  oauthClient = await BrowserOAuthClient.load({ clientId, handleResolver: 'https://bsky.social', allowHttp: isLoopback });
   oauthClient.addEventListener?.('deleted', () => { state.session = null; renderAccount(); });
   return oauthClient;
 }
@@ -498,7 +505,13 @@ async function xrpc(nsid, { params, body } = {}) {
   const qs = params ? '?' + new URLSearchParams(params) : '';
   const init = body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {};
   const r = await state.session.fetchHandler(`/xrpc/${nsid}${qs}`, init);
-  if (!r.ok) throw new Error(`${nsid}: ${r.status} ${await r.text().catch(() => '')}`.slice(0, 300));
+  if (!r.ok) {
+    const text = await r.text().catch(() => '');
+    let body = {}; try { body = JSON.parse(text); } catch {}
+    const err = new Error(`${nsid}: ${r.status} ${text}`.slice(0, 300));
+    err.status = r.status; err.error = body.error; err.nsid = nsid;
+    throw err;
+  }
   return r.status === 204 ? null : r.json().catch(() => null);
 }
 
@@ -520,12 +533,7 @@ async function initAuth() {
   } catch (e) {
     console.warn('oauth init', e);
     const h = LS.get('lastHandle');
-    if (/scope/i.test(String(e)) && h && !LS.get('scopeFallback')) {
-      // A PDS without granular scopes: ask again for the broad legacy permission.
-      LS.set('scopeFallback', true);
-      status('Your Bluesky server does not support narrow permissions; asking for general access instead…');
-      return signIn(h);
-    }
+    if (/scope/i.test(String(e)) && h && stepDownScope()) return signIn(h);
     if (/callback|state|code|scope|denied/i.test(String(e))) status(`Bluesky sign-in failed: ${e.message || e}`, { err: true });
   }
   renderAccount();
@@ -536,10 +544,35 @@ async function onSession(session) {
   state.did = session.did;
   try { state.profile = await publicGet('app.bsky.actor.getProfile', { actor: session.did }); } catch { state.profile = { handle: session.did }; }
   if (!$('seedHandle').value) $('seedHandle').value = state.profile.handle;
+  await openStore();
+  if (state.store === 'space') await moveToSpace();
+  else if (state.storeWhy === 'scope') status('Your ratings are public records in your repo. Open the account menu and press “Make them private” to move them into a private space.');
   await syncRatings();
 }
 
-async function signIn(handle) {
+// The scope asked for, stepping down when a server rejects one: the space scope, then the repo scopes
+// alone (a server without spaces; remembered for a week), then the broad legacy permission.
+const noSpaceScope = () => Date.now() - (LS.get('noSpaceScope') || 0) < 7 * 864e5;
+function currentScope() {
+  return LS.get('scopeFallback') ? 'atproto transition:generic' : noSpaceScope() ? `atproto repo:${NS}.rating repo:${NS}.playlist` : SCOPE;
+}
+function stepDownScope() {
+  if (!noSpaceScope() && !LS.get('scopeFallback')) {
+    LS.set('noSpaceScope', Date.now());
+    Relay.warn('space scope rejected; asking without it');
+    status('Your Bluesky server did not accept the private-space permission; asking without it…');
+    return true;
+  }
+  if (!LS.get('scopeFallback')) {
+    LS.set('scopeFallback', true);
+    Relay.warn('granular scopes rejected; asking for transition:generic');
+    status('Your Bluesky server does not support narrow permissions; asking for general access instead…');
+    return true;
+  }
+  return false;
+}
+
+async function signIn(handle, { retry = true } = {}) {
   const h = (typeof handle === 'string' ? handle : $('handle').value).trim().replace(/^@/, '');
   if (!h) { $('handle').focus(); return; }
   status('Opening Bluesky sign-in…');
@@ -547,15 +580,16 @@ async function signIn(handle) {
   LS.set('lastMix', state.mix);
   try {
     const client = await getOAuth();
-    await client.signInRedirect(h, { scope: LS.get('scopeFallback') ? 'atproto transition:generic' : SCOPE, state: 'bsky' });
+    await client.signInRedirect(h, { scope: currentScope(), state: 'bsky' });
   } catch (e) {
+    if (retry && /scope/i.test(String(e?.message || e)) && stepDownScope()) return signIn(h, { retry: false });
     status(`Sign-in failed: ${e.message || e}`, { err: true });
   }
 }
 
 async function signOut() {
   try { await state.session?.signOut?.(); } catch {}
-  state.session = null; state.did = null; state.profile = null;
+  state.session = null; state.did = null; state.profile = null; state.store = null; state.storeWhy = null;
   renderAccount();
 }
 
@@ -577,15 +611,125 @@ function renderAccount() {
 function renderRecStats() {
   const n = state.ratings.size;
   const up = [...state.ratings.values()].filter(r => r.rating > 0).length;
-  const where = state.session
-    ? `saved in your repo (<a href="https://pdsls.dev/at://${esc(state.did)}/${NS}.rating" target="_blank" rel="noopener">view records</a>)`
-    : 'kept in this browser until you sign in';
+  const where = !state.session ? 'kept in this browser until you sign in'
+    : state.store === 'space' ? `saved privately in your Sky Mixtape space (<a href="https://pdsls.dev/${esc(spaceUri())}/${esc(state.did)}/${NS}.rating" target="_blank" rel="noopener">view records</a>)`
+    : `saved in your public repo (<a href="https://pdsls.dev/at://${esc(state.did)}/${NS}.rating" target="_blank" rel="noopener">view records</a>)`;
   const txt = n ? `${n} rated songs, ${up} liked and ${n - up} disliked, ${where}.` : 'No ratings yet.';
-  $('recStats').innerHTML = txt;
+  const why = !state.session || state.store !== 'repo' ? ''
+    : state.storeWhy === 'scope' ? ' <button class="pri" id="spaceGrantBtn">Make them private</button> <span>Sign in again to allow a private space.</span>'
+    : state.storeWhy === 'unsupported' ? ' Your Bluesky server does not support private spaces yet, so they are public records.'
+    : state.storeWhy ? ' The private space could not be opened, so they are public records for now.' : '';
+  $('recStats').innerHTML = (txt + why).trim();
+  $('spaceGrantBtn')?.addEventListener('click', () => { LS.del('noSpaceScope'); signIn(state.profile?.handle || LS.get('lastHandle') || state.did); });
   $('rateHint').innerHTML = n ? txt + ' Every new mix uses them.' : 'Rate a few songs with 👍 or 👎, then retune.';
 }
 
 // ---------- ratings as atproto records ----------
+// One personal space per account: at:space/<did>/com.austegard.mixtape/self. A personalspace policy means
+// only the account (and apps it grants) can read it. state.store is 'space', or 'repo' when the space can't
+// be used (a PDS without spaces, a session granted before the space scope existed); storeWhy says why.
+const spaceUri = () => `at:space/${state.did}/${NS}/self`;
+const COLLECTIONS = [`${NS}.rating`, `${NS}.playlist`];
+
+function storeFailure(e) {
+  if (LS.get('scopeFallback') || noSpaceScope()) return 'unsupported'; // signed in without the space scope because the server refused it
+  if (e?.status === 403 || /scope|permission/i.test(`${e?.error} ${e?.message}`)) return 'scope';
+  if (e?.status === 501 || e?.status === 404 || /MethodNotImplemented|XRPCNotSupported/i.test(String(e?.error))) return 'unsupported';
+  return 'error';
+}
+
+async function openStore() {
+  state.store = null; state.storeWhy = null;
+  let err = null;
+  // listRecords answers an empty list for a space that does not exist, so ask listSpaces whether it does.
+  let exists = false;
+  try {
+    const d = await xrpc('com.atproto.space.listSpaces', { params: { spaceType: NS, spaceDid: state.did, limit: 100 } });
+    exists = (d.spaces || []).some(x => x.space === spaceUri());
+    if (exists) state.store = 'space';
+  } catch (e) { err = e; }
+  if (!state.store && !err) {
+    try {
+      await xrpc('com.atproto.space.createSpace', { body: { spaceType: NS, skey: 'self', policy: { $type: 'com.atproto.personalspace.policy' } } });
+      state.store = 'space';
+      Relay.log('space created', { space: spaceUri() });
+    } catch (e) {
+      if (e?.error === 'SpaceAlreadyExists') state.store = 'space'; else err = e;
+    }
+  }
+  if (!state.store) {
+    state.store = 'repo';
+    state.storeWhy = storeFailure(err);
+    Relay.warn('space unavailable, using public repo', { why: state.storeWhy, status: err?.status, error: err?.error, message: String(err?.message || err).slice(0, 200) });
+  } else Relay.log('store', { store: 'space' });
+}
+
+async function putRec(collection, rkey, record) {
+  return state.store === 'space'
+    ? xrpc('com.atproto.space.putRecord', { body: { space: spaceUri(), repo: state.did, collection, rkey, record } })
+    : xrpc('com.atproto.repo.putRecord', { body: { repo: state.did, collection, rkey, record } });
+}
+async function createRec(collection, record) {
+  return state.store === 'space'
+    ? xrpc('com.atproto.space.createRecord', { body: { space: spaceUri(), repo: state.did, collection, record } })
+    : xrpc('com.atproto.repo.createRecord', { body: { repo: state.did, collection, record } });
+}
+async function deleteRec(collection, rkey) {
+  return state.store === 'space'
+    ? xrpc('com.atproto.space.deleteRecord', { body: { space: spaceUri(), repo: state.did, collection, rkey } })
+    : xrpc('com.atproto.repo.deleteRecord', { body: { repo: state.did, collection, rkey } });
+}
+// Every record of a collection, from the space or (where = 'repo') the public repo.
+async function listAll(collection, where = state.store) {
+  const out = [];
+  let cursor;
+  do {
+    const params = where === 'space'
+      ? { space: spaceUri(), repo: state.did, collection, limit: 100 }
+      : { repo: state.did, collection, limit: 100 };
+    if (cursor) params.cursor = cursor;
+    const d = await xrpc(where === 'space' ? 'com.atproto.space.listRecords' : 'com.atproto.repo.listRecords', { params });
+    for (const r of d.records || []) out.push({ rkey: r.rkey || r.uri?.split('/').pop(), value: r.value });
+    cursor = (d.records || []).length ? d.cursor : null;
+  } while (cursor);
+  return out;
+}
+
+// Records written before Sky Mixtape used a space are public: copy each into the space under the same
+// record key, then delete the public copy. Ratings that point at a moved playlist are rewritten to its new URI.
+async function moveToSpace() {
+  let pub;
+  try {
+    pub = Object.fromEntries(await Promise.all(COLLECTIONS.map(async c => [c, await listAll(c, 'repo')])));
+  } catch (e) { Relay.warn('public listRecords', { message: String(e.message || e) }); return; }
+  const total = COLLECTIONS.reduce((n, c) => n + pub[c].length, 0);
+  if (!total) return;
+  status(`Moving ${total} Sky Mixtape record${total === 1 ? '' : 's'} from your public repo into your private space…`);
+  Relay.log('move start', { ratings: pub[`${NS}.rating`].length, playlists: pub[`${NS}.playlist`].length });
+  const pl = `${NS}.playlist`;
+  const newUri = new Map(pub[pl].map(r => [`at://${state.did}/${pl}/${r.rkey}`, `${spaceUri()}/${state.did}/${pl}/${r.rkey}`]));
+  let moved = 0, failed = 0;
+  for (const c of [pl, `${NS}.rating`]) {
+    let have;
+    try { have = new Set((await listAll(c, 'space')).map(r => r.rkey)); } catch (e) { failed += pub[c].length; continue; }
+    for (const r of pub[c]) {
+      try {
+        const value = { ...r.value };
+        if (value.mix && newUri.has(value.mix)) value.mix = newUri.get(value.mix);
+        if (!have.has(r.rkey)) await putRec(c, r.rkey, value);
+        await xrpc('com.atproto.repo.deleteRecord', { body: { repo: state.did, collection: c, rkey: r.rkey } });
+        moved++;
+      } catch (e) { failed++; Relay.warn('move record', { c, rkey: r.rkey, message: String(e.message || e).slice(0, 200) }); }
+    }
+  }
+  if (state.mix?.uri && newUri.has(state.mix.uri)) { state.mix.uri = newUri.get(state.mix.uri); LS.set('lastMix', state.mix); renderActions?.(); }
+  for (const r of state.ratings.values()) if (r.mix && newUri.has(r.mix)) r.mix = newUri.get(r.mix);
+  Relay.log('move done', { moved, failed });
+  status(failed
+    ? `Moved ${moved} records into your private space; ${failed} could not be moved and stay public for now.`
+    : `Moved ${moved} Sky Mixtape record${moved === 1 ? '' : 's'} into your private space. Nothing of Sky Mixtape is left in your public repo.`, { err: !!failed });
+}
+
 async function rkeyFor(key) {
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)));
   return 's' + Array.from(h.slice(0, 10), b => b.toString(16).padStart(2, '0')).join('');
@@ -604,35 +748,29 @@ function ratingRecord(entry) {
 }
 
 async function putRating(entry) {
-  if (!state.session) return;
-  await xrpc('com.atproto.repo.putRecord', { body: { repo: state.did, collection: `${NS}.rating`, rkey: await rkeyFor(entry.key), record: ratingRecord(entry) } });
+  if (!state.session || !state.store) return;
+  await putRec(`${NS}.rating`, await rkeyFor(entry.key), ratingRecord(entry));
 }
 async function deleteRating(key) {
-  if (!state.session) return;
-  await xrpc('com.atproto.repo.deleteRecord', { body: { repo: state.did, collection: `${NS}.rating`, rkey: await rkeyFor(key) } });
+  if (!state.session || !state.store) return;
+  await deleteRec(`${NS}.rating`, await rkeyFor(key));
 }
 
 async function syncRatings() {
-  // Repo records win; local-only ratings (made before sign-in) are uploaded.
+  // Stored records win; local-only ratings (made before sign-in) are uploaded.
   const remote = new Map();
-  let cursor;
   try {
-    do {
-      const params = { repo: state.did, collection: `${NS}.rating`, limit: 100 };
-      if (cursor) params.cursor = cursor;
-      const d = await xrpc('com.atproto.repo.listRecords', { params });
-      for (const { value: v } of d.records || []) {
-        const key = core.songKey(v.subject?.artist, v.subject?.title);
-        remote.set(key, { key, ak: core.songKey(v.subject?.artist, '').split('|')[0], artist: v.subject?.artist, title: v.subject?.title,
-          isrc: v.subject?.isrc, dz: v.subject?.deezer ? +v.subject.deezer : undefined, rating: v.rating > 0 ? 1 : -1, tags: v.tags || [], at: v.createdAt, mix: v.mix });
-      }
-      cursor = d.cursor;
-    } while (cursor);
-  } catch (e) { console.warn('listRecords', e); return; }
+    for (const { value: v } of await listAll(`${NS}.rating`)) {
+      const key = core.songKey(v.subject?.artist, v.subject?.title);
+      remote.set(key, { key, ak: core.songKey(v.subject?.artist, '').split('|')[0], artist: v.subject?.artist, title: v.subject?.title,
+        isrc: v.subject?.isrc, dz: v.subject?.deezer ? +v.subject.deezer : undefined, rating: v.rating > 0 ? 1 : -1, tags: v.tags || [], at: v.createdAt, mix: v.mix });
+    }
+  } catch (e) { console.warn('listRecords', e); Relay.warn('list ratings', { store: state.store, message: String(e.message || e).slice(0, 200) }); renderRecStats(); return; }
   const localOnly = [...state.ratings.values()].filter(r => !remote.has(r.key));
   state.ratings = new Map([...remote, ...localOnly.map(r => [r.key, r])]);
   saveRatingsLocal();
   renderRecStats();
+  Relay.log('ratings synced', { store: state.store, remote: remote.size, uploaded: localOnly.length });
   for (const r of localOnly) { try { await putRating(r); } catch (e) { console.warn(e); } }
 }
 
@@ -1024,7 +1162,7 @@ function renderActions() {
     ? `<a class="btn" href="${esc(mix.external.youtube)}" target="_blank" rel="noopener">${ICON('open')}Open in YouTube Music</a>`
     : `<button class="btn" id="saveYt">${ICON('save')}Save to YouTube Music</button>`);
   if (state.session) parts.push(mix.uri
-    ? `<a class="btn" href="https://pdsls.dev/${esc(mix.uri)}" target="_blank" rel="noopener">${ICON('bsky', 'fill')}Saved on Bluesky</a>`
+    ? `<a class="btn" href="https://pdsls.dev/${esc(mix.uri)}" target="_blank" rel="noopener">${ICON('bsky', 'fill')}${mix.uri.startsWith('at:space/') ? 'Saved privately on Bluesky' : 'Saved on Bluesky'}</a>`
     : `<button class="btn" id="saveMixRec">${ICON('bsky', 'fill')}Save to Bluesky</button>`);
   $('mixActions').innerHTML = parts.join('');
 }
@@ -1510,7 +1648,7 @@ function mixDescription() {
 }
 
 async function saveMixRecord() {
-  if (!state.session || state.mix.uri) return;
+  if (!state.session || !state.store || state.mix.uri) return;
   const cat = state.catalog;
   const w = state.mix.weightsShown || state.mix.base;
   const record = {
@@ -1525,7 +1663,7 @@ async function saveMixRecord() {
   const url = state.mix.external?.[state.svc];
   if (url) record.url = url;
   try {
-    const d = await xrpc('com.atproto.repo.createRecord', { body: { repo: state.did, collection: `${NS}.playlist`, record } });
+    const d = await createRec(`${NS}.playlist`, record);
     state.mix.uri = d.uri;
     LS.set('lastMix', state.mix);
     renderActions();
