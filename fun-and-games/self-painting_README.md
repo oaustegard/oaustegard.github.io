@@ -40,3 +40,11 @@ Nothing is uploaded; the whole thing runs on the page.
 - A medium-size picture comes out around 0.8–1.1 MB, or 220–300 KB gzipped.
 - With "reduce motion" turned on, the file shows the finished picture.
 - Inspired by [svjeez](https://github.com/saiashirwad/svjeez) by Sai Ashirwad, which compiles hand-written TSX scenes into animated SVG. This page starts from a picture instead.
+
+## Credits
+
+- Back-to-front order: prompted by [Baidu's Unlimited-SVG](https://huggingface.co/baidu/Unlimited-SVG), whose layer order a small depth model predicts ([write-up](https://github.com/oaustegard/experiments/tree/main/unlimited-svg)).
+- Depth: [Depth Anything V2 Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf) (Apache-2.0) via [Transformers.js](https://huggingface.co/docs/transformers.js) and the [onnx-community export](https://huggingface.co/onnx-community/depth-anything-v2-small).
+- Color shifts: [OKLab](https://bottosson.github.io/posts/oklab/) by Björn Ottosson.
+- Primitive drawings: in the spirit of Michael Fogleman's [primitive](https://github.com/fogleman/primitive).
+- Inspired by [svjeez](https://github.com/saiashirwad/svjeez) by Sai Ashirwad; tracer from [image-to-svg](https://github.com/oaustegard/claude-skills/tree/main/image-to-svg).
