@@ -57,7 +57,7 @@ try {
   await pg.goto(link)
   await has(pg, 'hello from the owner')
   await signIn(pg, gst, '#joinBtn')
-  await pg.waitForFunction(() => /Joined/.test(document.querySelector('#joinBtn').textContent), null, { timeout: 30000 })
+  await pg.waitForFunction(() => /Editing/.test(document.querySelector('#joinBtn').textContent), null, { timeout: 30000 })
   await pg.click('#editor'); await pg.keyboard.press('Control+End')
   await pg.keyboard.type('and hello from the guest\n')
   await has(po, 'hello from the guest')
@@ -65,6 +65,12 @@ try {
   await pg.waitForFunction(() => /live/.test(document.querySelector('#joinBtn').textContent), null, { timeout: 30000 })
   check(true, 'live connection through the inboxes')
   await inSpace(pg)
+  /* already signed in, the guest opens the link again: editing starts with no click */
+  const pg2 = await pg.context().newPage()
+  await pg2.goto(link)
+  await pg2.waitForFunction(() => /Editing/.test(document.querySelector('#joinBtn').textContent), null, { timeout: 30000 })
+  check(true, 'a signed-in guest opening the link is editing without a Join click')
+  await pg2.close()
   await pg.waitForTimeout(7000)   /* the guest's throttled write */
   await pg.context().close(); await po.context().close()
 

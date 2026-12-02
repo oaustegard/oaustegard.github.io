@@ -49,7 +49,7 @@ try {
   await has(pg, 'old pad text')
   check(true, 'the page reads a pad shared before spaces')
   await signIn(pg, gst, '#joinBtn')
-  await pg.waitForFunction(() => /Joined/.test(document.querySelector('#joinBtn').textContent), null, { timeout: 30000 })
+  await pg.waitForFunction(() => /Editing/.test(document.querySelector('#joinBtn').textContent), null, { timeout: 30000 })
   await pg.click('#editor'); await pg.keyboard.press('Control+End'); await pg.keyboard.type('guest line 1\n')
   check(await until(async () => await pubRecs(gst.did) === 1), 'before the owner moves, the guest writes in public')
 
