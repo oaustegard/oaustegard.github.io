@@ -7,19 +7,23 @@
 <!--
   PRIVACY MODEL (read before you touch this file):
   - Document content lives in this browser's IndexedDB (per docId).
-  - Once shared, each participant also keeps the document in ONE record in
-    their own ATProto repo (com.austegard.pad.outbox/<docId>, see
-    pad-outbox.js), AES-GCM encrypted with a key that exists only in the
-    share link's #fragment. The PDS stores ciphertext; it never sees the key
-    or the text. This is what lets a guest read while the host is offline.
+  - Once shared, each participant also keeps the document in ONE record
+    (com.austegard.pad.outbox/<docId>, see pad-outbox.js), AES-GCM
+    encrypted with a key that exists only in the share link's #fragment.
+    The PDS stores ciphertext; it never sees the key or the text. This is
+    what lets a guest read while the host is offline. The records live in
+    an ATProto space for the pad, at:space/<owner>/com.austegard.pad/<docId>,
+    not in anyone's public repo: they are off the firehose and out of the
+    backlink indexes, and only someone with the link can find them. Pads
+    shared before spaces still read their public records.
   - Peers that can reach each other also exchange live edits over a direct
     WebRTC RTCDataChannel, encrypted end-to-end by DTLS.
-  - ATProto is used ONLY for ephemeral SDP signaling (see atproto-rtc.js):
-    tiny offer/answer/knock records written to your own repo, addressed
-    to a peer, deleted once the connection is up, and TTL-bounded even
-    if deletion fails. Anyone watching the network/firehose can learn
-    that "a session happened" between two identities and roughly when -
-    the same caveat as e.g. FileDrop-style tools - but not what was said.
+  - Sign-in is Bluesky OAuth. The live connection is negotiated with tiny
+    offer/answer records (atproto-rtc.js) written into the other person's
+    private inbox space, which only they can read, and deleted once the
+    connection is up. A peer whose server or session has no space access
+    gets public records instead, as before; those show that "a session
+    happened" between two identities, and roughly when.
   - The ONLY action in this whole app that makes content public is
     "Publish as Tangled string", which explicitly warns you before it
     writes a public record to YOUR OWN repo.
@@ -210,17 +214,15 @@
     <button id="padListBtn">Pads…</button>
   </div>
   <p class="warn" id="connHint" hidden></p>
-  <p class="warn">Shared pads sync through each participant's Bluesky repo, encrypted with a key that is only in the link. Publish is the only action that makes the text public.</p>
+  <p class="warn">Shared pads sync through a Bluesky space that only people with the link can find, encrypted with a key that is only in the link. Publish is the only action that makes the text public.</p>
 </footer>
 
 <dialog id="loginDialog">
-  <h3>Sign in with your ATProto identity</h3>
+  <h3>Sign in with Bluesky</h3>
   <form id="loginForm">
-    <label for="loginHandle">Handle or DID</label>
+    <label for="loginHandle">Handle</label>
     <input id="loginHandle" type="text" placeholder="alice.bsky.social" autocomplete="username" required>
-    <label for="loginPassword">App password</label>
-    <input id="loginPassword" type="password" autocomplete="current-password" required>
-    <p class="warn">Please <a href="https://bsky.app/settings/app-passwords" target="_blank" rel="noopener">use an app password</a>, not your main password. It is sent only to your own PDS.</p>
+    <p class="warn">You sign in on your own Bluesky server and come back here. This page never sees your password.</p>
     <div class="err" id="loginError"></div>
     <div class="dialog-actions">
       <button type="button" id="loginCancelBtn">Cancel</button>
@@ -260,18 +262,18 @@
   </div>
 </dialog>
 
+<script src="/experiments/gpu-bridge/web/relay.js"></script>
 <script type="module">
 /* ==========================================================================
  * PRIVACY MODEL (see also the HTML comment above):
  *  - Document text: Yjs CRDT, persisted in this browser's IndexedDB, and,
- *    once shared, as AES-GCM ciphertext in each participant's own repo
- *    (pad-outbox.js). The key travels only in the link's #fragment.
+ *    once shared, as AES-GCM ciphertext in the pad's space, one record per
+ *    participant (pad-outbox.js). The key travels only in the link's #fragment.
  *  - Transport: raw RTCDataChannel bytes over a DTLS-encrypted WebRTC
  *    connection negotiated directly between the two browsers.
- *  - ATProto involvement: identity (login to YOUR OWN PDS) + ephemeral
- *    SDP signaling records (handled entirely inside atproto-rtc.js).
- *    Those records reveal that a session occurred between two DIDs
- *    around a given time - nothing about pad content.
+ *  - ATProto involvement: identity (OAuth on YOUR OWN PDS) + ephemeral
+ *    SDP signaling records in the other person's private inbox space
+ *    (atproto-rtc.js), public only when that person has no inbox.
  *  - The only public-network action anywhere in this file is
  *    "Publish as Tangled string", clearly warned before it runs.
  * ========================================================================== */
@@ -280,6 +282,33 @@ import * as Y from '/bsky/yjs.vendor.mjs';
 import { IndexeddbPersistence } from '/bsky/y-indexeddb.vendor.mjs';
 import { AtprotoRTC } from '/bsky/atproto-rtc.js';
 import { PadOutbox, newKeyString, importKey } from '/bsky/pad-outbox.js';
+import { BskyOAuth } from '/bsky/atproto-oauth.js';
+
+const BUILD = '2026-12-02b';
+const Relay = window.Relay || { start() {}, log: (m, a) => console.debug(m, a ?? ''), warn: (m, a) => console.warn(m, a ?? ''), error: (m, a) => console.error(m, a ?? '') };
+Relay.start({ page: 'pad', build: BUILD });
+
+/* ---------------- sign-in (Bluesky OAuth) ---------------- */
+
+const isLoopback = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
+const LEX_SPACE = '/bsky/lex-space.vendor.mjs';
+/* Every space: token names its collection; a token without one makes the server
+   look up the space type's Lexicon declaration, which is not published. */
+const PAD_SCOPE = [
+  'atproto',
+  'repo:com.austegard.rtc.signal', 'repo:com.austegard.rtc.declaration',
+  'repo:com.austegard.pad.outbox', 'repo:sh.tangled.string',
+  'space:com.austegard.rtc.inbox?authority=*&collection=com.austegard.rtc.signal',
+  'space:com.austegard.rtc.inbox?collection=com.austegard.rtc.signal&manage=create',
+  'space:com.austegard.pad?authority=*&collection=com.austegard.pad.outbox',
+  'space:com.austegard.pad?collection=com.austegard.pad.outbox&manage=create'
+].join(' ');
+const auth = new BskyOAuth({
+  metadata: '/bsky/pad-client-metadata.json',
+  scope: PAD_SCOPE,
+  fallbackScope: 'atproto repo:com.austegard.rtc.signal repo:com.austegard.rtc.declaration repo:com.austegard.pad.outbox repo:sh.tangled.string',
+  onStatus: (t) => { Relay.log('scope step-down', { note: t }); }
+});
 
 /* ---------------- doc id / URL handling ---------------- */
 
@@ -291,13 +320,16 @@ function newDocId() {
   return s;
 }
 
-const url = new URL(location.href);
+/* auth.url, not location: on the sign-in callback load the page's own URL
+   (?d=, ?peer=, #k=) is still in sessionStorage, and comes back in init() */
+const url = auth.url;
 let docId = url.searchParams.get('d');
 const peerDid = url.searchParams.get('peer');
 if (!docId) {
   docId = newDocId();
   url.searchParams.set('d', docId);
-  history.replaceState(null, '', url.pathname + '?' + url.searchParams.toString());
+  /* never on the callback load: the OAuth client still needs its #state= */
+  if (!auth.callback) history.replaceState(null, '', url.pathname + '?' + url.searchParams.toString());
 }
 
 /* ---------------- pad index (localStorage) ---------------- */
@@ -337,7 +369,6 @@ const padListBtn = document.getElementById('padListBtn');
 const loginDialog = document.getElementById('loginDialog');
 const loginForm = document.getElementById('loginForm');
 const loginHandle = document.getElementById('loginHandle');
-const loginPassword = document.getElementById('loginPassword');
 const loginError = document.getElementById('loginError');
 const loginCancelBtn = document.getElementById('loginCancelBtn');
 const loginSubmitBtn = document.getElementById('loginSubmitBtn');
@@ -445,16 +476,25 @@ ymeta.observe(() => {
 
 /* ---------------- RTC wiring ---------------- */
 
-const rtc = new AtprotoRTC(); // defaults: com.austegard.rtc.signal, google STUN
-/* Resume a session persisted by this or any other /bsky utility (shared
-   'bsky_session' localStorage convention — tokens only, never the password).
-   Fire-and-forget: the UI works logged-out; this just skips the dialog. */
-rtc.resumeSession().then(async (me) => {
-  if (!me) return;
+const rtc = new AtprotoRTC({ allowHttp: isLoopback }); // defaults: com.austegard.rtc.signal, google STUN
+rtc.on('spaces', (s) => s.inbox ? Relay.log('inbox open', s) : Relay.warn('no inbox, signaling in public', s));
+/* Restore an OAuth session, or finish a sign-in redirect and carry on with
+   what the user clicked before it (share, join or publish). The UI works
+   signed out; a guest reads the pad without an account. */
+auth.init().then(async (res) => {
+  if (!res) return;
+  const me = await rtc.useOAuthSession(res.session, res.handle);
+  Relay.log('signed in', { did: me.did, pds: me.pds, spaces: rtc.spaces, intent: res.intent });
   await ensureOutbox();
   /* the owner shared this pad before: come back sharing (live channel too) */
-  if (isSharedHere() && (!peerDid || peerDid === me.did) && !sharing) startSharing();
+  if (isSharedHere() && (!peerDid || peerDid === me.did) && !sharing && res.intent !== 'share') startSharing();
   updateStatusUI();
+  if (res.intent === 'share' && !sharing) await doShare();
+  else if (res.intent === 'join' && peerDid) await doJoin();
+  else if (res.intent === 'publish') await doPublish();
+}).catch((e) => {
+  Relay.error('sign-in', { message: String(e && e.message || e) });
+  setHint(String(e && e.message || e));
 });
 let sharing = false;
 const initedDCs = new WeakSet();
@@ -496,12 +536,20 @@ ydoc.on('update', (update, origin) => {
    remembered per pad so a reload without the fragment still works. */
 const KEY_LS = 'pad-key-' + docId;
 const SHARED_LS = 'pad-shared-' + docId;   /* set by Share/Join: consent to write */
-let keyString = new URLSearchParams(location.hash.slice(1)).get('k');
+let keyString = new URLSearchParams(url.hash.slice(1)).get('k');
 try {
   if (keyString) localStorage.setItem(KEY_LS, keyString);
   else keyString = localStorage.getItem(KEY_LS);
 } catch (e) { /* storage blocked: fragment-only */ }
 let outbox = null;
+
+/* log where the pad syncs, once per change */
+let lastLogged = '';
+function onOutboxStatus(st) {
+  const key = [st.space, st.via, st.rootFound, st.lastError].join('|');
+  if (key !== lastLogged) { lastLogged = key; Relay.log('outbox', { space: st.space, via: st.via, rootFound: st.rootFound, merged: st.merged, error: st.lastError }); }
+  updateStatusUI();
+}
 
 function isSharedHere() {
   try { return localStorage.getItem(SHARED_LS) === '1'; } catch (e) { return false; }
@@ -520,7 +568,8 @@ async function ensureOutbox() {
     try { key = await importKey(keyString); }
     catch (e) { setHint('This link has a damaged key (#k=…). Ask for the link again.'); return null; }
     if (outbox) return outbox;   /* another caller won the race */
-    outbox = new PadOutbox({ Y, ydoc, docId, key, rootDid, rtc, origin: REMOTE, onStatus: updateStatusUI });
+    outbox = new PadOutbox({ Y, ydoc, docId, key, rootDid, rtc, origin: REMOTE, onStatus: onOutboxStatus,
+      space: { lib: LEX_SPACE, allowHttp: isLoopback } });
     outbox.start();
     setInterval(updateStatusUI, 5000);   /* keeps the stall warning honest if polling stops */
   }
@@ -611,7 +660,7 @@ function connectionHint() {
     else if (!open && (Date.now() - joinStartedAt) > 25000) parts.push('No live answer from the host yet.');
   }
   if (localOnlyEdits && peerDid && !(outbox && outbox.publishing)) {
-    parts.unshift('Your edits are only on this device and nobody else can see them. Click "Join to send edits" and sign in with a Bluesky account (any handle, with an app password) to send them.');
+    parts.unshift('Your edits are only on this device and nobody else can see them. Click "Join to send edits" and sign in with your Bluesky account to send them.');
   }
   return parts.join(' ');
 }
@@ -626,17 +675,21 @@ function updateStatusUI() {
   signOutBtn.hidden = !(rtc.me && rtc.me.did);
   /* the owner opening their own share link is not a guest */
   if (peerDid && rtc.me && rtc.me.did === peerDid) joinBtn.hidden = true;
-  if (outbox && (outbox.status.merged || outbox.status.lastPublish)) statusText.textContent += ' · synced via Bluesky';
+  if (outbox && (outbox.status.merged || outbox.status.lastPublish)) {
+    statusText.textContent += outbox.status.space === 'ready' ? ' · synced via a Bluesky space' : ' · synced via Bluesky';
+  }
   if (!sharing) setHint(connectionHint());
 }
 
 /* ---------------- login dialog (shared by share/join/publish) ---------------- */
 
-function openLoginDialog() {
+/* Sign-in leaves the page. `intent` comes back from auth.init() after the
+   redirect, which then runs doShare / doJoin / doPublish. Resolves false on
+   cancel; on success the page is navigating away. */
+function openLoginDialog(intent) {
   return new Promise((resolve) => {
     loginError.textContent = '';
     loginHandle.value = rtc.me.handle || '';
-    loginPassword.value = '';
     loginDialog.showModal();
 
     function cleanup() {
@@ -649,14 +702,10 @@ function openLoginDialog() {
       loginError.textContent = '';
       loginSubmitBtn.disabled = true;
       try {
-        await rtc.login(loginHandle.value.trim(), loginPassword.value);
-        loginPassword.value = '';
-        cleanup();
-        loginDialog.close();
-        resolve(true);
+        Relay.log('sign-in start', { intent });
+        await auth.signIn(loginHandle.value.trim(), { intent });
       } catch (err) {
         loginError.textContent = err.message || String(err);
-      } finally {
         loginSubmitBtn.disabled = false;
       }
     }
@@ -713,20 +762,30 @@ async function stopSharing() {
   updateStatusUI();
 }
 
-shareBtn.addEventListener('click', async () => {
-  if (sharing) { await stopSharing(); return; }
-  if (!rtc.me.did) {
-    const ok = await openLoginDialog();
-    if (!ok) return;
-  }
+function ensureKeyInUrl() {
   if (!keyString) {
     keyString = newKeyString();
     try { localStorage.setItem(KEY_LS, keyString); } catch (e) {}
   }
   history.replaceState(null, '', location.pathname + location.search + '#k=' + keyString);
+}
+
+async function doShare() {
+  ensureKeyInUrl();
   setSharedHere(true);
   await ensureOutbox();
   startSharing();
+  Relay.log('sharing', { docId, space: outbox && outbox.spaceUri });
+}
+
+shareBtn.addEventListener('click', async () => {
+  if (sharing) { await stopSharing(); return; }
+  if (!rtc.me.did) {
+    ensureKeyInUrl();   /* so the link the sign-in comes back to already holds the key */
+    await openLoginDialog('share');
+    return;
+  }
+  await doShare();
 });
 
 copyLinkBtn.addEventListener('click', async () => {
@@ -748,9 +807,11 @@ if (peerDid) {
 }
 
 const signOutBtn = document.getElementById('signOutBtn');
-signOutBtn.addEventListener('click', () => {
+signOutBtn.addEventListener('click', async () => {
   rtc.stop();
-  rtc.logout();          /* clears rtc.me and the shared 'bsky_session' key */
+  rtc.teardown();
+  await auth.signOut();  /* revokes the OAuth session on this browser */
+  rtc.logout();
   sharing = false;
   updateStatusUI();
 });
@@ -758,10 +819,12 @@ signOutBtn.addEventListener('click', () => {
 let hasJoinedOnce = false;
 joinBtn.addEventListener('click', async () => {
   if (!peerDid) return;
-  if (!rtc.me.did) {
-    const ok = await openLoginDialog();
-    if (!ok) return;
-  }
+  if (!rtc.me.did) { await openLoginDialog('join'); return; }
+  await doJoin();
+});
+
+async function doJoin() {
+  Relay.log('join', { host: peerDid });
   setSharedHere(true);      /* consent: our edits go to our own repo, encrypted */
   ensureOutbox();
   rtc.start();
@@ -781,7 +844,7 @@ joinBtn.addEventListener('click', async () => {
     joinBtn.textContent = 'Joined';
   }
   updateStatusUI();
-});
+}
 
 /* ---------------- import (Tangled string -> pad) ---------------- */
 
@@ -858,10 +921,7 @@ importForm.addEventListener('submit', async (e) => {
 
 /* ---------------- publish (pad -> Tangled string, PUBLIC) ---------------- */
 
-/* SHIM: lib gap - AtprotoRTC exposes no public authenticated createRecord
-   call; it only performs createSession/signal calls internally. We reuse
-   the already-authenticated rtc.me session (did/pds/accessJwt) to make a
-   minimal, explicit createRecord call directly against the user's own PDS. */
+/* Written through the signed-in session (rtc._pdsCall), to the user's own repo. */
 async function publishTangledString(filename, contents) {
   const body = {
     repo: rtc.me.did,
@@ -874,26 +934,15 @@ async function publishTangledString(filename, contents) {
       createdAt: new Date().toISOString()
     }
   };
-  const r = await fetch(rtc.me.pds + '/xrpc/com.atproto.repo.createRecord', {
-    method: 'POST',
-    headers: {
-      'Authorization': 'Bearer ' + rtc.me.accessJwt,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(body)
-  });
-  if (!r.ok) {
-    const t = await r.text().catch(() => '');
-    throw new Error('Publish failed (' + r.status + '): ' + t);
-  }
-  return r.json();
+  return rtc._pdsCall('com.atproto.repo.createRecord', { method: 'POST', body });
 }
 
 publishBtn.addEventListener('click', async () => {
-  if (!rtc.me.did) {
-    const ok = await openLoginDialog();
-    if (!ok) return;
-  }
+  if (!rtc.me.did) { await openLoginDialog('publish'); return; }
+  await doPublish();
+});
+
+async function doPublish() {
   const proceed = confirm(
     'This will publish the full pad content as a PUBLIC record on the open ' +
     'ATProto network (readable by anyone, indexable by third parties, ' +
@@ -923,7 +972,7 @@ publishBtn.addEventListener('click', async () => {
   } finally {
     publishBtn.disabled = false;
   }
-});
+}
 publishResultCloseBtn.addEventListener('click', () => publishResultDialog.close());
 
 /* ---------------- pad list ---------------- */

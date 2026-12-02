@@ -23,9 +23,28 @@
  * Reads are unauthenticated getRecord calls, so a guest can read without
  * logging in. Writes need a session (via AtprotoRTC's _pdsCall) and are
  * throttled: putRecord costs 2 of the PDS's 5000 points/hour.
+ *
+ * PAD SPACES (with the `space` option): the records move out of the public
+ * repos into one ATProto space per pad,
+ *
+ *   at:space/<root did>/com.austegard.pad/<docId>
+ *
+ * a memberspace the root creates on Share, with publicRead and publicWrite:
+ * anyone holding the link can read it without signing in and write into it
+ * once signed in, and nobody can list it without knowing the docId. Each
+ * participant's record is in their own repo in that space, still sealed with
+ * the fragment key. The space's writer set replaces Constellation for finding
+ * participants. Reads go through the anonymous SpaceReader from the bundled
+ * SDK, with listRecords (getRecord would need the writer's #atproto_kem key,
+ * which most DID documents do not publish yet). A PDS accepts a write into a
+ * space that does not exist without complaint, so a guest writes into the pad
+ * space only once a read has found it, and a pad nobody moved yet keeps the
+ * public path. Public records are still read, so pads shared before this
+ * keep working; a writer's first space write deletes its public record.
  */
 
 export const COLLECTION = 'com.austegard.pad.outbox';
+export const SPACE_TYPE = 'com.austegard.pad';
 const enc = new TextEncoder();
 
 /* ---------- base64url ---------- */
@@ -120,16 +139,26 @@ export class PadOutbox {
    * @param {number} [o.pollMs=4000]
    * @param {number} [o.discoverMs=20000]
    * @param {number} [o.publishMs=5000]  minimum gap between writes
+   * @param {Object} [o.space]  enables the pad space: { lib: URL of the
+   *                 lex-space bundle, allowHttp: true for a local PDS }
    */
   constructor(o) {
     Object.assign(this, {
-      pollMs: 4000, discoverMs: 20000, publishMs: 5000, onStatus: () => {}
+      pollMs: 4000, discoverMs: 20000, publishMs: 5000, onStatus: () => {}, space: null
     }, o);
     this.rootUri = `at://${this.rootDid}/${COLLECTION}/${this.docId}`;
     this.sources = new Map();     /* did -> { pds, cid, error } */
     this.sources.set(this.rootDid, { pds: null, cid: null, error: null });
+    /* pad space: null = not checked yet, 'ready', 'missing' */
+    this.spaceUri = `at:space/${this.rootDid}/${SPACE_TYPE}/${this.docId}`;
+    this.spaceState = null;
+    this.spaceSources = new Map();   /* did -> { cid, error } */
+    this.spaceSources.set(this.rootDid, { cid: null, error: null });
+    this._spaceWrites = true;        /* false once the session turned out to lack space access */
+    this._publicCleared = false;
+    this._rootFound = { space: null, public: null };
     this.publishing = false;
-    this.status = { rootFound: null, readers: 0, lastPublish: null, lastError: null, merged: 0 };
+    this.status = { rootFound: null, readers: 0, lastPublish: null, lastError: null, merged: 0, via: null, space: null };
     this._timer = null;
     this._lastDiscover = 0;
     this._lastPublishAt = 0;
@@ -157,18 +186,122 @@ export class PadOutbox {
     const q = new URLSearchParams({ repo: did, collection: COLLECTION, rkey: this.docId });
     const r = await getJson(pds + '/xrpc/com.atproto.repo.getRecord?' + q);
     if (r.status === 400 || r.status === 404) {   /* RecordNotFound comes back as 400 */
-      if (did === this.rootDid) this._emit({ rootFound: false });
+      if (did === this.rootDid) this._root('public', false);
       return false;
     }
     if (!r.ok) throw new Error('getRecord ' + r.status);
     const j = await r.json();
-    if (did === this.rootDid) this._emit({ rootFound: true });
+    if (did === this.rootDid) this._root('public', true);
     if (j.cid && j.cid === s.cid) return false;
     const update = await unseal(this.key, this.docId, j.value || {});
     this.Y.applyUpdate(this.ydoc, update, this.origin);
     s.cid = j.cid;
     this._emit({ merged: this.status.merged + 1 });
     return true;
+  }
+
+  /** The root's record was found (or not) in one place; rootFound is true if either has it. */
+  _root(where, found) {
+    this._rootFound[where] = found;
+    const { space, public: pub } = this._rootFound;
+    this._emit({ rootFound: space || pub ? true : (space === false || pub === false ? false : null) });
+  }
+
+  /* ----- the pad space ----- */
+
+  async _reader() {
+    if (this._spaceReader) return this._spaceReader;
+    const { SpaceReader, l, createDidResolver } = await import(this.space.lib);
+    const schema = l.space('any', SPACE_TYPE, [l.record('any', COLLECTION, l.object({}))]);
+    /* no delegation token: the space is publicRead, so a guest reads without signing in */
+    this._spaceReader = SpaceReader.openSpace(schema, this.spaceUri, {
+      didResolver: createDidResolver({ allowHttp: !!this.space.allowHttp })
+    });
+    return this._spaceReader;
+  }
+
+  /** Find the pad space's writers; settles spaceState. */
+  async discoverSpace() {
+    const reader = await this._reader();
+    try {
+      for await (const w of reader.writers()) {
+        if (!w.repo || !/#repoWrite$/.test(w.$type || '')) continue;
+        if (!this.spaceSources.has(w.repo)) this.spaceSources.set(w.repo, { cid: null, error: null });
+      }
+    } catch (e) {
+      if (e && (e.error === 'SpaceNotFound' || e.error === 'SpaceDeleted')) {
+        this.spaceState = 'missing';
+        this._root('space', false);
+        this._emit({ space: 'missing' });
+        return;
+      }
+      throw e;
+    }
+    this.spaceState = 'ready';
+    this._emit({ space: 'ready' });
+  }
+
+  /** Read one participant's record in the pad space; merge it if it changed. */
+  async readSpaceSource(did) {
+    const reader = await this._reader();
+    const s = this.spaceSources.get(did);
+    const list = async (excludeValues) => {
+      try {
+        const res = await withTimeout(reader.listRecords({ repo: did, collection: COLLECTION, limit: 10, excludeValues }), TIMEOUT_MS, 'space read');
+        return (res.body.records || []).find(r => r.rkey === this.docId) || null;
+      } catch (e) {
+        if (e && (e.error === 'RepoNotFound' || e.error === 'RecordNotFound')) return null;
+        throw new Error('space read ' + (e.error || e.message));
+      }
+    };
+    /* the cid first, the value only when it changed: a pad can be hundreds of KB */
+    let rec = await list(true);
+    if (did === this.rootDid) this._root('space', !!rec);
+    if (!rec || rec.cid === s.cid) return false;
+    if (!rec.value) rec = await list(false);
+    if (!rec || !rec.value) return false;
+    const update = await unseal(this.key, this.docId, rec.value);
+    this.Y.applyUpdate(this.ydoc, update, this.origin);
+    s.cid = rec.cid;
+    this._emit({ merged: this.status.merged + 1 });
+    return true;
+  }
+
+  /** The root makes the pad space on first publish. False when this session cannot. */
+  async _ensureSpace() {
+    if (this.spaceState === 'ready') return true;
+    try {
+      await this.rtc._pdsCall('com.atproto.space.createSpace', {
+        method: 'POST',
+        body: {
+          spaceType: SPACE_TYPE, skey: this.docId,
+          /* anyone with the link reads it, and writes once signed in; the AES key still guards the text */
+          policy: { $type: 'com.atproto.memberspace.policy', publicRead: true, publicWrite: true }
+        }
+      });
+      console.debug('[pad-outbox] created pad space', this.spaceUri);
+    } catch (e) {
+      if (e.error !== 'SpaceAlreadyExists') throw e;
+    }
+    this.spaceState = 'ready';
+    this._emit({ space: 'ready' });
+    return true;
+  }
+
+  /** Where our writes go: 'space' or 'public'. */
+  async _target() {
+    const me = this.rtc.me;
+    if (!this.space || !this._spaceWrites || !me.session) return 'public';   /* app-password sessions cannot use spaces */
+    if (me.did === this.rootDid) {
+      try { await this._ensureSpace(); return 'space'; }
+      catch (e) {
+        console.debug('[pad-outbox] no pad space, publishing in public:', e.message);
+        if (e.status === 401 || e.status === 403 || e.error === 'UnsupportedPolicy' || e.status === 501 || e.status === 404) this._spaceWrites = false;
+        return 'public';
+      }
+    }
+    if (this.spaceState === null) await this.discoverSpace().catch((e) => console.debug('[pad-outbox] discover space', e.message));
+    return this.spaceState === 'ready' ? 'space' : 'public';
   }
 
   /** Find participants through Constellation backlinks to the root record. */
@@ -185,23 +318,34 @@ export class PadOutbox {
   }
 
   async pollOnce() {
-    /* discovery runs beside the reads, never in front of them */
+    /* The first poll learns whether the pad space exists before it reads;
+       after that, discovery runs beside the reads, never in front of them. */
+    if (this.space && this.spaceState === null) {
+      this._lastDiscover = Date.now();
+      await this.discoverSpace().catch((e) => console.debug('[pad-outbox] discover space', e.message));
+      this.discover().catch((e) => console.debug('[pad-outbox] discover', e.message));
+    }
     if (!this._discovering && Date.now() - this._lastDiscover > this.discoverMs) {
       this._lastDiscover = Date.now();
       this._discovering = true;
-      this.discover()
-        .catch((e) => console.debug('[pad-outbox] discover', e.message))
-        .finally(() => { this._discovering = false; });
+      Promise.all([
+        this.discover().catch((e) => console.debug('[pad-outbox] discover', e.message)),
+        this.space ? this.discoverSpace().catch((e) => console.debug('[pad-outbox] discover space', e.message)) : null
+      ]).finally(() => { this._discovering = false; });
     }
     let readers = 0, failed = null;
-    await Promise.all([...this.sources.keys()].map(async (did) => {
-      try { await this.readSource(did); this.sources.get(did).error = null; readers++; }
+    const read = (map, fn) => [...map.keys()].map(async (did) => {
+      try { await fn.call(this, did); map.get(did).error = null; readers++; }
       catch (e) {
-        this.sources.get(did).error = e.message;
+        map.get(did).error = e.message;
         failed = e.message;
         console.debug('[pad-outbox] read', did, e.message);
       }
-    }));
+    });
+    await Promise.all([
+      ...read(this.sources, this.readSource),
+      ...(this.space && this.spaceState === 'ready' ? read(this.spaceSources, this.readSpaceSource) : [])
+    ]);
     /* lastError reflects the latest round, so a recovered network clears it */
     this._emit({ readers, lastError: failed, lastPoll: Date.now() });
   }
@@ -259,13 +403,40 @@ export class PadOutbox {
       const sealed = await seal(this.key, this.docId, this.Y.encodeStateAsUpdate(this.ydoc));
       if (sealed.ct.length > 900000) throw new Error('pad too large to publish (~' + Math.round(sealed.ct.length / 1024) + ' KB)');
       const record = { $type: COLLECTION, doc: this.docId, ...sealed, updatedAt: new Date().toISOString() };
-      if (this.rtc.me.did !== this.rootDid) record.ref = this.rootUri;
-      await this.rtc._pdsCall('com.atproto.repo.putRecord', {
-        method: 'POST',
-        body: { repo: this.rtc.me.did, collection: COLLECTION, rkey: this.docId, record }
-      });
-      if (!this.sources.has(this.rtc.me.did)) this.sources.set(this.rtc.me.did, { pds: this.rtc.me.pds, cid: null, error: null });
-      this._emit({ lastPublish: Date.now(), lastError: null });
+      const me = this.rtc.me.did;
+      let via = await this._target();
+      if (via === 'space') {
+        try {
+          await this.rtc._pdsCall('com.atproto.space.putRecord', {
+            method: 'POST',
+            body: { space: this.spaceUri, repo: me, collection: COLLECTION, rkey: this.docId, record }
+          });
+        } catch (e) {
+          if (!(e.status === 401 || e.status === 403)) throw e;
+          /* the session lacks the space scope: say so once, and publish in public */
+          console.debug('[pad-outbox] space write refused, publishing in public:', e.message);
+          this._spaceWrites = false;
+          via = 'public';
+        }
+      }
+      if (via === 'space') {
+        if (!this.spaceSources.has(me)) this.spaceSources.set(me, { cid: null, error: null });
+        if (!this._publicCleared) {
+          /* the pad moved into its space: the public ciphertext leaves our repo */
+          this._publicCleared = true;
+          this.rtc._pdsCall('com.atproto.repo.deleteRecord', {
+            method: 'POST', body: { repo: me, collection: COLLECTION, rkey: this.docId }
+          }).catch((e) => console.debug('[pad-outbox] public copy delete', e.message));
+        }
+      } else {
+        if (me !== this.rootDid) record.ref = this.rootUri;
+        await this.rtc._pdsCall('com.atproto.repo.putRecord', {
+          method: 'POST',
+          body: { repo: me, collection: COLLECTION, rkey: this.docId, record }
+        });
+        if (!this.sources.has(me)) this.sources.set(me, { pds: this.rtc.me.pds, cid: null, error: null });
+      }
+      this._emit({ lastPublish: Date.now(), lastError: null, via });
     } catch (e) {
       this._dirty = true;   /* retry on the next change or flush */
       this._emit({ lastError: e.message });
@@ -278,10 +449,19 @@ export class PadOutbox {
     this.publishing = false;
     clearTimeout(this._publishTimer); this._publishTimer = null;
     if (!this.rtc.me || !this.rtc.me.did) return;
+    const me = this.rtc.me.did;
+    if (this.space && this.rtc.me.session) {
+      try {
+        await this.rtc._pdsCall('com.atproto.space.deleteRecord', {
+          method: 'POST',
+          body: { space: this.spaceUri, repo: me, collection: COLLECTION, rkey: this.docId }
+        });
+      } catch (e) { console.debug('[pad-outbox] unpublish (space)', e.message); }
+    }
     try {
       await this.rtc._pdsCall('com.atproto.repo.deleteRecord', {
         method: 'POST',
-        body: { repo: this.rtc.me.did, collection: COLLECTION, rkey: this.docId }
+        body: { repo: me, collection: COLLECTION, rkey: this.docId }
       });
     } catch (e) { console.debug('[pad-outbox] unpublish', e.message); }
   }

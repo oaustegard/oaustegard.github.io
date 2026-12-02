@@ -41,8 +41,33 @@
  *  - The loop idles to `idlePollMs` when every trusted peer is connected,
  *    and wakes back to `pollMs` when anything needs signaling.
  *
+ * PRIVATE SIGNALING IN ATPROTO SPACES (2.0.0):
+ *  - Signed in with OAuth (useOAuthSession), each account keeps an INBOX
+ *    space, at:space/<did>/<inboxType>/self, with a memberspace policy that
+ *    lets anyone write and nobody but the owner read (publicWrite, no
+ *    publicRead). A signal for a peer is written into the PEER's inbox, as a
+ *    record in the sender's own repo in that space; the peer reads its own
+ *    inbox. Offers, answers and knocks, and the IP addresses inside the SDP,
+ *    therefore never appear in a public repo, the firehose or Constellation.
+ *  - Discovery reads the inbox's writer set (listWriters) instead of
+ *    Constellation backlinks.
+ *  - Reading other accounts' records in a space takes a space credential:
+ *    the bundled SDK (lex-space.vendor.mjs, loaded on first use) exchanges a
+ *    delegation token from the user's PDS for one, and signs the requests.
+ *  - A PDS takes a write into ANY space URI without asking whether the space
+ *    exists, so a write cannot tell us whether a peer has an inbox. Each
+ *    inbox owner therefore publishes a DECLARATION, a public record
+ *    <declCollection>/self = { inbox }, the way Bluesky chat publishes
+ *    chat.bsky.actor.declaration. Before the first signal to a peer we read
+ *    the peer's declaration: with one, signals go to its inbox (via
+ *    'space'); without one (an older client, an app-password session, a PDS
+ *    without spaces), they are public records read and written exactly as
+ *    in 1.x (via 'public'). A session that cannot open its inbox deletes its
+ *    own declaration, so the record never promises an inbox nobody reads.
+ *    App-password sessions cannot use spaces at all, so login() stays 1.x.
+ *
  * @license MIT
- * @version 1.3.0
+ * @version 2.0.0
  *
  * @example
  *   import { AtprotoRTC } from '/bsky/atproto-rtc.js';
@@ -207,6 +232,17 @@ export class AtprotoRTC extends Emitter {
     this.persistSession = opts.persistSession !== false;
     this.signalTtlS  = opts.signalTtlS  || 300;
     this.discoverMs  = opts.discoverMs  || 6000;
+    /* spaces (2.0): the inbox space type, and where the SDK bundle lives */
+    this.inboxType   = opts.inboxType   || this.collection.replace(/\.signal$/, '') + '.inbox';
+    /* public record saying "I have an inbox"; peers read it to pick the channel */
+    this.declCollection = opts.declCollection || this.collection.replace(/\.signal$/, '') + '.declaration';
+    this.spacesLib   = opts.spacesLib   || '/bsky/lex-space.vendor.mjs';
+    this.allowHttp   = !!opts.allowHttp;   /* a local development PDS on http://localhost */
+    /** true once this account's inbox space is open; false means 1.x public signaling only */
+    this.spaces = false;
+    this.inbox = null;
+    this.spacesError = null;
+    this._inboxReader = null;
 
     /** @type {{did:?string, handle:?string, pds:?string, accessJwt:?string, password:?string}} */
     this.me = { handle: null, did: null, pds: null, accessJwt: null, password: null };
@@ -330,10 +366,151 @@ export class AtprotoRTC extends Emitter {
   }
 
   logout() {
-    this.me = { did: null, handle: null, pds: null, accessJwt: null, refreshJwt: null, password: null };
+    const session = this.me.session;
+    this.me = { did: null, handle: null, pds: null, accessJwt: null, refreshJwt: null, password: null, session: null };
+    this.spaces = false; this.inbox = null; this._inboxReader = null;
+    if (session && session.signOut) { session.signOut().catch(() => {}); return; }
+    /* an app-password session: forget the token pair the /bsky tools share */
     if (typeof localStorage !== 'undefined') {
       try { localStorage.removeItem('bsky_session'); } catch (e) { /* ignore */ }
     }
+  }
+
+  /**
+   * Sign in with an OAuth session (from @atproto/oauth-client-browser) instead
+   * of an app password. Opens (or creates) this account's inbox space, so
+   * signaling with peers that have one stays private. The session must hold
+   *   space:<inboxType>?authority=*&collection=<collection>
+   *   space:<inboxType>?collection=<collection>&manage=create
+   * (each with its collection: a space: token without one makes the server
+   * resolve the space type's Lexicon, and fails invalid_scope if it can't),
+   * repo:<declCollection> for the public declaration, and repo:<collection>
+   * for peers that still signal in public.
+   */
+  async useOAuthSession(session, handle) {
+    this.me = { did: session.did, handle: handle || session.did, pds: null, accessJwt: null, refreshJwt: null, password: null, session };
+    this.me.pds = await AtprotoRTC.resolvePds(session.did);
+    await this._openInbox();
+    await this._sweepOwnSignals();
+    this.emit('login', this.me);
+    return this.me;
+  }
+
+  /** The inbox space of `did`: where signals FOR that account are written. */
+  inboxOf(did) { return 'at:space/' + did + '/' + this.inboxType + '/self'; }
+
+  async _openInbox() {
+    this.spaces = false; this.inbox = null; this.spacesError = null;
+    const inbox = this.inboxOf(this.me.did);
+    try {
+      const j = await this._pdsCall('com.atproto.space.listSpaces', {
+        params: { spaceType: this.inboxType, spaceDid: this.me.did, limit: 100 }
+      });
+      if (!(j.spaces || []).some(x => x.space === inbox)) {
+        try {
+          await this._pdsCall('com.atproto.space.createSpace', {
+            method: 'POST',
+            body: {
+              spaceType: this.inboxType, skey: 'self',
+              /* anyone may write into it (that is how a signal arrives); only the owner reads it */
+              policy: { $type: 'com.atproto.memberspace.policy', publicWrite: true, publicRead: false }
+            }
+          });
+          console.debug('[atproto-rtc][spaces] created inbox', inbox);
+        } catch (e) { if (e.error !== 'SpaceAlreadyExists') throw e; }
+      }
+      this.inbox = inbox;
+      this.spaces = true;
+    } catch (e) {
+      this.spacesError = e.message;
+      console.debug('[atproto-rtc][spaces] inbox unavailable, signaling in public:', e.message);
+    }
+    await this._declare(this.inbox);
+    this.emit('spaces', this.inbox ? { inbox: this.inbox } : { inbox: null, error: this.spacesError });
+  }
+
+  /** Publish (inbox set) or withdraw (null) this account's declaration. Best effort. */
+  async _declare(inbox) {
+    const at = { repo: this.me.did, collection: this.declCollection, rkey: 'self' };
+    try {
+      const cur = await this._pdsCall('com.atproto.repo.getRecord', { params: at })
+        .catch(e => { if (e.status === 400 || e.error === 'RecordNotFound') return null; throw e; });
+      const has = cur && cur.value && cur.value.inbox;
+      if (inbox && has !== inbox) {
+        await this._pdsCall('com.atproto.repo.putRecord', {
+          method: 'POST',
+          body: { ...at, record: { $type: this.declCollection, inbox, createdAt: new Date().toISOString() } }
+        });
+        console.debug('[atproto-rtc][spaces] declared', inbox);
+      } else if (!inbox && cur) {
+        await this._pdsCall('com.atproto.repo.deleteRecord', { method: 'POST', body: at });
+        console.debug('[atproto-rtc][spaces] withdrew declaration');
+      }
+    } catch (e) { console.debug('[atproto-rtc][spaces] declaration', inbox ? 'write' : 'delete', 'failed:', e.message); }
+  }
+
+  /**
+   * How signals with peer `p` travel: 'space' when we have an inbox and the
+   * peer has declared one, else 'public'. Read once per peer, from the peer's
+   * own PDS; a failed read throws, so the poll loop backs off and asks again.
+   */
+  async _channel(p) {
+    if (p.via) return p.via;
+    if (!this.spaces) {
+      if (this.peers.get(p.did) === p) { p.via = 'public'; this.emit('statechange', p.did, p); }
+      return 'public';
+    }
+    const pds = p.pds || await AtprotoRTC.resolvePds(p.did);
+    const r = await fetch(pds + '/xrpc/com.atproto.repo.getRecord?repo=' + encodeURIComponent(p.did) +
+      '&collection=' + encodeURIComponent(this.declCollection) + '&rkey=self',
+      { signal: this._abort ? this._abort.signal : undefined });
+    let via;
+    if (r.ok) via = ((await r.json()).value || {}).inbox === this.inboxOf(p.did) ? 'space' : 'public';
+    else if (r.status === 400 || r.status === 404) via = 'public';   /* RecordNotFound, or no such repo */
+    else throw new PeerReadError(p.handle + ' declaration -> ' + r.status, r.status);
+    p.via = via;
+    p.sigSpace = via === 'space' ? this.inboxOf(p.did) : null;
+    console.debug('[atproto-rtc][spaces]', p.handle, via === 'space' ? 'has an inbox' : 'has no inbox; signaling in public');
+    this.emit('statechange', p.did, p);
+    return via;
+  }
+
+  /** SpaceReader for our own inbox, from the bundled SDK, built on first use. */
+  async _reader() {
+    if (this._inboxReader) return this._inboxReader;
+    const { SpaceReader, l, createDidResolver } = await import(this.spacesLib);
+    const schema = l.space('literal:self', this.inboxType, [l.record('tid', this.collection, l.object({}))]);
+    this._inboxReader = SpaceReader.openSpace(schema, this.inbox, {
+      didResolver: createDidResolver({ allowHttp: this.allowHttp }),
+      delegationTokenProvider: async (space) =>
+        (await this._pdsCall('com.atproto.space.getDelegationToken', { params: { space: space.toString() } })).token
+    });
+    return this._inboxReader;
+  }
+
+  /**
+   * The signals `peer` wrote into our inbox, oldest first, shaped like
+   * listRecords output ({ uri, value }). A peer that never wrote here has no
+   * repo in the space yet, which reads as an empty list.
+   */
+  async _listInboxRecords(peer, pageLimit = 20) {
+    const reader = await this._reader();
+    let res;
+    try {
+      res = await reader.listRecords({ repo: peer.did, collection: this.collection, limit: pageLimit,
+        signal: this._abort ? this._abort.signal : undefined });
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw e;
+      if (e && (e.error === 'RepoNotFound' || e.error === 'RecordNotFound')) return [];
+      /* No status: a failure to read OUR inbox is never the peer's fault, so it
+         backs off and retries rather than marking the peer unreadable. */
+      throw new PeerReadError('inbox read of ' + peer.handle + ' -> ' + (e.error || e.message));
+    }
+    const recs = (res.body.records || []).map(r => ({
+      uri: this.inbox + '/' + peer.did + '/' + r.collection + '/' + r.rkey,
+      value: r.value || {}
+    }));
+    return recs.reverse();   /* the space answers newest first */
   }
 
   async _createSession() {
@@ -353,7 +530,23 @@ export class AtprotoRTC extends Emitter {
     this._persistSession();
   }
 
-  async _pdsCall(nsid, { method = 'GET', params, body, retried } = {}) {
+  async _pdsCall(nsid, { method = 'GET', params, body, retried, keepalive } = {}) {
+    if (this.me.session) {
+      /* OAuth: the session's fetchHandler adds the DPoP-bound token and refreshes it itself */
+      const path = '/xrpc/' + nsid + (params ? '?' + new URLSearchParams(params) : '');
+      const r = await this.me.session.fetchHandler(path, {
+        method, keepalive,
+        headers: body ? { 'Content-Type': 'application/json' } : {},
+        body: body ? JSON.stringify(body) : undefined
+      });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        const err = new Error(nsid + ' -> ' + r.status + (j.error ? ' ' + j.error : ''));
+        err.status = r.status; err.error = j.error;
+        throw err;
+      }
+      return r.status === 204 ? {} : r.json().catch(() => ({}));
+    }
     let url = this.me.pds + '/xrpc/' + nsid;
     if (params) url += '?' + new URLSearchParams(params);
     const r = await fetch(url, {
@@ -375,28 +568,42 @@ export class AtprotoRTC extends Emitter {
 
   /* ================= signaling over ATProto records ================= */
 
+  /**
+   * Write a signal for `toDid`: into the peer's inbox when both sides have
+   * one (see _channel), else as a public record, as in 1.x. Resolves to
+   * { uri, rkey, space } where `space` is null for a public record.
+   */
   async _sendSignal(toDid, msgType, payload) {
-    return this._pdsCall('com.atproto.repo.createRecord', {
+    const record = {
+      $type: this.collection,
+      to: toDid,
+      msgType: msgType,           /* 'offer' | 'answer' | 'knock' */
+      payload: payload,
+      createdAt: new Date().toISOString()
+    };
+    const p = this.peers.get(toDid) || { did: toDid, handle: toDid, pds: null, via: null };
+    if (await this._channel(p) === 'space') {
+      const space = this.inboxOf(toDid);
+      const res = await this._pdsCall('com.atproto.space.createRecord', {
+        method: 'POST',
+        body: { space, repo: this.me.did, collection: this.collection, record }
+      });
+      return { uri: res.uri, rkey: res.uri.split('/').pop(), space };
+    }
+    const res = await this._pdsCall('com.atproto.repo.createRecord', {
       method: 'POST',
-      body: {
-        repo: this.me.did,
-        collection: this.collection,
-        record: {
-          $type: this.collection,
-          to: toDid,
-          msgType: msgType,           /* 'offer' | 'answer' | 'knock' */
-          payload: payload,
-          createdAt: new Date().toISOString()
-        }
-      }
+      body: { repo: this.me.did, collection: this.collection, record }
     });
+    return { uri: res.uri, rkey: res.uri.split('/').pop(), space: null };
   }
 
-  async _deleteOwnRecord(rkey) {
+  async _deleteOwnRecord(rkey, space = null) {
     try {
-      await this._pdsCall('com.atproto.repo.deleteRecord', {
+      await this._pdsCall(space ? 'com.atproto.space.deleteRecord' : 'com.atproto.repo.deleteRecord', {
         method: 'POST',
-        body: { repo: this.me.did, collection: this.collection, rkey: rkey }
+        body: space
+          ? { space, repo: this.me.did, collection: this.collection, rkey: rkey }
+          : { repo: this.me.did, collection: this.collection, rkey: rkey }
       });
     } catch (e) { console.debug('[atproto-rtc] delete failed:', e.message); }
   }
@@ -441,18 +648,34 @@ export class AtprotoRTC extends Emitter {
     /* remove only records past the TTL: another tab signed into the SAME
        account may have live handshakes in flight — deleting everything
        would sever them. Fresh garbage ages out and is swept next time. */
+    const stale = (rec) => {
+      const age = Date.now() - Date.parse(String((rec.value || {}).createdAt || ''));
+      return isNaN(age) || age > this.signalTtlS * 1000;
+    };
     try {
       const recs = await this._listMyRecords();
       let n = 0;
       for (const rec of recs) {
-        const age = Date.now() - Date.parse(String((rec.value || {}).createdAt || ''));
-        if (isNaN(age) || age > this.signalTtlS * 1000) {
-          await this._deleteOwnRecord(rec.uri.split('/').pop());
-          n++;
-        }
+        if (stale(rec)) { await this._deleteOwnRecord(rec.uri.split('/').pop()); n++; }
       }
       if (n) console.debug('[atproto-rtc] sweep removed', n, 'stale signal records');
     } catch (e) { console.debug('[atproto-rtc] sweep failed:', e.message); }
+    if (!this.spaces) return;
+    /* and the records we left in other accounts' inboxes */
+    try {
+      const j = await this._pdsCall('com.atproto.space.listSpaces', { params: { spaceType: this.inboxType, limit: 100 } });
+      let n = 0;
+      for (const { space } of (j.spaces || [])) {
+        if (space === this.inbox) continue;
+        const r = await this._pdsCall('com.atproto.space.listRecords', {
+          params: { space, repo: this.me.did, collection: this.collection, limit: 100 }
+        }).catch(() => ({ records: [] }));
+        for (const rec of (r.records || [])) {
+          if (stale(rec)) { await this._deleteOwnRecord(rec.rkey, space); n++; }
+        }
+      }
+      if (n) console.debug('[atproto-rtc][spaces] sweep removed', n, 'stale signal records');
+    } catch (e) { console.debug('[atproto-rtc][spaces] sweep failed:', e.message); }
   }
 
   /* ================= peers state ================= */
@@ -468,6 +691,11 @@ export class AtprotoRTC extends Emitter {
       pc: null, dc: null, conn: null,
       offerRkey: null, answerRkey: null, knockRkey: null,
       sending: false,
+      /* spaces: how signals with this peer travel, 'space' (inboxes) or
+         'public' (records, as in 1.x). null until _channel reads the
+         peer's declaration */
+      via: null,
+      sigSpace: null,      /* the space holding our signal records for this peer */
       /* poll resilience */
       cursor: null,        /* rkey of the last record processed for this peer */
       polls: 0,            /* successful reads, drives the periodic resync */
@@ -535,9 +763,9 @@ export class AtprotoRTC extends Emitter {
       if (!p) return;
       if (pc.connectionState === 'connected') {
         /* signaling done — remove our offer/answer/knock records */
-        if (p.offerRkey)  { this._deleteOwnRecord(p.offerRkey);  p.offerRkey = null; }
-        if (p.answerRkey) { this._deleteOwnRecord(p.answerRkey); p.answerRkey = null; }
-        if (p.knockRkey)  { this._deleteOwnRecord(p.knockRkey);  p.knockRkey = null; }
+        if (p.offerRkey)  { this._deleteOwnRecord(p.offerRkey, p.sigSpace);  p.offerRkey = null; }
+        if (p.answerRkey) { this._deleteOwnRecord(p.answerRkey, p.sigSpace); p.answerRkey = null; }
+        if (p.knockRkey)  { this._deleteOwnRecord(p.knockRkey, p.sigSpace);  p.knockRkey = null; }
       }
       if (pc.connectionState === 'disconnected') {
         /* transient ICE state — frequently self-recovers (mobile tab suspension,
@@ -596,7 +824,7 @@ export class AtprotoRTC extends Emitter {
       await this._waitIceComplete(pc);
       this._summarizeCandidates('local offer to ' + p.handle, pc.localDescription.sdp);
       const res = await this._sendSignal(did, 'offer', pc.localDescription.sdp);
-      p.offerRkey = res.uri.split('/').pop();
+      p.offerRkey = res.rkey || res.uri.split('/').pop();
     } catch (e) {
       /* failed to publish the offer — reset so the next poll tick retries cleanly */
       try { pc.close(); } catch (e2) {}
@@ -627,7 +855,7 @@ export class AtprotoRTC extends Emitter {
       await this._waitIceComplete(pc);
       this._summarizeCandidates('local answer to ' + p.handle, pc.localDescription.sdp);
       const res = await this._sendSignal(did, 'answer', pc.localDescription.sdp);
-      p.answerRkey = res.uri.split('/').pop();
+      p.answerRkey = res.rkey || res.uri.split('/').pop();
     } catch (e) {
       /* failed mid-answer — reset; caller unmarks the offer record for retry */
       try { pc.close(); } catch (e2) {}
@@ -651,6 +879,14 @@ export class AtprotoRTC extends Emitter {
     const p = this.peers.get(did);
     if (!p) return;
 
+    /* Spaces: a peer that declared an inbox writes its signals into OURS,
+       and nowhere else. One without writes them in public, as in 1.x. */
+    if (await this._channel(p) === 'space') {
+      await this._processSignals(p, await this._listInboxRecords(p), false);
+      p.polls++;
+      return;
+    }
+
     /* Periodically re-read without the cursor. A cursor the PDS does not
        recognise is answered 200 with an empty page rather than an error
        (verified against bsky.social), so a cursor that ever goes wrong
@@ -665,7 +901,12 @@ export class AtprotoRTC extends Emitter {
     const useCursor = isValidTid(cursor);
     const recs = await this._listPeerRecords(p, cursor, useCursor ? 50 : 20);
     p.polls++;
+    await this._processSignals(p, recs, true);
+  }
 
+  /** Handle a peer's signal records, oldest first. `advanceCursor` is for public reads only. */
+  async _processSignals(p, recs, advanceCursor) {
+    const did = p.did;
     for (const rec of recs) {
       const rkey = rec.uri.split('/').pop();
       const v = rec.value || {};
@@ -689,7 +930,7 @@ export class AtprotoRTC extends Emitter {
       }
       /* Only reached once the record above is fully handled, which is what
          makes the cursor a record of progress rather than of arrival. */
-      if (isValidTid(rkey)) p.cursor = rkey;
+      if (advanceCursor && isValidTid(rkey)) p.cursor = rkey;
     }
   }
 
@@ -716,7 +957,7 @@ export class AtprotoRTC extends Emitter {
         if (!p.pc && this.me.did < did) await this._offerTo(did);
         else if (!p.pc && !p.knockRkey && this.me.did > did) {
           const res = await this._sendSignal(did, 'knock', '');
-          p.knockRkey = res.uri.split('/').pop();
+          p.knockRkey = res.rkey || res.uri.split('/').pop();
           console.debug('[atproto-rtc][knock] sent to', p.handle);
         }
       } catch (e) {
@@ -776,7 +1017,7 @@ export class AtprotoRTC extends Emitter {
    * of DIDs discovered as pending/trusted requests in this pass.
    */
   async discoverPeers() {
-    const found = [];
+    const found = this.spaces ? await this._discoverInbox() : [];
     try {
       const q = 'https://constellation.microcosm.blue/xrpc/blue.microcosm.links.getBacklinks?' +
         new URLSearchParams({ subject: this.me.did, source: this.collection + ':to', limit: '50' });
@@ -812,6 +1053,44 @@ export class AtprotoRTC extends Emitter {
       }
     } catch (e) {
       if (!(e && e.name === 'AbortError')) console.debug('[atproto-rtc][discover] error:', e.message);
+    }
+    return found;
+  }
+
+  /**
+   * Spaces discovery: everyone who wrote into our inbox is in its writer
+   * set. A writer with a fresh signal addressed to us, who is not yet a
+   * peer, is surfaced through `onIncoming` like a Constellation hit.
+   */
+  async _discoverInbox() {
+    const found = [];
+    try {
+      const reader = await this._reader();
+      for await (const w of reader.writers({ signal: this._abort ? this._abort.signal : undefined })) {
+        const did = w.repo;
+        if (!did || !/#repoWrite$/.test(w.$type || '')) continue;
+        const key = did + '/' + (w.repoRev || '');   /* a new write re-triggers verification */
+        if (did === this.me.did || this.peers.has(did) || this._ignoredDids.has(did) || this._discoverChecked.has(key)) continue;
+        this._discoverChecked.add(key);
+        try {
+          const live = (await this._listInboxRecords({ did, handle: did }, 20)).some(x => {
+            const v = x.value || {};
+            const age = Date.now() - Date.parse(String(v.createdAt || ''));
+            return v.to === this.me.did && !isNaN(age) && age <= this.signalTtlS * 1000;
+          });
+          if (!live) continue;
+          const pds = await AtprotoRTC.resolvePds(did);
+          const dr = await fetch(pds + '/xrpc/com.atproto.repo.describeRepo?repo=' + encodeURIComponent(did), { signal: this._abort ? this._abort.signal : undefined });
+          const handle = dr.ok ? (await dr.json()).handle : did;
+          console.debug('[atproto-rtc][discover] signal in our inbox from', handle);
+          const p = this._upsertPeer(did, handle, pds, false);
+          found.push({ did, handle, pds });
+          const accept = await this.onIncoming(did);
+          if (accept) { p.trusted = true; this.emit('statechange', did, p); }
+        } catch (e) { console.debug('[atproto-rtc][discover][inbox]', did, '->', e.message); }
+      }
+    } catch (e) {
+      if (!(e && e.name === 'AbortError')) console.debug('[atproto-rtc][discover][inbox] error:', e.message);
     }
     return found;
   }
@@ -934,7 +1213,17 @@ export class AtprotoRTC extends Emitter {
   teardown() {
     for (const p of this.peers.values()) {
       for (const rkey of [p.offerRkey, p.answerRkey, p.knockRkey]) {
-        if (!rkey || !this.me.accessJwt) continue;
+        if (!rkey) continue;
+        if (this.me.session) {
+          this._pdsCall(p.sigSpace ? 'com.atproto.space.deleteRecord' : 'com.atproto.repo.deleteRecord', {
+            method: 'POST', keepalive: true,
+            body: p.sigSpace
+              ? { space: p.sigSpace, repo: this.me.did, collection: this.collection, rkey }
+              : { repo: this.me.did, collection: this.collection, rkey }
+          }).catch(() => {});
+          continue;
+        }
+        if (!this.me.accessJwt) continue;
         fetch(this.me.pds + '/xrpc/com.atproto.repo.deleteRecord', {
           method: 'POST', keepalive: true,
           headers: { 'Authorization': 'Bearer ' + this.me.accessJwt, 'Content-Type': 'application/json' },

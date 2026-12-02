@@ -129,7 +129,7 @@
 <body>
 <header>
   <h1>ATProto FileDrop</h1>
-  <span class="me" id="me-wrap" style="display:none">You are <b id="my-id">&#x2026;</b></span>
+  <span class="me" id="me-wrap" style="display:none">You are <b id="my-id">&#x2026;</b> <button id="signout-btn" style="font-size:12px;padding:2px 8px">Sign out</button></span>
   <span id="status">Not signed in</span>
 </header>
 <div id="err"></div>
@@ -138,18 +138,17 @@
     Send files <b>directly between browsers</b> &mdash; peer-to-peer over an
     encrypted WebRTC channel. Nothing is uploaded to any server: this page is
     static, file bytes never leave the two machines, and your ATProto account
-    is used only to pass the few&nbsp;KB of connection-setup data. Your app
-    password goes to your own PDS and nowhere else.
+    is used only to pass the few&nbsp;KB of connection-setup data, which goes
+    into a private atproto space that only the recipient can read.
     <a href="#how">How it works&nbsp;&darr;</a>
   </p>
   <div class="card" id="login-card">
     <h2>Sign in with your ATProto account</h2>
     <div class="row">
       <input type="text" id="login-handle" placeholder="handle (e.g. alice.bsky.social)" autocomplete="username">
-      <input type="password" id="login-password" placeholder="app password" autocomplete="current-password">
-      <button class="primary" id="login-btn">Sign in</button>
+      <button class="primary" id="login-btn">Sign in with Bluesky</button>
     </div>
-    <p class="hint">Use an <a href="https://bsky.app/settings/app-passwords" target="_blank" rel="noopener">app password</a>, never your main password. Credentials go only to your own PDS and are kept in memory for this tab.</p>
+    <p class="hint">Your own server signs you in (OAuth); this page never sees a password. It asks only to write FileDrop's connection-setup records and to keep a private inbox space for them.</p>
   </div>
 
   <div class="card" id="pair-card" style="display:none">
@@ -183,15 +182,18 @@
     <h4>ATProto as the signaling channel</h4>
     <p>WebRTC needs a way to exchange a few kilobytes of session-setup text
     (SDP) before the direct connection exists. Instead of a signaling server,
-    each side writes a short-lived <code>com.austegard.filedrop.signal</code>
-    record into its <em>own</em> ATProto repo, addressed to the other's DID, and
-    reads the peer's repo directly from their PDS. Records are deleted the
+    every account gets an <em>inbox</em>: an
+    <a href="https://atproto.com/guides/spaces" target="_blank" rel="noopener">atproto space</a>,
+    <code>at:space/&lt;you&gt;/com.austegard.filedrop.inbox/self</code>, that
+    anyone may write into and only you can read. To signal a peer, a
+    short-lived <code>com.austegard.filedrop.signal</code> record goes into the
+    <em>peer's</em> inbox (it is stored on your own PDS, in your repo for that
+    space); each side reads only its own inbox. Records are deleted the
     moment the connection is up, swept at every sign-in, and ignored after
     5&nbsp;minutes regardless.</p>
     <h4>Discovery and consent</h4>
-    <p>Because signals live in the sender's repo, the receiving side learns whom
-    to poll via <a href="https://constellation.microcosm.blue" target="_blank"
-    rel="noopener">Constellation</a>, a public index of ATProto backlinks. Peers
+    <p>Everyone who has written into your inbox is in its writer list, which
+    is how the receiving side learns whom to read. Peers
     you add yourself (typed, or via a shared address link) pair automatically;
     anyone <em>else</em> who signals you appears as a request you must accept
     before any connection is attempted. A record's authorship is
@@ -200,13 +202,18 @@
     &mdash; and the DTLS fingerprint inside it means the encrypted channel is
     authenticated to that same identity.</p>
     <h4>What is public</h4>
-    <p>ATProto repos are public. While a handshake is in flight (seconds,
-    bounded by the TTL), the signal records reveal that your account is
-    connecting to the peer's, and the SDP inside them includes your public IP
-    address. File names and file bytes never touch ATProto. Sign-in uses an
-    <a href="https://bsky.app/settings/app-passwords" target="_blank"
-    rel="noopener">app password</a>, sent only to your own PDS and held only in
-    this tab's memory.</p>
+    <p>Almost nothing, when both sides have an inbox: one small public
+    record, <code>com.austegard.filedrop.declaration</code>, says that you
+    have one, so a peer knows where to write. Space records are not in
+    your public repo, the firehose or any index. Spaces are access control,
+    not encryption, so your PDS and the peer's can read the signal records,
+    including the public IP address in the SDP. A peer whose page or server
+    predates spaces has no inbox (and no declaration); with that peer the signals fall back to
+    public records in your repo, found through
+    <a href="https://constellation.microcosm.blue" target="_blank" rel="noopener">Constellation</a>,
+    which reveal for a few seconds that your account is connecting to theirs
+    and include your IP address. File names and file bytes never touch ATProto.
+    Sign-in is OAuth with your own server.</p>
     <p>Concept credit:
     <a href="https://github.com/osama2kabdullah/FileDrop" target="_blank"
     rel="noopener">osama2kabdullah/FileDrop</a> &middot;
@@ -222,8 +229,13 @@
 </div>
 <input type="file" id="file-input" style="display:none">
 
+<script src="/experiments/gpu-bridge/web/relay.js"></script>
 <script type="module">
 import { AtprotoRTC } from '/bsky/atproto-rtc.js';
+import { BskyOAuth } from '/bsky/atproto-oauth.js';
+const BUILD = '2026-12-02a';
+const Relay = window.Relay || { start() {}, log: (m, a) => console.debug(m, a ?? ''), warn: (m, a) => console.warn(m, a ?? ''), error: (m, a) => console.error(m, a ?? '') };
+Relay.start({ page: 'filedrop', build: BUILD });
 
 /* ============================================================
    ATProto FileDrop — P2P file transfer, ATProto-record signaling.
@@ -248,11 +260,22 @@ const BUF_HIGH    = 1024 * 1024;   /* backpressure threshold */
    disables it for testing. Pairs behind symmetric NATs may still fail
    (would need TURN, which DOES relay traffic — a deliberate decision if
    it ever comes up, not a default). */
-const ICE_SERVERS = location.hash.includes('nostun')
-  ? []
-  : [{ urls: 'stun:stun.l.google.com:19302' }];
+const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
 
-const rtc = new AtprotoRTC({ collection: COLLECTION, iceServers: ICE_SERVERS });
+const isLoopback = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
+const NS = 'com.austegard.filedrop';
+const auth = new BskyOAuth({
+  metadata: '/bsky/filedrop-client-metadata.json',
+  /* Every space: token names its collection. A token without one makes the server look up the
+     space type's Lexicon declaration, which is not published, and the request fails invalid_scope. */
+  scope: `atproto repo:${NS}.signal repo:${NS}.declaration space:${NS}.inbox?authority=*&collection=${NS}.signal space:${NS}.inbox?collection=${NS}.signal&manage=create`,
+  /* keeps the declaration collection, so a session without spaces can withdraw an old declaration */
+  fallbackScope: `atproto repo:${NS}.signal repo:${NS}.declaration`,
+  onStatus: (t) => { $('status').textContent = t; },
+});
+/* auth.url, not location: on the sign-in callback load the page's own fragment is not back yet */
+const rtc = new AtprotoRTC({ collection: COLLECTION, iceServers: auth.url.hash.includes('nostun') ? [] : ICE_SERVERS, allowHttp: isLoopback });
+rtc.on('spaces', (x) => x.inbox ? Relay.log('inbox open', x) : Relay.warn('no inbox, signaling in public', x));
 
 /* ---------- tiny DOM helpers ---------- */
 const $ = (id) => document.getElementById(id);
@@ -318,8 +341,12 @@ function renderPeer(did) {
   u.el.querySelector('.pname').textContent = p.handle;
   const st = u.el.querySelector('.pstate');
   const connected = p.dc && p.dc.readyState === 'open';
-  st.textContent = !p.trusted ? 'wants to connect'
-    : connected ? 'connected' : (p.pc ? 'connecting\u2026' : 'waiting for peer');
+  st.textContent = (!p.trusted ? 'wants to connect'
+    : connected ? 'connected' : (p.pc ? 'connecting\u2026' : 'waiting for peer'))
+    + (p.via === 'public' ? ' (public signaling)' : p.via === 'space' ? ' (private)' : '');
+  if (p.via && u.via !== p.via) { u.via = p.via; Relay.log('peer via', { peer: p.handle, via: p.via }); }
+  if (connected && !u.wasConnected) Relay.log('connected', { peer: p.handle, via: p.via });
+  u.wasConnected = connected;
   st.classList.toggle('connected', connected);
   u.el.querySelector('button.send').disabled = !connected;
   u.el.querySelector('button.send').style.display = p.trusted ? '' : 'none';
@@ -600,40 +627,55 @@ $('share-btn').addEventListener('click', async () => {
 $('peer-handle').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('pair-btn').click(); });
 
 /* ---------- sign in ---------- */
+async function afterLogin(meInfo) {
+  $('login-card').style.display = 'none';
+  $('pair-card').style.display = '';
+  $('me-wrap').style.display = '';
+  $('my-id').textContent = meInfo.handle;
+  setStatus(rtc.spaces ? 'Signed in — add a peer or share your link'
+    : 'Signed in — private inbox unavailable (' + (rtc.spacesError || 'no space access') + '), signaling in public');
+  $('share-link').value = location.origin + location.pathname + '?peer=' + encodeURIComponent(meInfo.handle);
+  /* pre-specified recipients: ?peer=a.example (repeatable, comma-separable) or a naked ?a.example */
+  const qs = new URLSearchParams(location.search);
+  const preset = qs.getAll('peer')
+    .concat([...qs.keys()].filter(k => k !== 'peer' && qs.get(k) === '' && k.includes('.')))
+    .flatMap(v => v.split(',')).map(h => h.trim().replace(/^@/, '')).filter(Boolean);
+  for (const h of preset) {
+    try { await addPeer(h); } catch (e) { showErr(e.message); }
+  }
+  rtc.start();
+  Relay.log('ready', { did: meInfo.did, pds: meInfo.pds, spaces: rtc.spaces, inbox: rtc.inbox });
+}
+
+async function useSession(res) {
+  setStatus('Signing in…');
+  const meInfo = await rtc.useOAuthSession(res.session, res.handle);
+  await afterLogin(meInfo);
+}
+
 $('login-btn').addEventListener('click', async () => {
   clearErr();
   const handle = $('login-handle').value.trim().replace(/^@/, '');
-  const password = $('login-password').value;
-  if (!handle || !password) { showErr('Handle and app password required'); return; }
+  if (!handle) { showErr('Enter your handle'); return; }
   $('login-btn').disabled = true;
-  setStatus('Signing in\u2026');
-  try {
-    const meInfo = await rtc.login(handle, password);
-    $('login-card').style.display = 'none';
-    $('pair-card').style.display = '';
-    $('me-wrap').style.display = '';
-    $('my-id').textContent = meInfo.handle;
-    setStatus('Signed in \u2014 add a peer or share your link');
-    $('share-link').value = location.origin + location.pathname + '?peer=' + encodeURIComponent(meInfo.handle);
-    /* pre-specified recipients: ?peer=a.example,b.example or repeated ?peer= */
-    /* ?peer=a.example (repeatable, comma-separable) or a naked ?a.example */
-    const qs = new URLSearchParams(location.search);
-    const preset = qs.getAll('peer')
-      .concat([...qs.keys()].filter(k => k !== 'peer' && qs.get(k) === '' && k.includes('.')))
-      .flatMap(v => v.split(',')).map(h => h.trim().replace(/^@/, '')).filter(Boolean);
-    for (const h of preset) {
-      try { await addPeer(h); } catch (e) { showErr(e.message); }
-    }
-    rtc.start();
-    console.log('[filedrop] ready as', meInfo.handle, meInfo.did, 'pds:', meInfo.pds);
-  } catch (e) {
-    showErr(e.message);
-    setStatus('Not signed in');
-  } finally {
-    $('login-btn').disabled = false;
-  }
+  setStatus('Opening Bluesky sign-in…');
+  try { await auth.signIn(handle); }
+  catch (e) { showErr(e.message || String(e)); setStatus('Not signed in'); $('login-btn').disabled = false; }
 });
-$('login-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('login-btn').click(); });
+$('login-handle').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('login-btn').click(); });
+
+$('signout-btn').addEventListener('click', async () => {
+  rtc.stop();
+  rtc.teardown();
+  await auth.signOut();
+  rtc.logout();
+  location.replace(location.pathname);
+});
+
+/* An OAuth session restored, or a sign-in redirect completing */
+auth.init().then(async (res) => {
+  if (res) await useSession(res);
+}).catch((e) => { showErr(e.message || String(e)); setStatus('Not signed in'); Relay.error('sign-in', { message: String(e.message || e) }); });
 
 /* ---------- teardown ---------- */
 window.addEventListener('beforeunload', () => {
