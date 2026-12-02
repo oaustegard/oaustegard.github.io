@@ -9,7 +9,7 @@ Turn any picture into a single animated SVG that sketches itself in charcoal, pa
 ## What it does
 
 1. **Traces the picture** into flat patches of color: k-means color clustering (on the GPU through WebGPU when available, plain JavaScript otherwise), then pixel-edge tracing into smooth curves. Neighboring patches share their borders exactly, so no gaps show between them.
-2. **Gives every patch a time.** Large forms land first, then a left-to-right sweep fills in the detail. Patches that land in the same fifth of a second share one animation.
+2. **Gives every patch a time, back to front.** A small depth model (Depth Anything V2 Small, 25M parameters, run in the browser by transformers.js) guesses how near each patch is, and the paint goes on far to near: sky first, then hills, the town, and the tree in front last. Within a depth band, larger patches go first. The model downloads once (26–50 MB) and the browser keeps it. Patches that land in the same fifth of a second share one animation.
 3. **Writes the timeline as CSS keyframes** inside the SVG. The downloaded file needs no JavaScript and plays in any modern browser, as an image or inline.
 
 The 34-second loop, by default:
@@ -23,6 +23,7 @@ The 34-second loop, by default:
 - **Choose a picture**, or drop one on the stage. **Starry Night** reloads the sample.
 - **Detail**: 24, 40 or 56 colors.
 - **Loop**: 26, 34 or 44 seconds. Every beat scales with it.
+- **Order**: back to front by depth (the default), or the original order: large forms first, then a left-to-right sweep. The sweep needs no model download.
 - **Size**: the longest side the picture is traced at (700, 1000 or 1400 px). Larger means more patches, a bigger file and slower playback.
 - **Paint it** re-runs with the current settings.
 - **Download**: the animated file or just the finished picture, each as `.svg` or `.svgz` (the same file gzipped, about a quarter of the size). The finished picture has no animation and no sketch.
