@@ -106,13 +106,41 @@
       return 'at://'+did+'/app.bsky.feed.post/'+parsed.rkey;
     }
 
-    async function fetchThread(atUri) {
+    async function fetchThreadOnce(atUri) {
       const r = await fetch('https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri='+encodeURIComponent(atUri)+'&depth=1000&parentHeight=0');
       if (!r.ok) {
         const b = await r.json().catch(()=>({}));
         throw new Error(b.message || 'API error '+r.status);
       }
       return (await r.json()).thread;
+    }
+
+    // getPostThread caps depth at 10 whatever `depth` asks for: nodes at the
+    // cutoff come back with no `replies` key despite replyCount > 0. Re-fetch
+    // each such node as a new root and graft its replies, until none remain.
+    async function fetchThread(atUri) {
+      const root = await fetchThreadOnce(atUri);
+      const MAX_FETCHES = 200, CONCURRENCY = 6;
+      let fetches = 0;
+      const findCut = (node, out) => {
+        if (node?.$type !== 'app.bsky.feed.defs#threadViewPost') return out;
+        if (node.replies === undefined && (node.post?.replyCount || 0) > 0) out.push(node);
+        for (const r of node.replies || []) findCut(r, out);
+        return out;
+      };
+      const pending = findCut(root, []);
+      while (pending.length && fetches < MAX_FETCHES) {
+        const batch = pending.splice(0, Math.min(CONCURRENCY, MAX_FETCHES - fetches));
+        fetches += batch.length;
+        await Promise.all(batch.map(async node => {
+          try {
+            const sub = await fetchThreadOnce(node.post.uri);
+            node.replies = sub?.replies || [];
+            for (const r of node.replies) findCut(r, pending);
+          } catch { node.replies = []; }
+        }));
+      }
+      return root;
     }
 
     // ── Display helpers ───────────────────────────────────────────────────────
