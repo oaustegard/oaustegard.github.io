@@ -625,9 +625,41 @@
 
     // ── Post card ─────────────────────────────────────────────────────────────
 
-    const MAX_INDENT = 4;
+    // ── Indent geometry ─────────────────────────────────────────────────────
+    // Cards keep CARD_MAX width; nested replies slide right by `step` px per
+    // level. step = slack / deepest visible level, capped at STEP_MAX, where
+    // slack is the room to the right of a full-width card (laptops) or a
+    // MOBILE_SHARE of the panel width (phones), so the deepest reply still
+    // fits and the page never scrolls sideways.
+    const CARD_MAX = 640, STEP_MAX = 28, MOBILE_SHARE = 0.25;
 
-    function PostCard({ node, isRoot, depth, rootAuthorDid, filters, collapseKey, expandKey, longestBranchUri }) {
+    function indentStep(panelWidth, maxDepth) {
+      if (!panelWidth || maxDepth < 1) return STEP_MAX;
+      const slack = Math.max(panelWidth - CARD_MAX, panelWidth * MOBILE_SHARE);
+      return Math.min(STEP_MAX, slack / maxDepth);
+    }
+
+    function filterReplies(node, filters) {
+      let v = validReplies(node);
+      if (filters.search && filters.searchSubtreeSet)
+        v = v.filter(r => filters.searchSubtreeSet.has(r.post.uri));
+      if (filters.hideStubs) v = v.filter(r => validReplies(r).length > 0);
+      if (filters.minLikes > 0) v = v.filter(r => (r.post?.likeCount||0) >= filters.minLikes);
+      if (filters.minReplies > 0) v = v.filter(r => (r.post?.replyCount||0) >= filters.minReplies);
+      return v;
+    }
+
+    // Deepest level shown with the current filters (auto-collapsed non-OP
+    // branches show their card but not their replies).
+    function visibleMaxDepth(node, filters, isRoot = true) {
+      if (!isRoot && filters.collapseNonOP && filters.opSubtreeSet &&
+          !filters.opSubtreeSet.has(node.post.uri)) return 0;
+      let d = 0;
+      for (const r of filterReplies(node, filters)) d = Math.max(d, 1 + visibleMaxDepth(r, filters, false));
+      return d;
+    }
+
+    function PostCard({ node, isRoot, depth, step, rootAuthorDid, filters, collapseKey, expandKey, longestBranchUri }) {
       const p = node.post;
       const rkey = p.uri.split('/').pop();
 
@@ -653,25 +685,7 @@
       // ── Apply filters to replies ──────────────────────────────────────────
 
       const allReplies = validReplies(node);
-      let visibleReplies = allReplies;
-
-      // Search filter: only show branches containing the search match
-      if (filters.search && filters.searchSubtreeSet) {
-        visibleReplies = visibleReplies.filter(r => filters.searchSubtreeSet.has(r.post.uri));
-      }
-
-      // Hide stubs: filter out leaf nodes (no visible children)
-      if (filters.hideStubs) {
-        visibleReplies = visibleReplies.filter(r => validReplies(r).length > 0);
-      }
-
-      // Engagement filters
-      if (filters.minLikes > 0) {
-        visibleReplies = visibleReplies.filter(r => (r.post?.likeCount||0) >= filters.minLikes);
-      }
-      if (filters.minReplies > 0) {
-        visibleReplies = visibleReplies.filter(r => (r.post?.replyCount||0) >= filters.minReplies);
-      }
+      const visibleReplies = filterReplies(node, filters);
 
       const sorted = [...visibleReplies].sort((a,b) => (b.post.likeCount||0) - (a.post.likeCount||0));
       const desc = countAll(node);
@@ -689,7 +703,7 @@
 
       return html`
         <div id=${'post-'+rkey}>
-          <div class=${cardClass}>
+          <div class=${cardClass} style=${{ maxWidth: CARD_MAX + 'px' }}>
             <div class="flex gap-2 min-w-0">
               <${Avatar} author=${p.author} />
               <div class="flex-1 min-w-0">
@@ -738,12 +752,15 @@
             </div>
           </div>
           ${sorted.length > 0 && !collapsed && html`
-            <div class=${`mt-1 space-y-2 ${depth < MAX_INDENT ? 'ml-4 pl-3 border-l-2 border-gray-200' : 'ml-1 pl-1 border-l border-gray-100'}`}>
+            <div class="mt-1 space-y-2 border-gray-200"
+              style=${{ borderLeftWidth: (step >= 6 ? 1 : 0) + 'px', borderLeftStyle: 'solid',
+                        paddingLeft: Math.max(0, step - (step >= 6 ? 1 : 0)) + 'px' }}>
               ${sorted.map(r => html`<${PostCard}
                 key=${r.post.uri}
                 node=${r}
                 isRoot=${false}
                 depth=${depth+1}
+                step=${step}
                 rootAuthorDid=${rootAuthorDid}
                 filters=${filters}
                 collapseKey=${collapseKey}
@@ -915,6 +932,23 @@
         }
       }
 
+      // Thread panel spans from the column's left edge to the viewport's right
+      // edge (minus the gutter); measured, not 100vw, so a scrollbar can't
+      // push it past the viewport.
+      const panelRef = useRef(null);
+      const [panelWidth, setPanelWidth] = useState(0);
+      useEffect(() => {
+        const measure = () => {
+          const el = panelRef.current;
+          if (!el) return;
+          const left = el.getBoundingClientRect().left;
+          setPanelWidth(Math.floor(document.documentElement.clientWidth - left - 16));
+        };
+        measure();
+        window.addEventListener('resize', measure);
+        return () => window.removeEventListener('resize', measure);
+      }, [thread]);
+
       const total = thread ? 1+countAll(thread) : 0;
       const rootAuthorDid = thread?.post?.author?.did || '';
       const longestBranch = useMemo(() => thread ? findLongestBranch(thread) : null, [thread]);
@@ -945,6 +979,9 @@
         opSubtreeSet,
         searchSubtreeSet,
       }), [hideStubs, collapseNonOP, minLikes, minReplies, search, opSubtreeSet, searchSubtreeSet]);
+
+      const maxDepth = useMemo(() => thread ? visibleMaxDepth(thread, filters) : 0, [thread, filters]);
+      const step = indentStep(panelWidth, maxDepth);
 
       const anyFilterActive = hideStubs || collapseNonOP ||
         (parseInt(minLikes) > 0) || (parseInt(minReplies) > 0) || search.trim();
@@ -1079,16 +1116,19 @@
                 `}
               </div>
 
+              <div ref=${panelRef} style=${panelWidth ? { width: panelWidth + 'px' } : {}}>
               <${PostCard}
                 node=${thread}
                 isRoot=${true}
                 depth=${0}
+                step=${step}
                 rootAuthorDid=${rootAuthorDid}
                 filters=${filters}
                 collapseKey=${collapseKey}
                 expandKey=${expandKey}
                 longestBranchUri=${longestBranch?.node?.post?.uri}
               />
+              </div>
             `}
           `}
           ${!thread && !loading && !error && html`
