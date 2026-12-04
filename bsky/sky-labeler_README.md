@@ -1,0 +1,80 @@
+# Sky Labeler
+
+Labels Bluesky posts as you scroll, using a 10 MB decision model that runs on
+your GPU in the tab, and trains each label from the answers you give it while
+you browse.
+
+Live: <https://austegard.com/bsky/sky-labeler.html>
+
+## Using it
+
+- **Feed**: leave the box empty for Discover, or paste a feed URL, a list URL,
+  a profile URL or a handle from bsky.app. Posts load from Bluesky's public
+  AppView as you scroll, so the Following timeline and search, which need a
+  login, are not available.
+- **Labels**: the page starts with Sentiment, Sarcasm, Shitpost, Topic and
+  Rage bait, defined but untrained. `+ label` adds a yes/no label (a statement)
+  or a choice label (two or more options). A label can be gated by a yes/no
+  label: Sentiment is gated by Sarcasm, so a sentiment chip is struck through
+  when the post is probably sarcastic.
+- **Labelling**: pick the active label in the tab row, then answer under each
+  post or with the keys below. Every fifth answer is held out to measure the
+  spike and never trains it.
+- **Training**: after every 16 new answers (adjustable under `?`), the label
+  retrains in the background. It needs 8 answers with both kinds of answer
+  before the first run. The panel reports held-out accuracy next to the score
+  of always giving the most common answer, so a label that has learned nothing
+  shows it.
+- **Chips**: each trained label puts a chip on every post near the screen. A
+  dashed chip means the model is unsure. Yes/no chips show only for yes unless
+  "show no chips" is on.
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` | next / previous post |
+| `y` / `n` | yes / no for a yes-no label |
+| `1`–`9` | option of a choice label |
+| `x` | clear this post's answer |
+| `u` | jump to the post the model is least sure about |
+| `[` / `]` | previous / next label |
+| `t` | train the active label now |
+
+`u` is the fast way to train: answers on posts near 50/50 teach the spike
+more than answers on posts it already gets right. The settings dialog can
+make every answer jump there.
+
+## How it works
+
+Each label is a LoRA spike of about 0.5 MB on Ettin-17m, the frozen decision
+model from [adapter-library](https://github.com/oaustegard/experiments/tree/main/adapter-library)
+(4-bit token table, int8 layers, 11 MB download, cached by the browser). One
+WebGPU engine scores posts and swaps spikes with one buffer write. Training
+uses the in-browser WGSL trainer from
+[decider-lora-creator](https://github.com/oaustegard/experiments/tree/main/decider-lora-creator),
+starting from the merge of seven general decision spikes. Trained on 64
+labelled MASSIVE voice commands, that start scored 0.69 against 0.67 for a
+blank adapter, and on
+the Mac a 300-example run took 97 s. The page loads these modules from
+`austegard.com/experiments/`; `?exp=URL` points it at another copy.
+
+A post becomes text for the model: its text, image and video alt text, a
+link card's title and description, and a quoted post's text, cut to 1,500
+characters.
+
+Labels, answers and spikes stay in IndexedDB in this browser. `Export` saves
+a label with its answers and spike as one JSON file that `import` loads, so a
+trained label can be shared. `Cases` exports the answers as a dataset that the
+[spike creator page](https://austegard.com/experiments/decider-lora-creator/web/)
+imports.
+
+## Limits
+
+- Needs WebGPU (Chrome or Edge 113+, Safari 26) to score or train. Without
+  it you can still give answers; they wait in the browser.
+- No accuracy figure exists yet for any label on Bluesky posts. The held-out
+  number in the panel is the only measurement, and with a few dozen answers it
+  is noisy.
+- A label is specific to the wording of its question and options. Editing
+  them retrains the label.
+- Sarcasm is hard for a 17M model. Expect the gate to catch the obvious cases
+  only.
