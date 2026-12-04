@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="ai-disclosure" content="ai-assisted">
+<title>Sky Labeler</title>
+<meta name="description" content="Labels Bluesky posts as you scroll with a 10 MB decision model on your GPU, and trains new labels from the ones you give it.">
+<style>
+:root {
+  --bg: #f7f6f2; --panel: #ffffff; --fg: #1c1b18; --muted: #6b6960; --line: #e2e0d8; --accent: #1f66c2; --accent-fg: #fff;
+  --soft: #eef3fb; --pos: #2e7d4f; --neg: #b3452f; --neu: #6b6960; --mix: #8a5bb0; --warn: #a86a00; --chip: #f1efe9; --focus: #1f66c2;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #151513; --panel: #1e1d1a; --fg: #ecebe6; --muted: #a3a097; --line: #33312c; --accent: #6aa5e8; --accent-fg: #0d1520;
+    --soft: #1c2633; --pos: #6cc08f; --neg: #e8846c; --neu: #a3a097; --mix: #c29be0; --warn: #e0a84a; --chip: #2a2925; --focus: #6aa5e8;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #151513; --panel: #1e1d1a; --fg: #ecebe6; --muted: #a3a097; --line: #33312c; --accent: #6aa5e8; --accent-fg: #0d1520;
+  --soft: #1c2633; --pos: #6cc08f; --neg: #e8846c; --neu: #a3a097; --mix: #c29be0; --warn: #e0a84a; --chip: #2a2925; --focus: #6aa5e8;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--accent); }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 3px 10px; }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+input[type=text], input[type=number], select { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+header.top { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
+.wrap { max-width: 720px; margin: 0 auto; padding: 0 16px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+h1 { font-size: 18px; margin: 0; }
+.titlebar { padding: 10px 0 6px; justify-content: space-between; }
+#src { flex: 1 1 220px; min-width: 0; }
+#tabs { padding: 6px 0; gap: 6px; }
+.tab { display: inline-flex; gap: 6px; align-items: center; border-radius: 16px; padding: 3px 10px; }
+.tab.active { border-color: var(--accent); background: var(--soft); }
+.tab .n { font-size: 12px; color: var(--muted); }
+.tab .acc { font-size: 12px; }
+.spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: sp 0.8s linear infinite; }
+@keyframes sp { to { transform: rotate(360deg); } }
+#panel { padding: 0 0 8px; font-size: 13px; }
+#panel .stats { margin: 2px 0 6px; }
+#trainbar { height: 3px; background: transparent; }
+#trainbar div { height: 3px; background: var(--accent); width: 0; transition: width .2s; }
+main { padding: 12px 0 60px; }
+.post { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; outline: none; scroll-margin: 160px; }
+.post.focus { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+.post .who { display: flex; gap: 8px; align-items: center; font-size: 13px; min-width: 0; }
+.post .who b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.post .who .h { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.post .who .t { margin-left: auto; color: var(--muted); white-space: nowrap; }
+.av { width: 28px; height: 28px; border-radius: 50%; background: var(--chip); flex: none; object-fit: cover; }
+.post .text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 4px; }
+.post .extra { font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; border-left: 2px solid var(--line); padding-left: 8px; margin: 4px 0;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+.post .extra.open { display: block; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.chips:empty { display: none; }
+.chip { font-size: 12px; border-radius: 10px; padding: 1px 8px; background: var(--chip); border: 1px solid transparent; white-space: nowrap; }
+.chip.unsure { border-style: dashed; border-color: var(--muted); }
+.chip.off { opacity: .45; }
+.chip.gated { text-decoration: line-through; opacity: .6; }
+.chip.wait { color: var(--muted); }
+.chip[data-c=positive] { color: var(--pos); } .chip[data-c=negative] { color: var(--neg); } .chip[data-c=mixed] { color: var(--mix); }
+.chip.yes { color: var(--warn); font-weight: 600; }
+.lab { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); font-size: 12px; }
+.lab button { font-size: 12px; padding: 1px 8px; border-radius: 10px; }
+.lab button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.lab .k { color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; }
+.lab button.on .k { color: inherit; opacity: .75; }
+.lab .tag { color: var(--muted); }
+#more { text-align: center; padding: 12px; color: var(--muted); }
+#err { color: var(--neg); white-space: pre-wrap; font-size: 13px; }
+dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--fg); max-width: min(560px, 92vw); }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+dialog label { display: block; margin: 8px 0 2px; font-size: 13px; }
+dialog input[type=text], dialog textarea { width: 100%; }
+textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px; font: 13px/1.4 ui-monospace, monospace; color: var(--fg); }
+kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--chip); }
+table.keys td { padding: 2px 8px 2px 0; vertical-align: top; }
+@media (max-width: 600px) { header.top { position: static; } .post { scroll-margin: 16px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="row titlebar">
+      <h1>Sky Labeler</h1>
+      <span id="env" class="muted small">Loading…</span>
+    </div>
+    <form id="srcform" class="row">
+      <input type="text" id="src" placeholder="discover, a feed or list URL, or a handle" aria-label="Feed source">
+      <button class="primary">Load</button>
+      <button type="button" id="helpBtn" title="Keys and how it works">?</button>
+    </form>
+    <div id="tabs" class="row"></div>
+    <div id="panel"></div>
+  </div>
+  <div id="trainbar"><div></div></div>
+</header>
+<div class="wrap">
+  <div id="err"></div>
+  <main id="feed"></main>
+  <div id="more"></div>
+</div>
+
+<dialog id="labelDlg">
+  <form method="dialog" id="labelForm">
+    <h3 style="margin:0 0 4px" id="labelDlgTitle">New label</h3>
+    <p class="muted small" style="margin:0">A label is one question the model answers for every post. Yes/no needs a statement; a choice needs two or more options, one per line as <code>name: description</code>.</p>
+    <label>Name <input type="text" id="lName" required placeholder="Sarcasm"></label>
+    <label>Kind <select id="lType"><option value="noul">yes / no</option><option value="choice">choice</option></select></label>
+    <label>Question <input type="text" id="lInstr" placeholder="Is this Bluesky post sarcastic?"></label>
+    <label id="lYesL">Yes means <input type="text" id="lYes" placeholder="The post means the opposite of what it literally says."></label>
+    <label id="lNoL">No means <input type="text" id="lNo" placeholder="The post means what it says."></label>
+    <label id="lOptsL" hidden>Options <textarea id="lOpts" rows="5" placeholder="positive: Happy, pleased or approving.&#10;negative: Angry, sad or disapproving."></textarea></label>
+    <label>Gated by <select id="lGate"><option value="">nothing</option></select></label>
+    <p class="muted small" style="margin:2px 0 0">When the gating label says yes, this label's chip is struck through (sarcasm gating sentiment).</p>
+    <p id="lErr" class="small" style="color:var(--neg)"></p>
+    <div class="row" style="justify-content:flex-end"><button value="cancel" formnovalidate>Cancel</button><button class="primary" id="lSave" value="ok">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="helpDlg">
+  <h3 style="margin:0 0 6px">How it works</h3>
+  <p class="small">Each label is a 0.5 MB LoRA spike on Ettin-17m, a 10 MB encoder that runs on your GPU in this tab. Posts are scored as they come near the screen; nothing leaves your browser except the feed requests to Bluesky.</p>
+  <p class="small">Label posts for the active label with the buttons under each post or the keys below. Every fifth label is held out to measure the spike, and the rest train it. After every few new labels (set below) the spike retrains in the background, starting from a merge of seven general decision spikes; on a laptop GPU a run takes seconds to a minute or two. A label needs about 8 labels with both answers before it can train, and is usually rough until around 60.</p>
+  <table class="keys small">
+    <tr><td><kbd>j</kbd> <kbd>k</kbd></td><td>next / previous post</td></tr>
+    <tr><td><kbd>y</kbd> <kbd>n</kbd></td><td>yes / no for a yes-no label</td></tr>
+    <tr><td><kbd>1</kbd>–<kbd>9</kbd></td><td>pick an option of a choice label</td></tr>
+    <tr><td><kbd>x</kbd></td><td>clear this post's label</td></tr>
+    <tr><td><kbd>u</kbd></td><td>jump to the post the model is least sure about</td></tr>
+    <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>previous / next label</td></tr>
+    <tr><td><kbd>t</kbd></td><td>train the active label now</td></tr>
+  </table>
+  <div class="row small" style="margin-top:8px">
+    <label class="row" style="margin:0">Retrain after every <input type="number" id="setEvery" min="4" max="500" style="width:64px"> new labels</label>
+    <label class="row" style="margin:0">Epochs <input type="number" id="setEpochs" min="1" max="50" style="width:56px"></label>
+    <label class="row" style="margin:0"><input type="checkbox" id="setOff"> show "no" chips</label>
+    <label class="row" style="margin:0"><input type="checkbox" id="setUnsure"> after labelling, jump to the least sure post</label>
+    <label class="row" style="margin:0" title="Trains only the decision head on a frozen encoder: much faster on a weak GPU, and less accurate (on one benchmark 59% against 73% for LoRA at 64 examples)"><input type="checkbox" id="setFast"> fast training (head only)</label>
+  </div>
+  <p class="small muted">Model, engine and trainer: <a href="https://github.com/oaustegard/experiments/tree/main/decider-lora-creator">experiments/decider-lora-creator</a> and <a href="https://github.com/oaustegard/experiments/tree/main/adapter-library">adapter-library</a>. Needs WebGPU (Chrome or Edge 113+, Safari 26). Without it you can still label; training waits for a browser that has it.</p>
+  <form method="dialog" class="row" style="justify-content:flex-end"><button class="primary">Close</button></form>
+</dialog>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const P = new URLSearchParams(location.search);
+const EXP = (P.get("exp") || "https://austegard.com/experiments/").replace(/\/?$/, "/");
+const API = "https://public.api.bsky.app/xrpc/";
+const DISCOVER = "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot";
+const BASE = "base31";
+const MODELS = EXP + "adapter-library/web/models/";
+const LIBRARY = ["workflows/agent_trace_observability", "workflows/customer_service", "workflows/invoice_processing",
+  "workflows/security_incidents", "everyday/transactions", "everyday/emails", "everyday/reviews"];
+const LIMITS = { maxTokens: 4096, maxSeqs: 16, maxPos: 2048 };
+const MIN_TRAIN = 8;
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const pct = (x) => (x == null ? "–" : Math.round(100 * x) + "%");
+const showErr = (e) => { console.error(e); $("err").textContent = String(e?.message || e); };
+
+// ---------- the default labels (definitions only; they train from your labels) ----------
+const TEMPLATES = [
+  { id: "sentiment", name: "Sentiment", type: "choice", gatedBy: "sarcasm",
+    instructions: "What feeling does the author of this Bluesky post express?",
+    criteria: { positive: "Happy, pleased, excited, grateful or approving.", negative: "Angry, sad, worried, annoyed or disapproving.",
+      neutral: "No clear feeling: information, a question or a plain statement.", mixed: "Both clearly positive and clearly negative feelings." } },
+  { id: "sarcasm", name: "Sarcasm", type: "noul", instructions: "Is this Bluesky post sarcastic or ironic?",
+    criteria: { true: "The post is sarcastic or ironic: it means something different from, often the opposite of, what it literally says.", false: "The post means what it says." } },
+  { id: "shitpost", name: "Shitpost", type: "noul", instructions: "Is this Bluesky post a shitpost?",
+    criteria: { true: "A shitpost: deliberately absurd, silly or low-effort, posted for laughs rather than to inform or argue.", false: "Not a shitpost: the post means to inform, argue, share or connect." } },
+  { id: "topic", name: "Topic", type: "choice", instructions: "What is this Bluesky post mainly about?",
+    criteria: { politics: "Politics, government, elections, policy or activism.", news: "Current events, disasters, crime or business that are not mainly political.",
+      tech: "Software, AI, gadgets or the internet.", science: "Science, medicine, nature, space or research.",
+      culture: "Books, film, TV, music, games, art or fandom.", sports: "Sports, fitness or the outdoors.",
+      personal: "The author's own life: family, work, health, pets, food or a day out.", humor: "Jokes, memes or wordplay with no other main subject.",
+      bluesky: "Bluesky itself, other social media, or the people on it.", other: "None of the above." } },
+  { id: "ragebait", name: "Rage bait", type: "noul", instructions: "Is this Bluesky post rage bait?",
+    criteria: { true: "Rage bait: written to provoke outrage or pile-ons, by exaggerating, misrepresenting or picking a fight.", false: "Not rage bait, even if it is angry or critical." } },
+];
+
+// ---------- storage: IndexedDB for labels (spikes are binary), localStorage for settings ----------
+const store = {
+  _db: null,
+  async open() {
+    if (this._db !== null) return this._db;
+    this._db = await new Promise((res) => {
+      try {
+        const r = indexedDB.open("sky-labeler", 1);
+        r.onupgradeneeded = () => { r.result.createObjectStore("labels", { keyPath: "id" }); r.result.createObjectStore("kv"); };
+        r.onsuccess = () => res(r.result); r.onerror = () => res(false);
+      } catch { res(false); }
+    });
+    return this._db;
+  },
+  async req(name, mode, fn) {
+    const db = await this.open();
+    if (!db) return undefined;
+    return new Promise((res, rej) => { const t = db.transaction(name, mode), r = fn(t.objectStore(name)); t.oncomplete = () => res(r?.result); t.onerror = () => rej(t.error); });
+  },
+  all: () => store.req("labels", "readonly", (s) => s.getAll()),
+  put: (L) => store.req("labels", "readwrite", (s) => s.put(L)).catch(showErr),
+  del: (id) => store.req("labels", "readwrite", (s) => s.delete(id)),
+  kvGet: (k) => store.req("kv", "readonly", (s) => s.get(k)),
+  kvPut: (k, v) => store.req("kv", "readwrite", (s) => s.put(v, k)).catch(() => {}),
+};
+const SETTINGS_KEY = "sky-labeler/settings";
+let settings = { every: 16, epochs: 10, showOff: false, toUnsure: false, active: "sentiment", src: "" };
+try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); } catch { /* storage blocked */ }
+const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* storage blocked */ } };
+
+// ---------- labels ----------
+let labels = [];            // [{ id, name, type, instructions, criteria, gatedBy, cases: [{ id, state, gold, split? }], spike, ver, stats, newSince }]
+const byId = (id) => labels.find((L) => L.id === id);
+const active = () => byId(settings.active) ?? labels[0];
+const qOf = (L) => ({ type: L.type, instructions: L.instructions, criteria: L.criteria });
+const optNames = (L) => (L.type === "noul" ? ["true", "false"] : Object.keys(L.criteria));
+const optText = (L, o) => (L.type === "noul" ? (o === "true" ? "yes" : "no") : o);
+const nextPos = () => labels.reduce((m, L) => Math.max(m, L.pos ?? 0), -1) + 1;
+function newLabel(t) { return { ...structuredClone(t), cases: [], spike: null, ver: 0, stats: null, newSince: 0, nAdded: 0, pos: nextPos() }; }
+
+// ---------- posts ----------
+const posts = new Map();    // uri -> { post, state, el, res: { labelId: { v, probs, top, conf } } }
+const order = [];
+let focusIdx = -1, nearIdx = 0;
+
+function stateOf(post) {
+  const r = post.record ?? {}, e = post.embed;
+  let s = (r.text ?? "").trim();
+  const media = e?.$type === "app.bsky.embed.recordWithMedia#view" ? e.media : e;
+  for (const im of media?.images ?? []) s += `\n[image${im.alt ? ": " + im.alt : ""}]`;
+  if (media?.$type === "app.bsky.embed.video#view") s += `\n[video${media.alt ? ": " + media.alt : ""}]`;
+  if (media?.external) s += `\n[link: ${media.external.title || media.external.uri}${media.external.description ? " - " + media.external.description : ""}]`;
+  const q = e?.$type === "app.bsky.embed.recordWithMedia#view" ? e.record?.record : e?.$type === "app.bsky.embed.record#view" ? e.record : null;
+  if (q?.value?.text) s += `\n[quoting @${q.author?.handle ?? "someone"}: ${q.value.text}]`;
+  return s.trim().slice(0, 1500);
+}
+function extraOf(state, text) { return state.slice(text.trim().length).trim(); }
+function ago(iso) {
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d";
+}
+function webUrl(post) { return `https://bsky.app/profile/${post.author.handle}/post/${post.uri.split("/").pop()}`; }
+
+function renderPost(rec) {
+  const p = rec.post, text = p.record?.text ?? "";
+  const el = rec.el ?? document.createElement("article");
+  if (!rec.el) {
+    el.className = "post"; el.tabIndex = -1; el.dataset.uri = p.uri;
+    const extra = extraOf(rec.state, text);
+    el.innerHTML = `<div class="who">${p.author.avatar ? `<img class="av" loading="lazy" alt="" src="${esc(p.author.avatar)}" onerror="this.style.visibility='hidden'">` : `<span class="av"></span>`}
+      <b>${esc(p.author.displayName || p.author.handle)}</b><span class="h">@${esc(p.author.handle)}</span>
+      <a class="t" href="${esc(webUrl(p))}" target="_blank" rel="noopener">${esc(ago(p.indexedAt))}</a></div>
+      ${text ? `<div class="text">${esc(text)}</div>` : ""}${extra ? `<div class="extra" title="Click to show all">${esc(extra)}</div>` : ""}
+      <div class="chips"></div><div class="lab"></div>`;
+    rec.el = el;
+  }
+  renderChips(rec); renderLab(rec);
+  return el;
+}
+
+function uncertainty(L, r) {
+  if (!r) return -1;
+  if (L.type === "noul") return 1 - Math.abs(2 * r.probs.true - 1);
+  return 1 - r.conf;
+}
+function renderChips(rec) {
+  const box = rec.el.querySelector(".chips");
+  if (!rec.state) { box.innerHTML = `<span class="chip wait">no text</span>`; return; }
+  box.innerHTML = labels.filter((L) => L.spike).map((L) => {
+    const r = rec.res[L.id];
+    if (!r || r.v !== L.ver) return `<span class="chip wait">${esc(L.name)} …</span>`;
+    const g = L.gatedBy && byId(L.gatedBy), gr = g?.spike && rec.res[g.id];
+    const gated = gr && gr.v === g.ver && gr.probs.true >= 0.5;
+    const title = `${L.name}: ` + optNames(L).map((o) => `${optText(L, o)} ${pct(r.probs[o])}`).join(", ") + (gated ? ` · ${g.name} says yes, so this may be inverted` : "");
+    const unsure = uncertainty(L, r) > (L.type === "noul" ? 0.6 : 0.45) ? " unsure" : "";
+    if (L.type === "noul") {
+      const yes = r.probs.true >= 0.5;
+      if (!yes && !settings.showOff) return "";
+      return `<span class="chip ${yes ? "yes" : "off"}${unsure}" title="${esc(title)}">${esc(L.name)} ${pct(r.probs.true)}</span>`;
+    }
+    return `<span class="chip${unsure}${gated ? " gated" : ""}" data-c="${esc(r.top)}" title="${esc(title)}">${esc(r.top)} ${pct(r.conf)}</span>`;
+  }).join("");
+}
+function renderLab(rec) {
+  const box = rec.el.querySelector(".lab"), L = active();
+  if (!L || !rec.state) { box.innerHTML = ""; return; }
+  const c = L.cases.find((x) => x.id === rec.post.uri), g = c?.gold?.[L.id];
+  box.innerHTML = `<span class="tag">${esc(L.name)}:</span>` + optNames(L).map((o, i) =>
+    `<button data-o="${esc(o)}" class="${g === o ? "on" : ""}" title="${esc(L.type === "noul" ? L.criteria[o] : L.criteria[o])}">${esc(optText(L, o))} <span class="k">${L.type === "noul" ? (o === "true" ? "y" : "n") : i + 1}</span></button>`).join("")
+    + (g ? ` <button data-o="" title="Clear (x)">×</button>${c.split === "test" ? ' <span class="tag">held out</span>' : ""}` : "");
+}
+
+// ---------- the feed ----------
+let src = null, cursor = null, loading = false, done = false;
+async function xrpc(m, params) {
+  const u = new URL(API + m);
+  for (const [k, v] of Object.entries(params)) if (v != null) u.searchParams.set(k, v);
+  const r = await fetch(u);
+  if (!r.ok) { let msg = ""; try { msg = (await r.json()).message ?? ""; } catch { /* not JSON */ } throw new Error(`${m}: HTTP ${r.status} ${msg}`.trim()); }
+  return r.json();
+}
+async function did(h) { h = h.replace(/^@/, ""); return h.startsWith("did:") ? h : (await xrpc("com.atproto.identity.resolveHandle", { handle: h })).did; }
+async function parseSource(s) {
+  s = s.trim();
+  if (!s || /^discover$/i.test(s)) return { kind: "feed", uri: DISCOVER, name: "Discover" };
+  if (s.startsWith("at://")) return { kind: s.includes("app.bsky.graph.list") ? "list" : "feed", uri: s, name: s };
+  let m = s.match(/bsky\.app\/profile\/([^/]+)\/feed\/([^/?#]+)/);
+  if (m) return { kind: "feed", uri: `at://${await did(m[1])}/app.bsky.feed.generator/${m[2]}`, name: `feed ${m[2]}` };
+  m = s.match(/bsky\.app\/profile\/([^/]+)\/lists\/([^/?#]+)/);
+  if (m) return { kind: "list", uri: `at://${await did(m[1])}/app.bsky.graph.list/${m[2]}`, name: "list" };
+  m = s.match(/bsky\.app\/profile\/([^/?#]+)/);
+  if (m) return { kind: "author", actor: await did(m[1]), name: "@" + m[1] };
+  if (/^@?[\w.-]+\.[\w-]+$/.test(s) || s.startsWith("did:")) return { kind: "author", actor: await did(s), name: s.startsWith("@") ? s : "@" + s };
+  throw new Error("Give a feed or list URL from bsky.app, a profile URL, a handle, or leave it empty for Discover.");
+}
+async function loadMore() {
+  if (loading || done || !src) return;
+  loading = true; $("more").textContent = "Loading posts…";
+  try {
+    const p = { limit: 30, cursor };
+    const r = src.kind === "feed" ? await xrpc("app.bsky.feed.getFeed", { feed: src.uri, ...p })
+      : src.kind === "list" ? await xrpc("app.bsky.feed.getListFeed", { list: src.uri, ...p })
+        : await xrpc("app.bsky.feed.getAuthorFeed", { actor: src.actor, filter: "posts_no_replies", ...p });
+    cursor = r.cursor; done = !r.cursor || !r.feed.length;
+    const frag = document.createDocumentFragment();
+    for (const f of r.feed) {
+      const post = f.post;
+      if (posts.has(post.uri)) continue;
+      const rec = { post, state: stateOf(post), el: null, res: {} };
+      posts.set(post.uri, rec); order.push(post.uri);
+      frag.appendChild(renderPost(rec)); observer.observe(rec.el);
+    }
+    $("feed").appendChild(frag);
+    $("more").textContent = done ? `End of ${src.name}.` : "";
+    if (focusIdx < 0 && order.length) setFocus(0, false);
+  } catch (e) { $("more").textContent = ""; showErr(e); }
+  loading = false;
+  wantScore();
+}
+async function setSource(s) {
+  try {
+    $("err").textContent = "";
+    src = await parseSource(s); cursor = null; done = false; posts.clear(); order.length = 0; focusIdx = -1; nearIdx = 0;
+    $("feed").innerHTML = "";
+    settings.src = s; saveSettings();
+    await loadMore();
+  } catch (e) { showErr(e); }
+}
+const observer = new IntersectionObserver((ents) => {
+  let grew = false;
+  for (const e of ents) if (e.isIntersecting) { const i = order.indexOf(e.target.dataset.uri); if (i >= nearIdx) { nearIdx = i; grew = true; } }
+  if (grew) { wantScore(); if (nearIdx > order.length - 8) loadMore(); }
+}, { rootMargin: "0px 0px 800px 0px" });
+new IntersectionObserver((ents) => { if (ents.some((e) => e.isIntersecting)) loadMore(); }, { rootMargin: "0px 0px 600px 0px" }).observe($("more"));
+
+// ---------- the model: engine for scoring, trainer for training, both on one GPU device ----------
+let C = null, Bk = null, M = null;   // creator.js, backends.js, the loaded base { manifest, weights, tok, device, engine }
+let modelErr = null, modelP = null;
+function loadModel() {
+  return modelP ??= (async () => {
+    if (!navigator.gpu) throw new Error("This browser has no WebGPU, so posts are not scored and labels cannot train here. You can still label; they are kept in this browser.");
+    $("env").textContent = "Loading the 11 MB model…";
+    [C, Bk] = await Promise.all([import(EXP + "decider-lora-creator/web/creator.js"), import(EXP + "decider-lora-creator/web/backends.js")]);
+    const { SpikeEngine } = await import(EXP + "adapter-library/web/engine.js");
+    const b = MODELS + BASE + "/";
+    const [manifest, weights, tok] = await Promise.all([fetch(b + "manifest.json").then((r) => r.json()),
+      fetch(b + "weights.bin").then((r) => r.arrayBuffer()), C.loadTokenizer(b + "tokenizer.json")]);
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+    if (!adapter) throw new Error("No WebGPU adapter is available on this device.");
+    const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize } });
+    device.lost.then((i) => { modelErr = new Error(`The GPU device was lost (${i.message}). Reload the page; your labels are kept.`); showErr(modelErr); });
+    const engine = await SpikeEngine.create(device, manifest, weights.slice(0), LIMITS);
+    M = { manifest, weights, tok, device, engine, current: null, info: adapter.info };
+    $("env").textContent = `Model on ${adapter.info?.vendor || "GPU"} ${adapter.info?.architecture || ""}`.trim();
+    return M;
+  })().catch((e) => { modelErr = e; $("env").textContent = "No model"; showErr(e); throw e; });
+}
+
+// score a batch of posts with one label's spike
+function batches(seqs) {
+  const out = []; let cur = [], tk = 0, ps = 0;
+  for (const s of seqs) {
+    if (cur.length && (tk + s.ids.length > LIMITS.maxTokens || cur.length >= LIMITS.maxSeqs || ps + s.pos.length > LIMITS.maxPos)) { out.push(cur); cur = []; tk = 0; ps = 0; }
+    cur.push(s); tk += s.ids.length; ps += s.pos.length;
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+async function scoreRecs(L, recs) {
+  const q = qOf(L), opts = C.optionsOf(q), names = opts.map(([o]) => o), T = L.spike.sm.temps?.[L.type] ?? 1, ver = L.ver;
+  if (M.current !== `${L.id}#${ver}`) { M.engine.setSpike(L.spike.sm, L.spike.bytes); M.current = `${L.id}#${ver}`; }
+  const seqs = recs.map((rec) => ({ rec, ...M.tok.build(L.type, L.instructions, opts, rec.state) }));
+  for (const b of batches(seqs)) {
+    const z = await M.engine.score(b);
+    b.forEach((s, i) => {
+      const p = C.softmax(z[i], T), top = p.indexOf(Math.max(...p));
+      s.rec.res[L.id] = { v: ver, probs: Object.fromEntries(names.map((o, j) => [o, p[j]])), top: names[top], conf: p[top] };
+    });
+  }
+}
+let scoring = false;
+async function wantScore() {
+  if (scoring || modelErr || !labels.some((L) => L.spike)) return;
+  scoring = true;
+  try {
+    await loadModel();
+    for (;;) {
+      let worked = false;
+      const limit = Math.min(order.length, nearIdx + 12);
+      for (const L of labels) {
+        if (!L.spike) continue;
+        const todo = [];
+        for (let i = 0; i < limit && todo.length < 16; i++) { const rec = posts.get(order[i]); if (rec.state && rec.res[L.id]?.v !== L.ver) todo.push(rec); }
+        if (!todo.length) continue;
+        await scoreRecs(L, todo);
+        worked = true;
+        const touched = new Set(todo);
+        // a gate's new answer changes the chips of the labels it gates too
+        for (const rec of touched) renderChips(rec);
+      }
+      if (!worked) break;
+    }
+  } catch (e) { if (!modelErr) showErr(e); }
+  scoring = false;
+}
+
+// ---------- labelling ----------
+function setLabel(rec, o) {
+  const L = active(); if (!L || !rec?.state) return;
+  let c = L.cases.find((x) => x.id === rec.post.uri);
+  if (!o) { if (c) { L.cases.splice(L.cases.indexOf(c), 1); } }
+  else if (c) { if (c.gold[L.id] !== o) { c.gold[L.id] = o; L.newSince++; } }
+  else {
+    c = { id: rec.post.uri, state: rec.state, gold: { [L.id]: o } };
+    if (L.nAdded % 5 === 4) c.split = "test";   // every fifth label is held out to measure the spike
+    L.nAdded++; L.newSince++;
+    L.cases.push(c);
+  }
+  store.put(L); renderLab(rec); renderTabs();
+  if (L.newSince >= settings.every && trainable(L).ok) queueTrain(L);
+}
+function trainable(L) {
+  const tr = L.cases.filter((c) => c.split !== "test");
+  const kinds = new Set(tr.map((c) => c.gold[L.id]));
+  if (tr.length < MIN_TRAIN) return { ok: false, why: `${MIN_TRAIN - tr.length} more to train` };
+  if (kinds.size < 2) return { ok: false, why: "needs both answers" };
+  return { ok: true };
+}
+
+// ---------- training ----------
+let training = null, stopFlag = false;
+const trainQueue = [];
+function queueTrain(L) { if (training?.L !== L && !trainQueue.includes(L)) trainQueue.push(L); if (!training) nextTrain(); renderTabs(); }
+async function libraryStart() {
+  const cached = await store.kvGet("libstart").catch(() => null);
+  if (cached?.sm && cached?.bytes) return cached;
+  const sp = await Promise.all(LIBRARY.map(async (k) => {
+    const [set, id] = k.split("/"), base = `${MODELS}${set}/spikes/${id}`;
+    const [sm, b] = await Promise.all([fetch(base + ".json").then((r) => r.json()), fetch(base + ".bin").then((r) => r.arrayBuffer())]);
+    return C.unpackSpike(sm, new Uint8Array(b));
+  }));
+  const merged = Bk.truncateRank(C.mergeSpikes(sp), 8);
+  const start = C.packSpike(merged, { id: "library-merge", from: LIBRARY });
+  store.kvPut("libstart", start);
+  return start;
+}
+let trainer = null, headTrainer = null;
+async function nextTrain() {
+  const L = trainQueue.shift();
+  if (!L) { training = null; renderTabs(); return; }
+  training = { L, step: 0, of: 1, epoch: 0 }; stopFlag = false; renderTabs();
+  try {
+    const phase = (t) => { training.phase = t; console.log("[sky-labeler]", t); if (active() === L) renderPanel(); };
+    phase("loading the model");
+    await loadModel();
+    const t0 = performance.now();
+    phase("building the start spike");
+    const init = await libraryStart();
+    phase("loading the trainer");
+    const head = (P.get("trainer") ?? (settings.fast ? "head" : "lora")) === "head";
+    let backend;
+    if (head) {
+      if (!headTrainer) headTrainer = await Bk.HeadBackend.create(M.device, M.manifest, M.weights.slice(0), { init });
+      else await headTrainer.loadSpike(init.sm, init.bytes);
+      backend = headTrainer;
+    } else {
+      if (!trainer) trainer = await Bk.LoraBackend.create(M.device, M.manifest, M.weights.slice(0), { module: EXP + "ettin-wgsl-train/web/train.js", init, pad: M.tok.pad, maxSeqs: 16, maxRows: 16 * 512 });
+      else await trainer.loadSpike(init.sm, init.bytes);
+      backend = trainer;
+    }
+    const decision = { id: L.id, description: L.name, questions: { [L.id]: qOf(L) } };
+    const sp = C.splitCases(C.normalizeCases(L.cases), { valFrac: 0.15, seed: 0 });
+    const ex = (cs) => C.examples(decision, cs, M.tok.build);
+    const data = { train: ex(sp.train), val: ex(sp.val), test: ex(sp.test) };
+    const nNew = L.newSince; L.newSince = 0;
+    if (head) await backend.warm([...data.train, ...data.val, ...data.test], (d, n) => phase(`encoding ${d} of ${n} posts`));   // once per post; later runs reuse it
+    phase("training");
+    let res = await C.train(backend, data, { epochs: settings.epochs, lr: head ? 8e-4 : 5e-4, bs: 16, seed: 0 }, (e) => {
+      if (e.kind === "step") {
+        training.step = e.step; training.of = e.of; training.epoch = e.epoch;
+        $("trainbar").firstElementChild.style.width = (100 * e.step / e.of).toFixed(1) + "%";
+        if (active() === L) renderPanel();
+      }
+    }, () => stopFlag);
+    if (res.paused) res = await C.finishRun(backend, data, res.checkpoint);
+    if (stopFlag && !res.spike) { L.newSince += nNew; throw new Error("Training stopped."); }
+    L.spike = { sm: { ...res.spike.sm, id: L.id, description: L.name, questions: decision.questions, base: BASE }, bytes: res.spike.bytes };
+    L.ver++;
+    L.stats = { test: res.test?.accuracy ?? null, nTest: res.test?.n ?? 0, prior: res.prior?.accuracy ?? null, val: res.val?.accuracy ?? null,
+      nTrain: data.train.length, nVal: data.val.length, bestEpoch: res.bestEpoch, mode: head ? "head only" : "LoRA", ms: Math.round(performance.now() - t0), at: Date.now() };
+    store.put(L);
+  } catch (e) { showErr(e); }
+  $("trainbar").firstElementChild.style.width = "0";
+  training = null;
+  renderTabs(); refreshAll(); wantScore();
+  nextTrain();
+}
+
+// ---------- UI: tabs, panel, focus, keys ----------
+function renderTabs() {
+  $("tabs").innerHTML = labels.map((L) => {
+    const tr = training?.L === L, q = trainQueue.includes(L);
+    const acc = L.stats?.test != null ? `<span class="acc" title="held-out accuracy">${pct(L.stats.test)}</span>` : "";
+    return `<button class="tab${L === active() ? " active" : ""}" data-id="${esc(L.id)}">${esc(L.name)} <span class="n">${L.cases.length}</span>${acc}${tr ? ' <span class="spin"></span>' : q ? ' <span class="n">queued</span>' : ""}</button>`;
+  }).join("") + `<button class="tab" id="addLabel" title="New label">+ label</button><label class="tab" title="Import a label exported from this page">import<input type="file" id="importFile" accept=".json,application/json" hidden></label>`;
+  renderPanel();
+}
+function renderPanel() {
+  const L = active();
+  if (!L) { $("panel").innerHTML = ""; return; }
+  const t = trainable(L), s = L.stats, tr = training?.L === L;
+  const nTest = L.cases.filter((c) => c.split === "test").length;
+  let stat;
+  if (tr) stat = training.step ? `Training ${L.name}: step ${training.step} of ${training.of}, epoch ${training.epoch}. <button id="stopTrain">Stop</button>`
+    : `Preparing to train ${L.name}: ${training.phase ?? "waiting"}…`;
+  else if (s) stat = `Held out: ${s.nTest ? `${pct(s.test)} right on ${s.nTest} posts, against ${pct(s.prior)} for always giving the most common answer` : "no held-out posts yet"}. Trained (${s.mode ?? "LoRA"}) on ${s.nTrain} in ${(s.ms / 1000).toFixed(0)} s. ${L.newSince} new since.`;
+  else stat = t.ok ? `${L.cases.length} labelled, ready to train.` : `${L.cases.length} labelled (${nTest} held out), ${t.why}.`;
+  $("panel").innerHTML = `<div class="stats muted">${stat}</div><div class="row">
+    <button id="trainNow" ${!t.ok || tr ? "disabled" : ""} title="t">Train now</button>
+    <button id="nextUnsure" title="u">Least sure</button>
+    <button id="editLabel">Edit</button>
+    <button id="exportLabel" title="The label, its labelled posts and its spike, as one file">Export</button>
+    <button id="exportCases" title="A dataset the spike creator page imports">Cases</button>
+    <button id="deleteLabel">Delete</button></div>`;
+}
+$("tabs").addEventListener("click", (e) => {
+  const b = e.target.closest(".tab"); if (!b) return;
+  if (b.id === "addLabel") return openLabelDlg(null);
+  if (b.dataset.id) { settings.active = b.dataset.id; saveSettings(); renderTabs(); refreshLab(); }
+});
+$("tabs").addEventListener("change", async (e) => {
+  if (e.target.id !== "importFile") return;
+  try { await importLabel(JSON.parse(await e.target.files[0].text())); } catch (err) { showErr(err); }
+});
+$("panel").addEventListener("click", (e) => {
+  const L = active(), id = e.target.id;
+  if (id === "trainNow") queueTrain(L);
+  if (id === "stopTrain") stopFlag = true;
+  if (id === "nextUnsure") jumpUnsure();
+  if (id === "editLabel") openLabelDlg(L);
+  if (id === "exportLabel") exportLabel(L);
+  if (id === "exportCases") download(`${L.id}.dataset.json`, JSON.stringify({ decision: { id: L.id, description: L.name, questions: { [L.id]: qOf(L) } }, cases: L.cases }, null, 1));
+  if (id === "deleteLabel" && confirm(`Delete the label ${L.name}, its ${L.cases.length} labelled posts and its spike?`)) {
+    labels.splice(labels.indexOf(L), 1); store.del(L.id); settings.active = labels[0]?.id; saveSettings(); renderTabs(); refreshAll();
+  }
+});
+function refreshLab() { for (const u of order) renderLab(posts.get(u)); }
+function refreshAll() { for (const u of order) { const r = posts.get(u); renderChips(r); renderLab(r); } }
+
+function setFocus(i, scroll = true) {
+  if (i < 0 || i >= order.length) return;
+  posts.get(order[focusIdx])?.el.classList.remove("focus");
+  focusIdx = i;
+  const el = posts.get(order[i]).el;
+  el.classList.add("focus");
+  if (scroll) el.scrollIntoView({ block: "center", behavior: "smooth" });
+  if (i > order.length - 6) loadMore();
+}
+function jumpUnsure() {
+  const L = active(); if (!L) return;
+  const labelled = new Set(L.cases.map((c) => c.id));
+  let best = -1, bestU = -1;
+  for (let i = 0; i < order.length; i++) {
+    const rec = posts.get(order[i]);
+    if (!rec.state || labelled.has(rec.post.uri)) continue;
+    const r = rec.res[L.id], u = r?.v === L.ver ? uncertainty(L, r) : -1;
+    if (u > bestU || (best < 0 && i > focusIdx)) { if (u > bestU || best < 0) { best = i; bestU = u; } }
+  }
+  if (best >= 0) setFocus(best);
+}
+function advance() {
+  if (settings.toUnsure && active()?.spike) return jumpUnsure();
+  for (let i = focusIdx + 1; i < order.length; i++) if (posts.get(order[i]).state) return setFocus(i);
+  loadMore();
+}
+$("feed").addEventListener("click", (e) => {
+  const art = e.target.closest(".post"); if (!art) return;
+  const i = order.indexOf(art.dataset.uri);
+  if (e.target.closest(".lab button")) { setFocus(i, false); setLabel(posts.get(art.dataset.uri), e.target.closest("button").dataset.o); return; }
+  if (e.target.closest(".extra")) e.target.closest(".extra").classList.toggle("open");
+  if (!e.target.closest("a")) setFocus(i, false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest("input, textarea, select, dialog")) return;
+  const L = active(), rec = posts.get(order[focusIdx]), k = e.key;
+  if (k === "j") setFocus(focusIdx + 1);
+  else if (k === "k") setFocus(focusIdx - 1);
+  else if (k === "u") jumpUnsure();
+  else if (k === "t" && L && trainable(L).ok) queueTrain(L);
+  else if (k === "[" || k === "]") {
+    const i = labels.indexOf(L), j = (i + (k === "]" ? 1 : -1) + labels.length) % labels.length;
+    settings.active = labels[j].id; saveSettings(); renderTabs(); refreshLab();
+  } else if (L && rec && (k === "y" || k === "n") && L.type === "noul") { setLabel(rec, k === "y" ? "true" : "false"); advance(); }
+  else if (L && rec && /^[1-9]$/.test(k) && L.type === "choice") { const o = optNames(L)[+k - 1]; if (o) { setLabel(rec, o); advance(); } }
+  else if (L && rec && k === "x") setLabel(rec, "");
+  else if (k === "?") $("helpDlg").showModal();
+  else return;
+  e.preventDefault();
+});
+
+// ---------- label editor ----------
+let editing = null;
+function openLabelDlg(L) {
+  editing = L;
+  $("labelDlgTitle").textContent = L ? `Edit ${L.name}` : "New label";
+  $("lName").value = L?.name ?? ""; $("lType").value = L?.type ?? "noul"; $("lInstr").value = L?.instructions ?? "";
+  $("lYes").value = L?.type === "noul" ? L.criteria.true : ""; $("lNo").value = L?.type === "noul" ? L.criteria.false : "";
+  $("lOpts").value = L?.type === "choice" ? Object.entries(L.criteria).map(([k, v]) => `${k}: ${v}`).join("\n") : "";
+  $("lGate").innerHTML = `<option value="">nothing</option>` + labels.filter((x) => x.type === "noul" && x !== L).map((x) => `<option value="${esc(x.id)}" ${L?.gatedBy === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("");
+  $("lType").disabled = !!L?.cases.length;   // the answers already given name these options
+  $("lErr").textContent = ""; syncType(); $("labelDlg").showModal();
+}
+function syncType() { const ch = $("lType").value === "choice"; $("lOptsL").hidden = !ch; $("lYesL").hidden = ch; $("lNoL").hidden = ch; }
+$("lType").onchange = syncType;
+$("labelForm").addEventListener("submit", (e) => {
+  if (e.submitter?.value !== "ok") return;
+  try {
+    const name = $("lName").value.trim(), type = $("lType").value, instructions = $("lInstr").value.trim() || `Does this Bluesky post count as ${name}?`;
+    if (!name) throw new Error("Give the label a name.");
+    let criteria;
+    if (type === "noul") criteria = { true: $("lYes").value.trim() || `The post is ${name}.`, false: $("lNo").value.trim() || `The post is not ${name}.` };
+    else {
+      criteria = {};
+      for (const line of $("lOpts").value.split("\n")) { const i = line.indexOf(":"); const k = (i > 0 ? line.slice(0, i) : line).trim().toLowerCase().replace(/[^\w-]/g, "_"); if (k) criteria[k] = (i > 0 ? line.slice(i + 1) : line).trim() || k; }
+      if (Object.keys(criteria).length < 2) throw new Error("A choice needs at least two options.");
+      if (editing?.cases.length) { const used = new Set(editing.cases.map((c) => c.gold[editing.id])); const gone = [...used].filter((o) => !(o in criteria)); if (gone.length) throw new Error(`Posts are labelled ${gone.join(", ")}; keep those options.`); }
+    }
+    const gatedBy = $("lGate").value || undefined;
+    if (editing) {
+      const changed = editing.instructions !== instructions || JSON.stringify(editing.criteria) !== JSON.stringify(criteria);
+      Object.assign(editing, { name, instructions, criteria, gatedBy });
+      if (changed && editing.spike) { editing.newSince = Math.max(editing.newSince, settings.every); }   // the wording is part of the input: retrain
+      store.put(editing);
+      if (changed && trainable(editing).ok) queueTrain(editing);
+    } else {
+      let id = name.toLowerCase().replace(/[^\w]+/g, "_").replace(/^_|_$/g, "") || "label";
+      while (byId(id)) id += "_";
+      const L = newLabel({ id, name, type, instructions, criteria, gatedBy });
+      labels.push(L); store.put(L); settings.active = id; saveSettings();
+    }
+    renderTabs(); refreshAll();
+  } catch (err) { e.preventDefault(); $("lErr").textContent = err.message; }
+});
+
+// ---------- export / import ----------
+function b64(u8) { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+function download(name, text) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "application/json" })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
+function exportLabel(L) {
+  const { spike, ...rest } = L;
+  download(`${L.id}.label.json`, JSON.stringify({ format: "sky-labeler-label", v: 1, label: rest, spike: spike ? { sm: spike.sm, bin: b64(spike.bytes) } : null }));
+}
+async function importLabel(j) {
+  if (j.format !== "sky-labeler-label" || !j.label?.id) throw new Error("That file is not a label exported from Sky Labeler.");
+  const L = { ...newLabel({}), ...j.label, spike: j.spike ? { sm: j.spike.sm, bytes: Uint8Array.from(atob(j.spike.bin), (c) => c.charCodeAt(0)) } : null };
+  const old = byId(L.id);
+  if (old && !confirm(`Replace your label ${old.name} (${old.cases.length} labelled posts) with the imported one?`)) return;
+  L.pos = old?.pos ?? nextPos();
+  if (old) labels.splice(labels.indexOf(old), 1, L); else labels.push(L);
+  L.ver = (old?.ver ?? 0) + (L.ver ?? 0) + 1;
+  store.put(L); settings.active = L.id; saveSettings(); renderTabs(); refreshAll(); wantScore();
+}
+
+// ---------- settings dialog ----------
+$("helpBtn").onclick = () => $("helpDlg").showModal();
+$("setEvery").value = settings.every; $("setEpochs").value = settings.epochs; $("setOff").checked = settings.showOff; $("setUnsure").checked = settings.toUnsure;
+$("setEvery").onchange = () => { settings.every = Math.max(4, +$("setEvery").value || 16); saveSettings(); };
+$("setEpochs").onchange = () => { settings.epochs = Math.max(1, +$("setEpochs").value || 10); saveSettings(); };
+$("setOff").onchange = () => { settings.showOff = $("setOff").checked; saveSettings(); for (const u of order) renderChips(posts.get(u)); };
+$("setUnsure").onchange = () => { settings.toUnsure = $("setUnsure").checked; saveSettings(); };
+$("setFast").checked = !!settings.fast;
+$("setFast").onchange = () => { settings.fast = $("setFast").checked; saveSettings(); };
+
+// ---------- start ----------
+$("srcform").addEventListener("submit", (e) => { e.preventDefault(); setSource($("src").value); });
+(async () => {
+  labels = (await store.all().catch(() => null)) ?? [];
+  if (!labels.length) {
+    // starter spikes published next to this page, when there are any; otherwise the definitions alone
+    const starters = await fetch("sky-labeler/starters.json").then((r) => (r.ok ? r.json() : [])).catch(() => []);
+    for (const t of TEMPLATES) labels.push(newLabel(t));
+    for (const f of starters) { try { const j = await fetch("sky-labeler/" + f).then((r) => r.json()); await importLabel(j); } catch (e) { console.warn("starter", f, e); } }
+    for (const L of labels) store.put(L);
+  }
+  for (const L of labels) { L.ver ??= 0; L.newSince ??= 0; L.nAdded ??= L.cases.length; }
+  labels.sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0));   // IndexedDB returns them by id
+  if (!byId(settings.active)) settings.active = labels[0]?.id;
+  renderTabs();
+  $("env").textContent = navigator.gpu ? (labels.some((L) => L.spike) ? "Loading the model…" : "Label posts to train a spike") : "No WebGPU here: you can label, not train";
+  if (labels.some((L) => L.spike)) loadModel().catch(() => {});
+  const s = P.get("feed") ?? settings.src ?? "";
+  $("src").value = s;
+  setSource(s);
+  window.__sky = { labels: () => labels, posts, order, get training() { return training; }, loadModel, queueTrain, setLabel, active };
+})();
+</script>
+</body>
+</html>
