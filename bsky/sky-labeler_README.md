@@ -25,6 +25,11 @@ Live: <https://austegard.com/bsky/sky-labeler.html>
   before the first run. The panel reports held-out accuracy next to the score
   of always giving the most common answer, so a label that has learned nothing
   shows it.
+- **Fast training**: a setting under `?` (or `?trainer=head` in the URL)
+  trains only the decision head on a frozen encoder. It is quicker on a weak
+  GPU, since each post is encoded once and later runs reuse it, and less
+  accurate: on the spike creator's invoice benchmark it scored 59% against
+  73% for LoRA at 64 examples.
 - **Chips**: each trained label puts a chip on every post near the screen. A
   dashed chip means the model is unsure. Yes/no chips show only for yes unless
   "show no chips" is on.
@@ -43,7 +48,7 @@ Live: <https://austegard.com/bsky/sky-labeler.html>
 more than answers on posts it already gets right. The settings dialog can
 make every answer jump there.
 
-## How it works
+## Model and training
 
 Each label is a LoRA spike of about 0.5 MB on Ettin-17m, the frozen decision
 model from [adapter-library](https://github.com/oaustegard/experiments/tree/main/adapter-library)

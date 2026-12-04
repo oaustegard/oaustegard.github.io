@@ -57,8 +57,11 @@ main { padding: 12px 0 60px; }
 .post .who .t { margin-left: auto; color: var(--muted); white-space: nowrap; }
 .av { width: 28px; height: 28px; border-radius: 50%; background: var(--chip); flex: none; object-fit: cover; }
 .post .text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 4px; }
-.post .extra { font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; border-left: 2px solid var(--line); padding-left: 8px; margin: 4px 0; }
-.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; min-height: 22px; }
+.post .extra { font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; border-left: 2px solid var(--line); padding-left: 8px; margin: 4px 0;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+.post .extra.open { display: block; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.chips:empty { display: none; }
 .chip { font-size: 12px; border-radius: 10px; padding: 1px 8px; background: var(--chip); border: 1px solid transparent; white-space: nowrap; }
 .chip.unsure { border-style: dashed; border-color: var(--muted); }
 .chip.off { opacity: .45; }
@@ -70,6 +73,7 @@ main { padding: 12px 0 60px; }
 .lab button { font-size: 12px; padding: 1px 8px; border-radius: 10px; }
 .lab button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .lab .k { color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; }
+.lab button.on .k { color: inherit; opacity: .75; }
 .lab .tag { color: var(--muted); }
 #more { text-align: center; padding: 12px; color: var(--muted); }
 #err { color: var(--neg); white-space: pre-wrap; font-size: 13px; }
@@ -80,6 +84,7 @@ dialog input[type=text], dialog textarea { width: 100%; }
 textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px; font: 13px/1.4 ui-monospace, monospace; color: var(--fg); }
 kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--chip); }
 table.keys td { padding: 2px 8px 2px 0; vertical-align: top; }
+@media (max-width: 600px) { header.top { position: static; } .post { scroll-margin: 16px; } }
 </style>
 </head>
 <body>
@@ -219,7 +224,8 @@ const active = () => byId(settings.active) ?? labels[0];
 const qOf = (L) => ({ type: L.type, instructions: L.instructions, criteria: L.criteria });
 const optNames = (L) => (L.type === "noul" ? ["true", "false"] : Object.keys(L.criteria));
 const optText = (L, o) => (L.type === "noul" ? (o === "true" ? "yes" : "no") : o);
-function newLabel(t) { return { ...structuredClone(t), cases: [], spike: null, ver: 0, stats: null, newSince: 0, nAdded: 0 }; }
+const nextPos = () => labels.reduce((m, L) => Math.max(m, L.pos ?? 0), -1) + 1;
+function newLabel(t) { return { ...structuredClone(t), cases: [], spike: null, ver: 0, stats: null, newSince: 0, nAdded: 0, pos: nextPos() }; }
 
 // ---------- posts ----------
 const posts = new Map();    // uri -> { post, state, el, res: { labelId: { v, probs, top, conf } } }
@@ -250,10 +256,10 @@ function renderPost(rec) {
   if (!rec.el) {
     el.className = "post"; el.tabIndex = -1; el.dataset.uri = p.uri;
     const extra = extraOf(rec.state, text);
-    el.innerHTML = `<div class="who">${p.author.avatar ? `<img class="av" loading="lazy" alt="" src="${esc(p.author.avatar)}">` : `<span class="av"></span>`}
+    el.innerHTML = `<div class="who">${p.author.avatar ? `<img class="av" loading="lazy" alt="" src="${esc(p.author.avatar)}" onerror="this.style.visibility='hidden'">` : `<span class="av"></span>`}
       <b>${esc(p.author.displayName || p.author.handle)}</b><span class="h">@${esc(p.author.handle)}</span>
       <a class="t" href="${esc(webUrl(p))}" target="_blank" rel="noopener">${esc(ago(p.indexedAt))}</a></div>
-      ${text ? `<div class="text">${esc(text)}</div>` : ""}${extra ? `<div class="extra">${esc(extra)}</div>` : ""}
+      ${text ? `<div class="text">${esc(text)}</div>` : ""}${extra ? `<div class="extra" title="Click to show all">${esc(extra)}</div>` : ""}
       <div class="chips"></div><div class="lab"></div>`;
     rec.el = el;
   }
@@ -473,9 +479,13 @@ async function nextTrain() {
   if (!L) { training = null; renderTabs(); return; }
   training = { L, step: 0, of: 1, epoch: 0 }; stopFlag = false; renderTabs();
   try {
+    const phase = (t) => { training.phase = t; console.log("[sky-labeler]", t); if (active() === L) renderPanel(); };
+    phase("loading the model");
     await loadModel();
     const t0 = performance.now();
+    phase("building the start spike");
     const init = await libraryStart();
+    phase("loading the trainer");
     const head = (P.get("trainer") ?? (settings.fast ? "head" : "lora")) === "head";
     let backend;
     if (head) {
@@ -492,7 +502,8 @@ async function nextTrain() {
     const ex = (cs) => C.examples(decision, cs, M.tok.build);
     const data = { train: ex(sp.train), val: ex(sp.val), test: ex(sp.test) };
     const nNew = L.newSince; L.newSince = 0;
-    if (head) await backend.warm([...data.train, ...data.val, ...data.test]);   // encodes each post once; later runs reuse it
+    if (head) await backend.warm([...data.train, ...data.val, ...data.test], (d, n) => phase(`encoding ${d} of ${n} posts`));   // once per post; later runs reuse it
+    phase("training");
     let res = await C.train(backend, data, { epochs: settings.epochs, lr: head ? 8e-4 : 5e-4, bs: 16, seed: 0 }, (e) => {
       if (e.kind === "step") {
         training.step = e.step; training.of = e.of; training.epoch = e.epoch;
@@ -530,7 +541,7 @@ function renderPanel() {
   const nTest = L.cases.filter((c) => c.split === "test").length;
   let stat;
   if (tr) stat = training.step ? `Training ${L.name}: step ${training.step} of ${training.of}, epoch ${training.epoch}. <button id="stopTrain">Stop</button>`
-    : `Preparing to train ${L.name} (the first run also loads the trainer)…`;
+    : `Preparing to train ${L.name}: ${training.phase ?? "waiting"}…`;
   else if (s) stat = `Held out: ${s.nTest ? `${pct(s.test)} right on ${s.nTest} posts, against ${pct(s.prior)} for always giving the most common answer` : "no held-out posts yet"}. Trained (${s.mode ?? "LoRA"}) on ${s.nTrain} in ${(s.ms / 1000).toFixed(0)} s. ${L.newSince} new since.`;
   else stat = t.ok ? `${L.cases.length} labelled, ready to train.` : `${L.cases.length} labelled (${nTest} held out), ${t.why}.`;
   $("panel").innerHTML = `<div class="stats muted">${stat}</div><div class="row">
@@ -595,6 +606,7 @@ $("feed").addEventListener("click", (e) => {
   const art = e.target.closest(".post"); if (!art) return;
   const i = order.indexOf(art.dataset.uri);
   if (e.target.closest(".lab button")) { setFocus(i, false); setLabel(posts.get(art.dataset.uri), e.target.closest("button").dataset.o); return; }
+  if (e.target.closest(".extra")) e.target.closest(".extra").classList.toggle("open");
   if (!e.target.closest("a")) setFocus(i, false);
 });
 document.addEventListener("keydown", (e) => {
@@ -671,6 +683,7 @@ async function importLabel(j) {
   const L = { ...newLabel({}), ...j.label, spike: j.spike ? { sm: j.spike.sm, bytes: Uint8Array.from(atob(j.spike.bin), (c) => c.charCodeAt(0)) } : null };
   const old = byId(L.id);
   if (old && !confirm(`Replace your label ${old.name} (${old.cases.length} labelled posts) with the imported one?`)) return;
+  L.pos = old?.pos ?? nextPos();
   if (old) labels.splice(labels.indexOf(old), 1, L); else labels.push(L);
   L.ver = (old?.ver ?? 0) + (L.ver ?? 0) + 1;
   store.put(L); settings.active = L.id; saveSettings(); renderTabs(); refreshAll(); wantScore();
@@ -695,10 +708,10 @@ $("srcform").addEventListener("submit", (e) => { e.preventDefault(); setSource($
     const starters = await fetch("sky-labeler/starters.json").then((r) => (r.ok ? r.json() : [])).catch(() => []);
     for (const t of TEMPLATES) labels.push(newLabel(t));
     for (const f of starters) { try { const j = await fetch("sky-labeler/" + f).then((r) => r.json()); await importLabel(j); } catch (e) { console.warn("starter", f, e); } }
-    labels.sort((a, b) => TEMPLATES.findIndex((t) => t.id === a.id) - TEMPLATES.findIndex((t) => t.id === b.id));
     for (const L of labels) store.put(L);
   }
   for (const L of labels) { L.ver ??= 0; L.newSince ??= 0; L.nAdded ??= L.cases.length; }
+  labels.sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0));   // IndexedDB returns them by id
   if (!byId(settings.active)) settings.active = labels[0]?.id;
   renderTabs();
   $("env").textContent = navigator.gpu ? (labels.some((L) => L.spike) ? "Loading the model…" : "Label posts to train a spike") : "No WebGPU here: you can label, not train";
