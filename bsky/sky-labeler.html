@@ -473,6 +473,7 @@ async function libraryStart() {
   store.kvPut("libstart", start);
   return start;
 }
+const LORA = { seqs: 16, rows: 16 * 512 };   // the WGSL trainer's buffer sizes; maxPool is seqs * 32
 let trainer = null, headTrainer = null;
 async function nextTrain() {
   const L = trainQueue.shift();
@@ -493,7 +494,7 @@ async function nextTrain() {
       else await headTrainer.loadSpike(init.sm, init.bytes);
       backend = headTrainer;
     } else {
-      if (!trainer) trainer = await Bk.LoraBackend.create(M.device, M.manifest, M.weights.slice(0), { module: EXP + "ettin-wgsl-train/web/train.js", init, pad: M.tok.pad, maxSeqs: 16, maxRows: 16 * 512 });
+      if (!trainer) trainer = await Bk.LoraBackend.create(M.device, M.manifest, M.weights.slice(0), { module: EXP + "ettin-wgsl-train/web/train.js", init, pad: M.tok.pad, maxSeqs: LORA.seqs, maxRows: LORA.rows });
       else await trainer.loadSpike(init.sm, init.bytes);
       backend = trainer;
     }
@@ -504,7 +505,13 @@ async function nextTrain() {
     const nNew = L.newSince; L.newSince = 0;
     if (head) await backend.warm([...data.train, ...data.val, ...data.test], (d, n) => phase(`encoding ${d} of ${n} posts`));   // once per post; later runs reuse it
     phase("training");
-    let res = await C.train(backend, data, { epochs: settings.epochs, lr: head ? 8e-4 : 5e-4, bs: 16, seed: 0 }, (e) => {
+    // The LoRA trainer takes each minibatch whole, padded to its longest post, so a long question
+    // (Topic: 10 options) overflows 16 rows of 512. Size the minibatch to the longest example instead.
+    const all = [...data.train, ...data.val, ...data.test];
+    const bs = head ? 16 : Math.max(1, Math.min(LORA.seqs,
+      Math.floor(LORA.rows / Math.max(...all.map((x) => x.ids.length))),
+      Math.floor(LORA.seqs * 32 / Math.max(...all.map((x) => x.pos.length)))));
+    let res = await C.train(backend, data, { epochs: settings.epochs, lr: head ? 8e-4 : 5e-4, bs, seed: 0 }, (e) => {
       if (e.kind === "step") {
         training.step = e.step; training.of = e.of; training.epoch = e.epoch;
         $("trainbar").firstElementChild.style.width = (100 * e.step / e.of).toFixed(1) + "%";
