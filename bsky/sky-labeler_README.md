@@ -1,10 +1,14 @@
 # Sky Labeler
 
-Labels Bluesky posts as you scroll, using a 10 MB decision model that runs on
+Labels Bluesky posts as you scroll, using an 11 MB decision model that runs on
 your GPU in the tab, and trains each label from the answers you give it while
 you browse.
 
 Live: <https://austegard.com/bsky/sky-labeler.html>
+
+A Chrome extension version works on bsky.app itself, logged in or not, on any feed,
+profile or thread: [browser-extensions/sky-labeler](https://github.com/oaustegard/browser-extensions/tree/main/sky-labeler).
+Labels export from one and import into the other.
 
 ## Using it
 
