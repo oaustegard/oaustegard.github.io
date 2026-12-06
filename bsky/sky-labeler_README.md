@@ -76,6 +76,17 @@ trained label can be shared. `Cases` exports the answers as a dataset that the
 [spike creator page](https://austegard.com/experiments/decider-lora-creator/web/)
 imports.
 
+## Spike size
+
+Each spike is a rank-8 LoRA adapter (358 KB) plus its own decision head (133 KB). Tested in PyTorch on
+Sonnet-labelled Bluesky posts (the extension's starter data), a spike trained at rank 2 scores as well at 222 KB, and a head trained on several labels,
+frozen and shared by all of them, ties each label's own head, which would leave a label at 90 KB of LoRA.
+The shared head works for new yes/no and four-option labels, and loses 12 points on a 12-option label it
+has never seen, such as Topic. This page's trainer still runs at rank 8 with a head per label; rank 2
+in that training path, which starts from an SVD cut of the library merge, is untested. Details:
+[sky-labeler-nested-rank](https://github.com/oaustegard/experiments/blob/main/sky-labeler-nested-rank/RESULTS.md)
+and the post [A Bluesky label you train yourself can fit in 90 KB](https://muninn.austegard.com/blog/a-bluesky-label-you-train-yourself-can-fit-in-90-kb.html).
+
 ## Limits
 
 - Needs WebGPU (Chrome or Edge 113+, Safari 26) to score or train. Without
