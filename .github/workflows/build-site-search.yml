@@ -61,19 +61,29 @@ jobs:
           --model scripts/site-search/model --runtime-model search/model
           $( [ -f scripts/site-search/aliases.json ] && echo --aliases scripts/site-search/aliases.json )
 
-      - name: Score documents against the catalog labels
-        if: hashFiles('scripts/site-search/catalog.py', 'scripts/site-search/labels.yml') != ''
+      - name: Label documents with the catalog (search/ facets)
         run: >
-          python3 scripts/site-search/catalog.py score
-          --labels scripts/site-search/labels.yml --tags data/tool-tags.json
-          --corpus build/corpus.jsonl.gz --docs build/docs.json
-          --model scripts/site-search/model --out build/index
+          python3 scripts/site-search/catalog.py build
+          --corpus build/corpus.jsonl.gz --docs build/docs.json --model scripts/site-search/model
+          --labels scripts/site-search/labels.yml --tools data/tools.json --tags data/tool-tags.json
+          --out build/index --build-id "$(python3 -c 'import json;print(json.load(open("build/index/manifest.json"))["build"])')"
 
       - name: Gate - browser and Python rank identically
         run: >
           node scripts/site-search/tests/tokenizer_parity.mjs &&
           node scripts/site-search/tests/ranking_parity.mjs
           --index build/index --corpus build/corpus.jsonl.gz --docs build/docs.json
+
+      - name: Keep the build for inspection when a gate fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: site-search-build
+          path: |
+            build/index
+            build/corpus.jsonl.gz
+            build/docs.json
+          retention-days: 3
 
       - name: Replace the index commit
         run: |

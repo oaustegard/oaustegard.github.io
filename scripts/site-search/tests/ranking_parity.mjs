@@ -147,7 +147,7 @@ for (const p of fixture.phrases) {
 }
 if (phraseBad) fail(`${phraseBad} phrase results do not contain the phrase`);
 console.log(`phrases: ${fixture.phrases.length} quoted 2-3 word spans; every result contains the phrase (${phraseBad} violations); source document in top 10 for ${phraseFound}, no result for ${phraseEmpty}`);
-if (phraseFound < 0.7 * fixture.phrases.length) fail('phrase recall under 70% (the 50-candidate / 8-file cap of ARCHITECTURE.md 1.6 loses the rest)');
+if (phraseFound < 0.7 * fixture.phrases.length) fail('phrase recall under 70% (the candidate / document-file caps of search.js PHRASE_DEFAULTS lose the rest)');
 
 console.log('\n--- size report ---');
 console.log(run('python3', [`${here}ref_index.py`, 'size', '--index', indexDir]).trimEnd());

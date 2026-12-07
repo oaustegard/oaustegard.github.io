@@ -286,6 +286,10 @@ def cmd_size(a):
         "manifest.json": [p / "manifest.json"], "vocab.txt": [p / "vocab.txt"], "diag.u8": [p / "diag.u8"],
         "docs.bin": [p / "docs.bin"], "p/*.bin": sorted((p / "p").glob("*.bin")), "d/*.json": sorted((p / "d").glob("*.json")),
     }
+    # catalog.py's outputs (search/ facets) and build metadata, when present
+    extra = [p / n for n in ("labels.json", "doclabels.bin", "tags-snap.json", "corpus-stats.json") if (p / n).exists()]
+    if extra:
+        groups["catalog etc."] = extra
     assert sum(len(v) for v in groups.values()) == len(files), "unexpected files in the index"
     print(f"{'files':<16}{'count':>7}{'bytes':>12}{'gzipped':>12}")
     tot = totgz = 0

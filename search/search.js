@@ -16,8 +16,8 @@
 //   4. document score = max over its chunks (the first chunk of a document is its title chunk); ties go to the
 //      lower chunk id inside a document and the lower document id between documents;
 //   5. quoted phrases are a filter: candidate chunks hold every phrase token (then those missing some, which the
-//      impact floor may have pruned), and the best 50 are verified by substring on normalized text, reading at most
-//      8 document files until k documents pass.
+//      impact floor may have pruned), and the best 150 are verified by substring on normalized text, reading at most
+//      24 document files until k documents pass (options.phrase overrides { candidates, maxDocFiles, wave }).
 //
 // Why a chunk matched: `matched` lists the query tokens that have a posting in the best chunk, strongest first.
 // `matchedDetail[i].via` is 'exact' when the chunk's own text (with its title and heading) tokenizes to that
@@ -29,9 +29,8 @@
 
 import { loadShimmer } from './shimmer.js';
 
-const PHRASE_CANDIDATES = 50;
-const PHRASE_MAX_DOC_FILES = 8;
-const PHRASE_WAVE = 3;
+// 50 / 8 / 3 found the source document for 20 of 30 random phrases on the 1,816-document corpus (2026-12-07)
+const PHRASE_DEFAULTS = { candidates: 150, maxDocFiles: 24, wave: 6 };
 const SNIPPET_CHARS = 220;
 const WORD_EDGE = '[\\p{L}\\p{N}_]';
 
@@ -102,6 +101,7 @@ function makeFilter(filter, manifest) {
 export function createSearch(indexBaseUrl, options = {}) {
   const loader = options.loader ?? defaultLoader;
   const useCache = options.cache !== false;
+  const phraseCfg = { ...PHRASE_DEFAULTS, ...options.phrase };
   const modelUrl = options.modelUrl ?? new URL('./model/', import.meta.url);
   let base = String(indexBaseUrl);
   if (!base.endsWith('/')) base += '/';
@@ -292,7 +292,7 @@ export function createSearch(indexBaseUrl, options = {}) {
 
   // ---- search ------------------------------------------------------------------------------------------
 
-  async function run(query, k, filterSpec) {
+  async function run(query, k, filterSpec, select) {
     await ready;
     const s = state;
     const { manifest, shimmer } = s;
@@ -370,14 +370,14 @@ export function createSearch(indexBaseUrl, options = {}) {
         if (bc >= 0) best.push([d, bc, bs]);
       }
     } else {
-      // best PHRASE_CANDIDATES candidate chunks, verified by substring on normalized text
+      // best phraseCfg.candidates candidate chunks, verified by substring on normalized text
       const cands = [];
       for (let c = 0; c < nChunks; c++) if (held ? held[c] > 0 : scores[c] > 0) cands.push(c);
       cands.sort((a, b) => (held ? held[b] - held[a] : 0) || scores[b] - scores[a] || a - b);
       const top = cands.filter((c) => {
         const d = docOfChunk(c);
         return !docOk || docOk({ id: d, source: s.docSource[d], kind: s.docKind[d] });
-      }).slice(0, PHRASE_CANDIDATES);
+      }).slice(0, phraseCfg.candidates);
       const normPhrases = phrases.map((p) => squash(shimmer, p).trim()).map((p) => ` ${p} `);
       const filesRead = new Set();
       let i = 0;
@@ -385,10 +385,10 @@ export function createSearch(indexBaseUrl, options = {}) {
         // a wave: the next few candidates whose document files are loaded or still affordable
         const wave = [];
         const newFiles = new Set();
-        while (i < top.length && newFiles.size < PHRASE_WAVE) {
+        while (i < top.length && newFiles.size < phraseCfg.wave) {
           const f = s.docFile[docOfChunk(top[i])];
           if (!filesRead.has(f) && !newFiles.has(f)) {
-            if (filesRead.size + newFiles.size >= PHRASE_MAX_DOC_FILES) { i++; continue; } // unaffordable
+            if (filesRead.size + newFiles.size >= phraseCfg.maxDocFiles) { i++; continue; } // unaffordable
             newFiles.add(f);
           }
           wave.push(top[i++]);
@@ -411,7 +411,10 @@ export function createSearch(indexBaseUrl, options = {}) {
     }
 
     best.sort((a, b) => b[2] - a[2] || a[0] - b[0]);
-    const top = best.slice(0, k);
+    // `select(best, {docSource, docKind})` sees every matching document [doc, chunk, score], best first, and returns
+    // the ones to keep (the page counts facets over the whole list there); it replaces `filter`.
+    const kept = select ? select(best, { docSource: s.docSource, docKind: s.docKind }) : best;
+    const top = kept.slice(0, k);
 
     // ---- results
     const querySurface = [...new Set(rewritten.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1))];
@@ -453,21 +456,32 @@ export function createSearch(indexBaseUrl, options = {}) {
     return results;
   }
 
-  async function search(query, { k = 10, filter = null } = {}) {
+  async function search(query, { k = 10, filter = null, select = null } = {}) {
     if (typeof query !== 'string') throw new TypeError('search: query must be a string');
     try {
-      return await run(query, k, filter);
+      return await run(query, k, filter, select);
     } catch (e) {
       if (e?.status === 404 && !reloaded) {
         await reload();
-        return await run(query, k, filter);
+        return await run(query, k, filter, select);
       }
       throw e;
     }
   }
 
+  /** Metadata of documents by id (no score or snippet), for catalog lists: [{ id, url, title, source, kind, section, date }]. */
+  async function docs(ids) {
+    await ready;
+    return Promise.all(ids.map(async (d) => {
+      const rec = await docRecord(d);
+      return { id: d, url: rec.u, title: rec.t, source: state.manifest.sources[rec.src], kind: state.manifest.kinds[rec.kind], section: rec.sec, date: rec.date };
+    }));
+  }
+
   return {
     search,
+    docs,
+    get corpus() { return state && { nDocs: state.manifest.nDocs, docSource: state.docSource, docKind: state.docKind }; },
     ready: () => ready,
     stats,
     get manifest() { return state?.manifest; },
