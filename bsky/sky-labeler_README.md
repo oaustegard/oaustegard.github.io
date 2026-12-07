@@ -54,16 +54,13 @@ make every answer jump there.
 
 ## Model and training
 
-Each label is a LoRA spike of about 0.5 MB on Ettin-17m, the frozen decision
+Each label is a LoRA spike of 90 KB to 491 KB (see Spike size) on Ettin-17m, the frozen decision
 model from [adapter-library](https://github.com/oaustegard/experiments/tree/main/adapter-library)
 (4-bit token table, int8 layers, 11 MB download, cached by the browser). One
 WebGPU engine scores posts and swaps spikes with one buffer write. Training
 uses the in-browser WGSL trainer from
-[decider-lora-creator](https://github.com/oaustegard/experiments/tree/main/decider-lora-creator),
-starting from the merge of seven general decision spikes. Trained on 64
-labelled MASSIVE voice commands, that start scored 0.69 against 0.67 for a
-blank adapter, and on
-the Mac a 300-example run took 97 s. The page loads these modules from
+[decider-lora-creator](https://github.com/oaustegard/experiments/tree/main/decider-lora-creator);
+on the Mac a 300-example run took 97 s. The page loads these modules from
 `austegard.com/experiments/`; `?exp=URL` points it at another copy.
 
 A post becomes text for the model: its text, image and video alt text, a
@@ -72,18 +69,28 @@ characters.
 
 Labels, answers and spikes stay in IndexedDB in this browser. `Export` saves
 a label with its answers and spike as one JSON file that `import` loads, so a
-trained label can be shared. `Cases` exports the answers as a dataset that the
+trained label can be shared. A starting label's file holds its LoRA without the
+shared head; version 0.4 and earlier of the extension cannot score with it, and
+the label scores there again once it retrains (`t`). `Cases` exports the answers as a dataset that the
 [spike creator page](https://austegard.com/experiments/decider-lora-creator/web/)
 imports.
 
 ## Spike size
 
-Each spike is a rank-8 LoRA adapter (358 KB) plus its own decision head (133 KB). Tested in PyTorch on
-Sonnet-labelled Bluesky posts (the extension's starter data), a spike trained at rank 2 scores as well at 222 KB, and a head trained on several labels,
-frozen and shared by all of them, ties each label's own head, which would leave a label at 90 KB of LoRA.
-The shared head works for new yes/no and four-option labels, and loses 12 points on a 12-option label it
-has never seen, such as Topic. This page's trainer still runs at rank 8 with a head per label; rank 2
-in that training path, which starts from an SVD cut of the library merge, is untested. Details:
+A spike is a LoRA adapter (44.8 KB per unit of rank) and a decision head (133 KB). A label's size depends
+on how it starts:
+
+| label | start | stored |
+| --- | --- | --- |
+| Sentiment, Sarcasm, Shitpost, Topic, Rage bait | a rank-2 LoRA against a head shared by the five, which stays frozen | 90 KB |
+| a new yes/no label | a rank-2 LoRA and the shared head, which trains with it | 222 KB |
+| a new choice label | the merge of seven general decision spikes, cut to rank 8, with their averaged head | 491 KB |
+
+The shared head (`sky-head-v1`) was trained on Sonnet's answers to about 1,100 Bluesky posts for the five
+starting labels, and the page downloads it once. The rule comes from tests on that data in PyTorch: the
+frozen head ties each label's own head, rank 2 scores as well as rank 8, and with 32 to 128 answers the
+shared head is the better start for a new yes/no label, while a label with many options does better
+from the merge. Fast training keeps a head per label. Details:
 [sky-labeler-nested-rank](https://github.com/oaustegard/experiments/blob/main/sky-labeler-nested-rank/RESULTS.md)
 and the post [A Bluesky label you train yourself can fit in 90 KB](https://muninn.austegard.com/blog/a-bluesky-label-you-train-yourself-can-fit-in-90-kb.html).
 
