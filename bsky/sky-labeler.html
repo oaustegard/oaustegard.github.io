@@ -128,7 +128,7 @@ table.keys td { padding: 2px 8px 2px 0; vertical-align: top; }
 <dialog id="labelDlg">
   <form method="dialog" id="labelForm">
     <h3 style="margin:0 0 4px" id="labelDlgTitle">New label</h3>
-    <p class="muted small" style="margin:0">A label is one question the model answers for every post. Yes/no needs a statement; a choice needs two or more options, one per line as <code>name: description</code>.</p>
+    <p class="muted small" style="margin:0">A label is one question the model answers for every post. Yes/no needs a question and what yes and no mean; a choice needs two or more options, one per line as <code>name: description</code>.</p>
     <label>Name <input type="text" id="lName" required placeholder="Sarcasm"></label>
     <label>Kind <select id="lType"><option value="noul">yes / no</option><option value="choice">choice</option></select></label>
     <label>Question <input type="text" id="lInstr" placeholder="Is this Bluesky post sarcastic?"></label>
@@ -137,7 +137,7 @@ table.keys td { padding: 2px 8px 2px 0; vertical-align: top; }
     <label id="lMultiL" hidden><input type="checkbox" id="lMulti"> A post can take more than one option</label>
     <label id="lOptsL" hidden>Options <textarea id="lOpts" rows="5" placeholder="positive: Happy, pleased or approving.&#10;negative: Angry, sad or disapproving."></textarea></label>
     <label>Gated by <select id="lGate"><option value="">nothing</option></select></label>
-    <p class="muted small" style="margin:2px 0 0">When the gating label says yes, this label's pick is struck through (sarcasm gating sentiment).</p>
+    <p class="muted small" style="margin:2px 0 0">When the gating label says yes, the option the model picks for this label is struck through (sarcasm gating sentiment).</p>
     <p id="lErr" class="small" style="color:var(--neg)"></p>
     <div class="row" style="justify-content:flex-end"><button value="cancel" formnovalidate>Cancel</button><button class="primary" id="lSave" value="ok">Save</button></div>
   </form>
@@ -152,10 +152,10 @@ table.keys td { padding: 2px 8px 2px 0; vertical-align: top; }
 
 <dialog id="helpDlg">
   <h3 style="margin:0 0 6px">How it works</h3>
-  <p class="small">Each label is a small LoRA spike on Ettin-17m, a 10 MB encoder that runs on your GPU in this tab. Posts are scored as they come near the screen; nothing leaves your browser except the feed requests to Bluesky and the downloads of the model and the starters from austegard.com.</p>
-  <p class="small">Under each post is every label, with its score once it has a spike. Click a yes/no label to answer yes, again for no, and again to clear; click an option of a choice label to pick it (again to take it out), and <b>+</b> for the rest of a label with more than five options. A post can have an answer for every label, and each answer trains its own label. The keys answer the active label, the open tab, whose part of the focused post's row is outlined.</p>
-  <p class="small">The five starting labels (Sentiment, Sarcasm, Shitpost, Topic, Rage bait) come with a starter: Claude Sonnet's answers on about 1,100 posts, and a 90 KB spike trained on them. The starter's answers only train the label; your answer to one of its posts takes the place of its answer, and every fifth of your answers is held out to measure the spike. After every few new answers (set below) the label retrains in the background. A label you add trains a decision head of its own (222 KB for yes/no, 491 KB for a choice); it needs 8 answers that are not all the same before it can train, and is usually rough until around 60.</p>
-  <p class="small"><b>import</b> takes one or more files exported from this page or the Sky Labeler extension. A file for a label you have offers Merge or Replace: Merge keeps your answers, adds the file's answers on other posts and retrains on both, which is how answers you exported earlier join the starters; Replace swaps your label for the file's.</p>
+  <p class="small">Load Discover, a feed or list URL, or a handle in the box above. Each label is a small add-on (a LoRA "spike") to Ettin-17m, a 10 MB model that runs on your GPU in this tab. Posts are scored as they come near the screen. The page asks Bluesky for the feed and downloads the model and the starters from austegard.com; your answers and labels stay in this browser.</p>
+  <p class="small">Under each post is every label, with its score once it has a spike. Click a yes/no label to answer yes, again for no, and again to clear; click an option of a choice label to pick it (again to take it out), and <b>+</b> for the rest of a label with more than five options. A post can have an answer for every label, and each answer trains its own label. The keys below answer the active label (the open tab) on the post in focus, which <kbd>j</kbd> and <kbd>k</kbd> move; on that post the active label is outlined and shows its keys.</p>
+  <p class="small">The five starting labels (Sentiment, Sarcasm, Shitpost, Topic, Rage bait) come with a starter: Claude Sonnet's answers on about 1,100 posts, and a 90 KB spike trained on them. The starter's answers train the label but are not counted or shown as yours, and never measure it: every fifth of your own answers is held out for that. Your answer to one of the starter's posts takes the place of its answer. After every few new answers (set below) the label retrains in the background. A label you add has no starter: it needs 8 answers that are not all the same before it can train, and is usually rough until around 60.</p>
+  <p class="small"><b>Export</b> (under the tabs) saves a label, its answers and its spike as one file; <b>import</b> (at the end of the tabs) takes one or more such files, from this page or the <a href="https://github.com/oaustegard/browser-extensions/tree/main/sky-labeler">Sky Labeler extension</a>. A file for a label you have offers Merge or Replace. Merge keeps your answers, adds the file's answers on other posts and retrains on both: after clearing this browser, it brings your exported answers back alongside the starters. Replace swaps your label for the file's.</p>
   <table class="keys small">
     <tr><td><kbd>j</kbd> <kbd>k</kbd></td><td>next / previous post</td></tr>
     <tr><td><kbd>y</kbd> <kbd>n</kbd></td><td>yes / no for a yes-no label</td></tr>
@@ -166,12 +166,12 @@ table.keys td { padding: 2px 8px 2px 0; vertical-align: top; }
     <tr><td><kbd>t</kbd></td><td>train the active label now</td></tr>
   </table>
   <div class="row small" style="margin-top:8px">
-    <label class="row" style="margin:0">Retrain after every <input type="number" id="setEvery" min="4" max="500" style="width:64px"> new labels</label>
+    <label class="row" style="margin:0">Retrain after every <input type="number" id="setEvery" min="4" max="500" style="width:64px"> new answers</label>
     <label class="row" style="margin:0">Epochs <input type="number" id="setEpochs" min="1" max="50" style="width:56px"></label>
-    <label class="row" style="margin:0"><input type="checkbox" id="setUnsure"> after labelling, jump to the least sure post</label>
+    <label class="row" style="margin:0"><input type="checkbox" id="setUnsure"> after answering, jump to the least sure post</label>
     <label class="row" style="margin:0" title="Trains only the decision head on a frozen encoder: much faster on a weak GPU, and less accurate (on one benchmark 59% against 73% for LoRA at 64 examples)"><input type="checkbox" id="setFast"> fast training (head only)</label>
   </div>
-  <p class="small muted">Model, engine and trainer: <a href="https://github.com/oaustegard/experiments/tree/main/decider-lora-creator">experiments/decider-lora-creator</a> and <a href="https://github.com/oaustegard/experiments/tree/main/adapter-library">adapter-library</a>. Needs WebGPU (Chrome or Edge 113+, Safari 26). Without it you can still label; training waits for a browser that has it.</p>
+  <p class="small muted">Model, engine and trainer: <a href="https://github.com/oaustegard/experiments/tree/main/decider-lora-creator">experiments/decider-lora-creator</a> and <a href="https://github.com/oaustegard/experiments/tree/main/adapter-library">adapter-library</a>. Needs WebGPU (Chrome or Edge 113+, Safari 26). Without it posts are not scored and labels do not train, but you can still answer; Export moves a label to a browser that has it.</p>
   <form method="dialog" class="row" style="justify-content:flex-end"><button class="primary">Close</button></form>
 </dialog>
 
