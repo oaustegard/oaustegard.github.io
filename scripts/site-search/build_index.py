@@ -2,7 +2,7 @@
 r"""Build the Shimmer static search index (ARCHITECTURE.md sections 1.2-1.6).
 
   python3 scripts/site-search/build_index.py --corpus CORPUS.jsonl.gz --docs DOCS.json --out INDEX_DIR \
-      [--model scripts/site-search/model] [--aliases aliases.json]
+      [--model scripts/site-search/model-wide] [--aliases aliases.json]
 
 Reads the corpus written by corpus.py (chunks already heading-bounded, at most 350 tokens; they are not
 re-chunked) and writes exactly the files of section 1.3, all little-endian:
@@ -42,7 +42,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_MODEL = HERE / "model"
+DEFAULT_MODEL = HERE / "model-wide"  # the wider codebook; catalog.py keeps stock Shimmer in model/
 RUNTIME_MODEL = HERE.parent.parent / "search" / "model"
 QW_CUT = 0.1
 IMPACT_FLOOR_START = 16
