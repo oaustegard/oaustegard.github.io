@@ -3,11 +3,16 @@
 
 import { createSearch } from './search.js';
 
-const BUILD = '2026-12-07-1';
+const BUILD = '2026-12-07-2';
 const DEFAULT_INDEX = 'https://raw.githubusercontent.com/oaustegard/oaustegard.github.io/site-search-data/';
 const PAGE = 20;
 const PAUSE_MS = 150;
 
+// Score multipliers by document kind. Repo markdown (changelogs, templates, reference files: kind "doc") and the
+// listing pages that repeat every tool's blurb (kind "page") otherwise crowd out the posts, tools and experiments
+// they point to. On the 450 site queries against the full index: MRR@10 0.625 -> 0.633, nav 0.867 -> 0.878,
+// reworded 0.067 -> 0.083, free 0.941 -> 0.937 (2026-12-07).
+const KIND_PRIOR = { doc: 0.85, skill: 0.9, experiment: 0.95, page: 0.85 };
 const params = new URLSearchParams(location.search);
 const indexBase = params.get('index') || DEFAULT_INDEX;
 const t0 = performance.now();
@@ -283,7 +288,8 @@ async function runQuery(my) {
     k: S.shown,
     select(best) {
       counts = countFacets(best.map((b) => b[0]), meta);
-      const kept = best.filter((b) => passes(b[0], S, meta));
+      const kept = best.filter((b) => passes(b[0], S, meta)).map(([d, c, s]) => [d, c, s * (KIND_PRIOR[meta.kindOf(d)] ?? 1)])
+        .sort((a, b) => b[2] - a[2] || a[0] - b[0]);
       total = kept.length;
       return kept;
     },

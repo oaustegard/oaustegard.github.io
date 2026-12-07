@@ -34,9 +34,6 @@
 .hub-d .spot b { font-size: 2.2rem; }
 .hub-d .blurb { margin: .5rem 0 0; max-width: 40em; }
 .hub-d .place-list { margin-top: .9rem; }
-.empty { margin: 2.2rem 0 0; padding: 1.2rem 1.3rem; max-width: 36rem; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--red); }
-.empty p { margin: 0 0 .5rem; }
-.empty p:last-child { margin: 0; color: var(--ink-2); }
 </style>
 </head>
 <body data-sheet="band" style="--band-h:200px">
@@ -53,15 +50,16 @@
     <header class="page-head">
       <p class="kicker"><b lang="nb">Verkt&oslash;y</b> &middot; Tools</p>
       <h1>Tools</h1>
-      <p class="lede"><!--gen:total-->150<!--/gen:total--> small tools, most of them running in the browser, sorted into districts. Search by name, topic or file type, or scroll.</p>
+      <p class="lede"><!--gen:total-->150<!--/gen:total--> small tools, most of them running in the browser, sorted into districts. Search them by name, topic or file type, or scroll.</p>
     </header>
     <div class="hub-top">
-      <form class="search" role="search" action="/tools.html" method="get">
+      <form class="search" role="search" action="/search/" method="get">
         <label class="kicker" for="q"><b lang="nb">Stedsnavn</b> &middot; Find a tool</label>
         <div class="search__field">
           <input id="q" name="q" type="search" placeholder="pdf, bluesky, snooker" autocomplete="off" spellcheck="false" enterkeyhint="search">
           <kbd title="Press / to search">/</kbd>
           <button type="submit">Search</button>
+          <input type="hidden" name="kind" value="tool">
         </div>
       </form>
       <p class="count" id="count" role="status" aria-live="polite"><!--gen:total-->150<!--/gen:total--> tools</p>
@@ -333,10 +331,6 @@
     </div>
     <script src="/scripts/sort-list.js" defer></script>
     <!--/gen:hub-->
-    <div class="empty" id="empty" hidden>
-      <p>Nothing matched <b id="empty-q"></b>.</p>
-      <p>Try <a href="/tools.html?q=pdf" data-q="pdf">pdf</a>, <a href="/tools.html?q=bluesky" data-q="bluesky">bluesky</a> or <a href="/tools.html?q=snooker" data-q="snooker">snooker</a>, or <a href="/tools.html" data-q="">show every tool</a>.</p>
-    </div>
   </div>
 </main>
 <footer class="site-foot">
@@ -351,88 +345,13 @@
 </footer>
 <script>
 (function () {
-  var q = document.getElementById('q');
-  if (!q) return;
-  var form = q.form, count = document.getElementById('count'), empty = document.getElementById('empty'), emptyQ = document.getElementById('empty-q');
-  var secs = [].slice.call(document.querySelectorAll('.hub-d:not(.hub-x)')), xs = [].slice.call(document.querySelectorAll('.hub-x')), rows = [], xrows = [], jump = {}, total = 0;
-  var nav = document.querySelector('.jump');
-  [].forEach.call(document.querySelectorAll('.jump li'), function (li) { var i = li.querySelector('i'); li._i = i; li._n = +i.textContent; jump[li.firstElementChild.getAttribute('href').slice(1)] = li; });
-  secs.forEach(function (s) {
-    var slug = s.getAttribute('data-slug'), title = s.querySelector('h2').textContent, b = s.querySelector('.spot b');
-    s._n = +b.textContent; s._b = b; s._u = s.querySelector('.spot span');
-    [].forEach.call(s.querySelectorAll('.place-list > li'), function (li) {
-      var a = li.firstElementChild, nm = a.querySelector('.nm'), sub = a.querySelector('.sub');
-      rows.push({ li: li, a: a, sec: s, hay: [nm.textContent, sub ? sub.textContent : '', title, slug, li.getAttribute('data-kind'), a.getAttribute('href')].join(' ').toLowerCase() });
-      total++;
-    });
-  });
-  xs.forEach(function (s) {
-    var title = s.querySelector('h2').textContent;
-    [].forEach.call(s.querySelectorAll('.place-list > li'), function (li) {
-      var a = li.firstElementChild, nm = a.querySelector('.nm'), sub = a.querySelector('.sub');
-      xrows.push({ li: li, a: a, sec: s, hay: [nm.textContent, sub ? sub.textContent : '', title, a.getAttribute('href')].join(' ').toLowerCase() });
-    });
-  });
-  function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
-  function run() {
-    var raw = q.value.trim(), terms = raw.toLowerCase().split(/\s+/).filter(Boolean), n = 0, per = {}, d = 0;
-    rows.forEach(function (r) {
-      var ok = terms.every(function (t) { return r.hay.indexOf(t) > -1; });
-      r.li.hidden = !ok;
-      if (ok) { n++; per[r.sec.id] = (per[r.sec.id] || 0) + 1; }
-    });
-    var nx = 0, xper = {};
-    xrows.forEach(function (r) {
-      var ok = terms.length > 0 && terms.every(function (t) { return r.hay.indexOf(t) > -1; });
-      r.li.hidden = !ok;
-      if (ok) { nx++; xper[r.sec.id] = (xper[r.sec.id] || 0) + 1; }
-    });
-    xs.forEach(function (s) { var k = xper[s.id] || 0; s.hidden = !k; s.querySelector('.spot b').textContent = k; });
-    secs.forEach(function (s) {
-      var k = per[s.id] || 0;
-      s.hidden = !k;
-      if (jump[s.id]) { jump[s.id].hidden = !k; jump[s.id]._i.textContent = terms.length ? k : jump[s.id]._n; }
-      if (k) d++;
-      s._b.textContent = terms.length ? k : s._n;
-      s._u.textContent = (terms.length ? k : s._n) === 1 ? 'tool' : 'tools';
-    });
-    if (!terms.length) count.textContent = plural(total, 'tool') + ' in ' + plural(secs.length, 'district') + '.';
-    else if (!n && !nx) count.textContent = 'Nothing matches \u201c' + raw + '\u201d.';
-    else count.textContent = (n ? plural(n, 'tool') + ' match \u201c' + raw + '\u201d, in ' + plural(d, 'district') : 'No tools match \u201c' + raw + '\u201d') + (nx ? (n ? ', plus ' : '; ') + plural(nx, 'other page') + ' (links and blog posts)' : '') + '.';
-    empty.hidden = !(terms.length && !n && !nx);
-    nav.hidden = !n;
-    emptyQ.textContent = '\u201c' + raw + '\u201d';
-    try {
-      history.replaceState(null, '', (raw ? '?q=' + encodeURIComponent(raw) : location.pathname) + location.hash);
-    } catch (e) {}
-  }
-  // DOM order, since sort-list.js may have reordered the rows
-  function links() { return rows.concat(xrows).filter(function (r) { return !r.li.hidden; }).map(function (r) { return r.a; }).sort(function (x, y) { return x.compareDocumentPosition(y) & 4 ? -1 : 1; }); }
+  // the box searches the whole site with the tool filter set (search/); old /tools.html?q= links go there too
   var start = new URLSearchParams(location.search).get('q');
-  if (start) q.value = start;
-  run();
-  q.addEventListener('input', run);
-  form.addEventListener('submit', function (e) { e.preventDefault(); run(); });
-  q.addEventListener('keydown', function (e) {
-    var l;
-    if (e.key === 'ArrowDown') { l = links(); if (l.length) { e.preventDefault(); l[0].focus(); } }
-    else if (e.key === 'Enter') { e.preventDefault(); l = links(); if (q.value.trim() && l.length) location.href = l[0].href; }
-    else if (e.key === 'Escape' && q.value) { e.preventDefault(); q.value = ''; run(); }
-  });
+  if (start) { location.replace('/search/?q=' + encodeURIComponent(start) + '&kind=tool'); return; }
+  var q = document.getElementById('q');
   document.addEventListener('keydown', function (e) {
     var t = e.target;
-    if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.isContentEditable) { e.preventDefault(); q.focus(); return; }
-    if (!t.closest || !t.closest('.place-list')) return;
-    var l = links(), i = l.indexOf(t);
-    if (i < 0) return;
-    if (e.key === 'ArrowDown') { e.preventDefault(); l[Math.min(i + 1, l.length - 1)].focus(); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); (i ? l[i - 1] : q).focus(); }
-    else if (e.key === 'Escape') { q.focus(); }
-  });
-  empty.addEventListener('click', function (e) {
-    var a = e.target.closest ? e.target.closest('a[data-q]') : null;
-    if (!a) return;
-    e.preventDefault(); q.value = a.getAttribute('data-q'); run(); q.focus();
+    if (e.key === '/' && q && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.isContentEditable) { e.preventDefault(); q.focus(); }
   });
 })();
 </script>
