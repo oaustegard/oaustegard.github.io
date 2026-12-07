@@ -69,21 +69,27 @@ main { padding: 12px 0 60px; }
 .post .extra { font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; border-left: 2px solid var(--line); padding-left: 8px; margin: 4px 0;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
 .post .extra.open { display: block; }
-.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-.chips:empty { display: none; }
-.chip { font-size: 12px; border-radius: 10px; padding: 1px 8px; background: var(--chip); border: 1px solid transparent; white-space: nowrap; }
-.chip.unsure { border-style: dashed; border-color: var(--muted); }
-.chip.off { opacity: .45; }
-.chip.gated { text-decoration: line-through; opacity: .6; }
-.chip.wait { color: var(--muted); }
-.chip[data-c=positive] { color: var(--pos); } .chip[data-c=negative] { color: var(--neg); } .chip[data-c=mixed] { color: var(--mix); }
-.chip.yes { color: var(--warn); font-weight: 600; }
-.lab { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); font-size: 12px; }
-.lab button { font-size: 12px; padding: 1px 8px; border-radius: 10px; }
-.lab button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-.lab .k { color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; }
-.lab button.on .k { color: inherit; opacity: .75; }
-.lab .tag { color: var(--muted); }
+.lab { display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: center; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); font-size: 12px; }
+.lab:empty { display: none; }
+.lab .g { display: inline-flex; flex-wrap: wrap; gap: 3px; align-items: center; border-radius: 11px; }
+.lab .tag { color: var(--muted); margin-right: 1px; }
+.lab button { font-size: 12px; line-height: 16px; padding: 1px 8px; border-radius: 10px; background: transparent; white-space: nowrap; }
+.lab button:hover { border-color: var(--accent); }
+.lab .p { font-variant-numeric: tabular-nums; opacity: .8; }
+.lab button.pick { background: var(--chip); font-weight: 600; }
+.lab button.pick[data-c=positive] { color: var(--pos); } .lab button.pick[data-c=negative] { color: var(--neg); } .lab button.pick[data-c=mixed] { color: var(--mix); }
+.lab button.yes { background: var(--chip); color: var(--warn); font-weight: 600; }
+.lab button.off { opacity: .55; }
+.lab button.wait { color: var(--muted); }
+.lab button.unsure { border-style: dashed; border-color: var(--muted); }
+.lab button.gated { text-decoration: line-through; opacity: .6; }
+.lab button.more { border-style: dotted; color: var(--muted); }
+.lab button.on { background: var(--accent); border: 1px solid var(--accent); color: var(--accent-fg); opacity: 1; }
+.lab button.no { border: 1px solid var(--neg); color: var(--neg); opacity: 1; background: transparent; }
+.lab .k { display: none; margin-left: 3px; font: 11px ui-monospace, monospace; opacity: .65; }
+.post.focus .g.act { box-shadow: 0 0 0 1px var(--accent); padding: 0 2px; }
+.post.focus .g.act .k { display: inline; }
+.lab .notext { color: var(--muted); }
 #more { text-align: center; padding: 12px; color: var(--muted); }
 #err { color: var(--neg); white-space: pre-wrap; font-size: 13px; }
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--fg); max-width: min(560px, 92vw); }
@@ -128,23 +134,33 @@ table.keys td { padding: 2px 8px 2px 0; vertical-align: top; }
     <label>Question <input type="text" id="lInstr" placeholder="Is this Bluesky post sarcastic?"></label>
     <label id="lYesL">Yes means <input type="text" id="lYes" placeholder="The post means the opposite of what it literally says."></label>
     <label id="lNoL">No means <input type="text" id="lNo" placeholder="The post means what it says."></label>
+    <label id="lMultiL" hidden><input type="checkbox" id="lMulti"> A post can take more than one option</label>
     <label id="lOptsL" hidden>Options <textarea id="lOpts" rows="5" placeholder="positive: Happy, pleased or approving.&#10;negative: Angry, sad or disapproving."></textarea></label>
     <label>Gated by <select id="lGate"><option value="">nothing</option></select></label>
-    <p class="muted small" style="margin:2px 0 0">When the gating label says yes, this label's chip is struck through (sarcasm gating sentiment).</p>
+    <p class="muted small" style="margin:2px 0 0">When the gating label says yes, this label's pick is struck through (sarcasm gating sentiment).</p>
     <p id="lErr" class="small" style="color:var(--neg)"></p>
     <div class="row" style="justify-content:flex-end"><button value="cancel" formnovalidate>Cancel</button><button class="primary" id="lSave" value="ok">Save</button></div>
   </form>
 </dialog>
 
+<dialog id="askDlg">
+  <form method="dialog">
+    <p id="askText" class="small"></p>
+    <div class="row" id="askBtns" style="justify-content:flex-end"></div>
+  </form>
+</dialog>
+
 <dialog id="helpDlg">
   <h3 style="margin:0 0 6px">How it works</h3>
-  <p class="small">Each label is a 0.5 MB LoRA spike on Ettin-17m, a 10 MB encoder that runs on your GPU in this tab. Posts are scored as they come near the screen; nothing leaves your browser except the feed requests to Bluesky.</p>
-  <p class="small">Label posts for the active label with the buttons under each post or the keys below. Every fifth label is held out to measure the spike, and the rest train it. After every few new labels (set below) the spike retrains in the background, starting from a merge of seven general decision spikes; on a laptop GPU a run takes seconds to a minute or two. A label needs about 8 labels with both answers before it can train, and is usually rough until around 60.</p>
+  <p class="small">Each label is a small LoRA spike on Ettin-17m, a 10 MB encoder that runs on your GPU in this tab. Posts are scored as they come near the screen; nothing leaves your browser except the feed requests to Bluesky and the downloads of the model and the starters from austegard.com.</p>
+  <p class="small">Under each post is every label, with its score once it has a spike. Click a yes/no label to answer yes, again for no, and again to clear; click an option of a choice label to pick it (again to take it out), and <b>+</b> for the rest of a label with more than five options. A post can have an answer for every label, and each answer trains its own label. The keys answer the active label, the open tab, whose part of the focused post's row is outlined.</p>
+  <p class="small">The five starting labels (Sentiment, Sarcasm, Shitpost, Topic, Rage bait) come with a starter: Claude Sonnet's answers on about 1,100 posts, and a 90 KB spike trained on them. The starter's answers only train the label; your answer to one of its posts takes the place of its answer, and every fifth of your answers is held out to measure the spike. After every few new answers (set below) the label retrains in the background. A label you add trains a decision head of its own (222 KB for yes/no, 491 KB for a choice); it needs 8 answers that are not all the same before it can train, and is usually rough until around 60.</p>
+  <p class="small"><b>import</b> takes one or more files exported from this page or the Sky Labeler extension. A file for a label you have offers Merge or Replace: Merge keeps your answers, adds the file's answers on other posts and retrains on both, which is how answers you exported earlier join the starters; Replace swaps your label for the file's.</p>
   <table class="keys small">
     <tr><td><kbd>j</kbd> <kbd>k</kbd></td><td>next / previous post</td></tr>
     <tr><td><kbd>y</kbd> <kbd>n</kbd></td><td>yes / no for a yes-no label</td></tr>
-    <tr><td><kbd>1</kbd>–<kbd>9</kbd></td><td>pick an option of a choice label</td></tr>
-    <tr><td><kbd>x</kbd></td><td>clear this post's label</td></tr>
+    <tr><td><kbd>1</kbd>–<kbd>0</kbd> <kbd>-</kbd> <kbd>=</kbd></td><td>pick an option of a choice label, the first twelve in order; on a label that takes several, such as Topic, press each that fits (again to take it out), then <kbd>j</kbd></td></tr>
+    <tr><td><kbd>x</kbd></td><td>clear this post's answer to the active label</td></tr>
     <tr><td><kbd>u</kbd></td><td>jump to the post the model is least sure about</td></tr>
     <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>previous / next label</td></tr>
     <tr><td><kbd>t</kbd></td><td>train the active label now</td></tr>
@@ -152,7 +168,6 @@ table.keys td { padding: 2px 8px 2px 0; vertical-align: top; }
   <div class="row small" style="margin-top:8px">
     <label class="row" style="margin:0">Retrain after every <input type="number" id="setEvery" min="4" max="500" style="width:64px"> new labels</label>
     <label class="row" style="margin:0">Epochs <input type="number" id="setEpochs" min="1" max="50" style="width:56px"></label>
-    <label class="row" style="margin:0"><input type="checkbox" id="setOff"> show "no" chips</label>
     <label class="row" style="margin:0"><input type="checkbox" id="setUnsure"> after labelling, jump to the least sure post</label>
     <label class="row" style="margin:0" title="Trains only the decision head on a frozen encoder: much faster on a weak GPU, and less accurate (on one benchmark 59% against 73% for LoRA at 64 examples)"><input type="checkbox" id="setFast"> fast training (head only)</label>
   </div>
@@ -183,7 +198,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const pct = (x) => (x == null ? "–" : Math.round(100 * x) + "%");
 const showErr = (e) => { console.error(e); $("err").textContent = String(e?.message || e); };
 
-// ---------- the default labels (definitions only; they train from your labels) ----------
+// ---------- the default labels; a fresh page loads each one's starter ----------
 const TEMPLATES = [
   { id: "sentiment", name: "Sentiment", type: "choice", gatedBy: "sarcasm",
     instructions: "What feeling does the author of this Bluesky post express?",
@@ -193,15 +208,27 @@ const TEMPLATES = [
     criteria: { true: "The post is sarcastic or ironic: it means something different from, often the opposite of, what it literally says.", false: "The post means what it says." } },
   { id: "shitpost", name: "Shitpost", type: "noul", instructions: "Is this Bluesky post a shitpost?",
     criteria: { true: "A shitpost: deliberately absurd, silly or low-effort, posted for laughs rather than to inform or argue.", false: "Not a shitpost: the post means to inform, argue, share or connect." } },
-  { id: "topic", name: "Topic", type: "choice", instructions: "What is this Bluesky post mainly about?",
-    criteria: { politics: "Politics, government, elections, policy or activism.", news: "Current events, disasters, crime or business that are not mainly political.",
-      tech: "Software, AI, gadgets or the internet.", science: "Science, medicine, nature, space or research.",
-      culture: "Books, film, TV, music, games, art or fandom.", sports: "Sports, fitness or the outdoors.",
-      personal: "The author's own life: family, work, health, pets, food or a day out.", humor: "Jokes, memes or wordplay with no other main subject.",
+  { id: "topic", name: "Topic", type: "choice", multi: true, instructions: "What is this Bluesky post about? Pick every topic that fits.",
+    criteria: { politics: "Politics, government, elections, policy or activism.", news: "A current event or a news story, on any subject.",
+      ai: "Artificial intelligence: chatbots and language models, AI image or video generators, AI companies, AI research, or arguments about AI.",
+      tech: "Software, gadgets, the internet or other technology besides AI.", business: "Business and the economy: companies, markets, money, jobs or trade.",
+      science: "Science, medicine, nature, space or research.", culture: "Books, film, TV, music, games, art or fandom.", sports: "Sports, fitness or the outdoors.",
+      personal: "The author's own life: family, work, health, pets, food or a day out.", humor: "Jokes, memes or wordplay.",
       bluesky: "Bluesky itself, other social media, or the people on it.", other: "None of the above." } },
   { id: "ragebait", name: "Rage bait", type: "noul", instructions: "Is this Bluesky post rage bait?",
     criteria: { true: "Rage bait: written to provoke outrage or pile-ons, by exaggerating, misrepresenting or picking a fight.", false: "Not rage bait, even if it is angry or critical." } },
 ];
+
+// Earlier wordings of the templates. A label that still has one of them was never edited, so it is
+// moved to the current wording when it loads (see upgrade). Answers keep their option names.
+const RETIRED = {
+  topic: [{ type: "choice", instructions: "What is this Bluesky post mainly about?",
+    criteria: { politics: "Politics, government, elections, policy or activism.", news: "Current events, disasters, crime or business that are not mainly political.",
+      tech: "Software, AI, gadgets or the internet.", science: "Science, medicine, nature, space or research.",
+      culture: "Books, film, TV, music, games, art or fandom.", sports: "Sports, fitness or the outdoors.",
+      personal: "The author's own life: family, work, health, pets, food or a day out.", humor: "Jokes, memes or wordplay with no other main subject.",
+      bluesky: "Bluesky itself, other social media, or the people on it.", other: "None of the above." } }],
+};
 
 // ---------- storage: IndexedDB for labels (spikes are binary), localStorage for settings ----------
 const store = {
@@ -229,7 +256,7 @@ const store = {
   kvPut: (k, v) => store.req("kv", "readwrite", (s) => s.put(v, k)).catch(() => {}),
 };
 const SETTINGS_KEY = "sky-labeler/settings";
-let settings = { every: 16, epochs: 10, showOff: false, toUnsure: false, active: "sentiment", src: "" };
+let settings = { every: 16, epochs: 10, toUnsure: false, active: "sentiment", src: "" };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); } catch { /* storage blocked */ }
 const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* storage blocked */ } };
 
@@ -240,6 +267,50 @@ const active = () => byId(settings.active) ?? labels[0];
 const qOf = (L) => ({ type: L.type, instructions: L.instructions, criteria: L.criteria });
 const optNames = (L) => (L.type === "noul" ? ["true", "false"] : Object.keys(L.criteria));
 const optText = (L, o) => (L.type === "noul" ? (o === "true" ? "yes" : "no") : o);
+const KEYS = "1234567890-=";
+const optKey = (L, o, i) => (L.type === "noul" ? (o === "true" ? "y" : "n") : KEYS[i] ?? "");
+// A choice label with multi set takes any number of its options per post: a news story about AI is news and ai.
+// Its answer is stored as the option's name when there is one, else as { option: 1, ... }, which the
+// trainer reads as an even split between them.
+const isMulti = (L) => L?.type === "choice" && !!L.multi;
+function goldOpts(L, g) {
+  if (g == null || g === "") return [];
+  if (typeof g === "string") return [g];
+  return optNames(L).filter((o) => g[o] > 0);
+}
+const goldOf = (L, c) => goldOpts(L, c?.gold?.[L.id]);
+// A case from a starter holds the teacher's answer, not yours: it trains the label, but it is never held
+// out to measure it, never shown as your answer, and your own answer to the post replaces it.
+const isTeacher = (c) => c?.source === "teacher";
+const yours = (L) => L.cases.filter((c) => !isTeacher(c));
+const answerOf = (L, c) => (c && !isTeacher(c) ? goldOf(L, c) : []);
+const caseOf = (L, rec) => L.cases.find((x) => x.id === rec.post.uri);
+// The options a score picks, most likely first: the top one, and for a multi label every option at least
+// half as likely as the top one and over 15%.
+function picks(L, r) {
+  if (!r) return [];
+  if (!isMulti(L)) return [r.top];
+  const cut = Math.max(0.15, r.conf / 2);
+  return optNames(L).filter((o) => o === r.top || r.probs[o] >= cut).sort((a, b) => r.probs[b] - r.probs[a]);
+}
+// Whether label S, from a file, asks the same question as L, so a spike trained on S reads L's question.
+const sameWording = (L, S) => L.type === S.type && L.instructions === S.instructions && JSON.stringify(L.criteria) === JSON.stringify(S.criteria) && isMulti(L) === !!S.multi;
+// A test of whether an answer from a file is one L can take: options L has, and several only on a multi label.
+function fitsOf(L) {
+  const names = optNames(L);
+  return (g) => { const os = typeof g === "string" ? [g] : Object.keys(g ?? {}); return os.length > 0 && os.every((o) => names.includes(o)) && (os.length === 1 || isMulti(L)); };
+}
+// A label still worded as an earlier template takes the current wording. Its spike learned the old
+// wording, so it retrains at the next answer.
+function upgrade(L) {
+  const t = TEMPLATES.find((x) => x.id === L.id), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  if (!t || L.type !== t.type || (L.instructions === t.instructions && same(L.criteria, t.criteria))) return;
+  if (!(RETIRED[L.id] ?? []).some((w) => w.type === L.type && w.instructions === L.instructions && same(w.criteria, L.criteria))) return;
+  L.instructions = t.instructions; L.criteria = structuredClone(t.criteria);
+  if (t.multi) L.multi = true;
+  if (L.spike) L.newSince = Math.max(L.newSince, settings.every);
+  store.put(L);
+}
 const nextPos = () => labels.reduce((m, L) => Math.max(m, L.pos ?? 0), -1) + 1;
 function newLabel(t) { return { ...structuredClone(t), cases: [], spike: null, ver: 0, stats: null, newSince: 0, nAdded: 0, pos: nextPos() }; }
 
@@ -276,43 +347,69 @@ function renderPost(rec) {
       <b>${esc(p.author.displayName || p.author.handle)}</b><span class="h">@${esc(p.author.handle)}</span>
       <a class="t" href="${esc(webUrl(p))}" target="_blank" rel="noopener">${esc(ago(p.indexedAt))}</a></div>
       ${text ? `<div class="text">${esc(text)}</div>` : ""}${extra ? `<div class="extra" title="Click to show all">${esc(extra)}</div>` : ""}
-      <div class="chips"></div><div class="lab"></div>`;
+      <div class="lab"></div>`;
     rec.el = el;
   }
-  renderChips(rec); renderLab(rec);
+  renderRow(rec);
   return el;
 }
 
+// 0 when the spike is sure, 1 when it is torn; -1 for no score.
 function uncertainty(L, r) {
   if (!r) return -1;
   if (L.type === "noul") return 1 - Math.abs(2 * r.probs.true - 1);
-  return 1 - r.conf;
+  if (!isMulti(L)) return 1 - r.conf;
+  // a multi label is torn when an option sits near the line between picked and not picked
+  const cut = Math.max(0.15, r.conf / 2);
+  let d = 1;
+  for (const o of optNames(L)) if (o !== r.top) d = Math.min(d, Math.abs(r.probs[o] - cut) / cut);
+  return Math.max(0, Math.min(1, 1 - d));
 }
-function renderChips(rec) {
-  const box = rec.el.querySelector(".chips");
-  if (!rec.state) { box.innerHTML = `<span class="chip wait">no text</span>`; return; }
-  box.innerHTML = labels.filter((L) => L.spike).map((L) => {
-    const r = rec.res[L.id];
-    if (!r || r.v !== L.ver) return `<span class="chip wait">${esc(L.name)} …</span>`;
-    const g = L.gatedBy && byId(L.gatedBy), gr = g?.spike && rec.res[g.id];
-    const gated = gr && gr.v === g.ver && gr.probs.true >= 0.5;
-    const title = `${L.name}: ` + optNames(L).map((o) => `${optText(L, o)} ${pct(r.probs[o])}`).join(", ") + (gated ? ` · ${g.name} says yes, so this may be inverted` : "");
-    const unsure = uncertainty(L, r) > (L.type === "noul" ? 0.6 : 0.45) ? " unsure" : "";
-    if (L.type === "noul") {
-      const yes = r.probs.true >= 0.5;
-      if (!yes && !settings.showOff) return "";
-      return `<span class="chip ${yes ? "yes" : "off"}${unsure}" title="${esc(title)}">${esc(L.name)} ${pct(r.probs.true)}</span>`;
-    }
-    return `<span class="chip${unsure}${gated ? " gated" : ""}" data-c="${esc(r.top)}" title="${esc(title)}">${esc(r.top)} ${pct(r.conf)}</span>`;
+// A label's score on a post: null with no spike, "wait" until it is scored, else what the row shows.
+function scoreOf(L, rec) {
+  if (!L.spike) return null;
+  const r = rec.res[L.id];
+  if (!r || r.v !== L.ver) return "wait";
+  const g = L.gatedBy && byId(L.gatedBy), gr = g?.spike && rec.res[g.id];
+  const gated = !!(gr && gr.v === g.ver && gr.probs.true >= 0.5);
+  const title = `${L.name}: ` + optNames(L).map((o) => `${optText(L, o)} ${pct(r.probs[o])}`).join(", ") + (gated ? ` · ${g.name} says yes, so this may be inverted` : "");
+  const unsure = uncertainty(L, r) > (L.type === "noul" ? 0.6 : 0.45);
+  return L.type === "noul" ? { yes: r.probs.true, unsure, title } : { picks: picks(L, r), probs: r.probs, unsure, gated, title };
+}
+// The row under a post: every label, with its spike's score and your answer, which a click sets.
+const LONG = 5;          // a choice label with more options shows its picks and your answer, and + for the rest
+const more = new Set();  // "uri|label": a long label showing all its options on that post
+function groupHtml(L, rec) {
+  const c = caseOf(L, rec), g = c ? answerOf(L, c) : [], held = c?.split === "test" && !isTeacher(c);
+  const sc = scoreOf(L, rec), s = sc && sc !== "wait" ? sc : null, wait = sc === "wait", act = L === active();
+  const mine = g.length ? `Your answer: ${g.map((o) => optText(L, o)).join(" + ")}${held ? " (held out: it measures the label)" : ""}` : "";
+  const head = `<span class="g${act ? " act" : ""}" data-l="${esc(L.id)}">`;
+  if (L.type === "noul") {
+    // one button: unanswered, then yes, then no, then unanswered again
+    const ans = g[0], next = ans === "true" ? "false" : ans === "false" ? "" : "true";
+    const cls = [s ? (s.yes >= 0.5 ? "yes" : "off") : wait ? "wait" : "", s?.unsure ? "unsure" : "", ans === "true" ? "on" : ans === "false" ? "no" : ""].filter(Boolean).join(" ");
+    const title = [s?.title ?? L.instructions, mine, `Click for ${next === "true" ? "yes" : next === "false" ? "no" : "no answer"}`].filter(Boolean).join("\n");
+    return head + `<button class="${cls}" data-l="${esc(L.id)}" data-o="${next}" title="${esc(title)}">${ans === "true" ? "✓ " : ans === "false" ? "✗ " : ""}${esc(L.name)}`
+      + `${s ? ` <span class="p">${pct(s.yes)}</span>` : wait ? ' <span class="p">…</span>' : ""}</button><span class="k">y n</span></span>`;
+  }
+  const names = optNames(L), open = names.length <= LONG || more.has(`${rec.post.uri}|${L.id}`);
+  const shown = open ? names : names.filter((o) => g.includes(o) || s?.picks.includes(o));
+  const btns = shown.map((o) => {
+    const pick = !!s?.picks.includes(o), on = g.includes(o), k = optKey(L, o, names.indexOf(o));
+    const cls = [pick ? "pick" : "", pick && s.unsure ? "unsure" : "", pick && s.gated ? "gated" : "", on ? "on" : ""].filter(Boolean).join(" ");
+    const v = on && !isMulti(L) ? "" : o;   // a click on your single answer clears it; on a multi label it takes the option out
+    const title = [L.criteria[o], s ? s.title : "", mine].filter(Boolean).join("\n");
+    return `<button class="${cls}" data-l="${esc(L.id)}" data-o="${esc(v)}" data-c="${esc(o)}" title="${esc(title)}">${esc(optText(L, o))}`
+      + `${pick ? ` <span class="p">${pct(s.probs[o])}</span>` : ""}${k ? `<span class="k">${esc(k)}</span>` : ""}</button>`;
   }).join("");
+  const rest = names.length - shown.length;
+  const tog = names.length > LONG ? `<button class="more" data-more="${esc(L.id)}" title="${open ? "Show only the picks and your answer" : `The other ${rest} options`}">${open ? "−" : `+${rest}`}</button>` : "";
+  return head + `<span class="tag" title="${esc(L.instructions)}">${esc(L.name)}${wait ? " …" : ""}</span>${btns}${tog}</span>`;
 }
-function renderLab(rec) {
-  const box = rec.el.querySelector(".lab"), L = active();
-  if (!L || !rec.state) { box.innerHTML = ""; return; }
-  const c = L.cases.find((x) => x.id === rec.post.uri), g = c?.gold?.[L.id];
-  box.innerHTML = `<span class="tag">${esc(L.name)}:</span>` + optNames(L).map((o, i) =>
-    `<button data-o="${esc(o)}" class="${g === o ? "on" : ""}" title="${esc(L.type === "noul" ? L.criteria[o] : L.criteria[o])}">${esc(optText(L, o))} <span class="k">${L.type === "noul" ? (o === "true" ? "y" : "n") : i + 1}</span></button>`).join("")
-    + (g ? ` <button data-o="" title="Clear (x)">×</button>${c.split === "test" ? ' <span class="tag">held out</span>' : ""}` : "");
+function renderRow(rec) {
+  const box = rec.el?.querySelector(".lab");
+  if (!box) return;
+  box.innerHTML = rec.state ? labels.map((L) => groupHtml(L, rec)).join("") : '<span class="notext">No text, so not labelled.</span>';
 }
 
 // ---------- the feed ----------
@@ -443,8 +540,8 @@ async function wantScore() {
         await scoreRecs(L, todo);
         worked = true;
         const touched = new Set(todo);
-        // a gate's new answer changes the chips of the labels it gates too
-        for (const rec of touched) renderChips(rec);
+        // a gate's new answer changes the rows of the labels it gates too
+        for (const rec of touched) renderRow(rec);
       }
       if (!worked) break;
     }
@@ -452,26 +549,37 @@ async function wantScore() {
   scoring = false;
 }
 
-// ---------- labelling ----------
-function setLabel(rec, o) {
-  const L = active(); if (!L || !rec?.state) return;
-  let c = L.cases.find((x) => x.id === rec.post.uri);
-  if (!o) { if (c) { L.cases.splice(L.cases.indexOf(c), 1); } }
-  else if (c) { if (c.gold[L.id] !== o) { c.gold[L.id] = o; L.newSince++; } }
+// ---------- answers ----------
+// Records the answer o to label L for post rec, and queues training when enough new answers have come in.
+// o is an option, "" to clear, or a list of options. On a multi label one option is added to the answer,
+// or taken out of it when it is there.
+function answer(L, rec, o) {
+  if (!L || !rec?.state) return;
+  let c = caseOf(L, rec);
+  let os = Array.isArray(o) ? o : o ? [o] : [];
+  if (isMulti(L) && !Array.isArray(o) && o) { const had = answerOf(L, c); os = had.includes(o) ? had.filter((x) => x !== o) : [...had, o]; }
+  os = optNames(L).filter((x) => os.includes(x));
+  if (!isMulti(L)) os = os.slice(0, 1);
+  const g = os.length > 1 ? Object.fromEntries(os.map((x) => [x, 1])) : os[0];
+  const mine = c && !isTeacher(c);
+  if (!g) { if (mine) L.cases.splice(L.cases.indexOf(c), 1); else return; }
+  else if (mine) { if (JSON.stringify(c.gold[L.id]) !== JSON.stringify(g)) { c.gold[L.id] = g; L.newSince++; } }
   else {
-    c = { id: rec.post.uri, state: rec.state, gold: { [L.id]: o } };
-    if (L.nAdded % 5 === 4) c.split = "test";   // every fifth label is held out to measure the spike
+    if (c) L.cases.splice(L.cases.indexOf(c), 1);   // your answer takes the place of the teacher's
+    c = { id: rec.post.uri, state: rec.state, gold: { [L.id]: g } };
+    if (L.nAdded % 5 === 4) c.split = "test";   // every fifth answer is held out to measure the spike
     L.nAdded++; L.newSince++;
     L.cases.push(c);
   }
-  store.put(L); renderLab(rec); renderTabs();
+  store.put(L); renderRow(rec); renderTabs();
   if (L.newSince >= settings.every && trainable(L).ok) queueTrain(L);
 }
+const setLabel = (rec, o) => answer(active(), rec, o);
 function trainable(L) {
   const tr = L.cases.filter((c) => c.split !== "test");
-  const kinds = new Set(tr.map((c) => c.gold[L.id]));
+  const kinds = new Set(tr.map((c) => goldOf(L, c).join("+")));   // ai and ai + news are different answers
   if (tr.length < MIN_TRAIN) return { ok: false, why: `${MIN_TRAIN - tr.length} more to train` };
-  if (kinds.size < 2) return { ok: false, why: "needs both answers" };
+  if (kinds.size < 2) return { ok: false, why: "needs at least two different answers" };
   return { ok: true };
 }
 
@@ -528,7 +636,8 @@ async function nextTrain() {
       backend = trainer;
     }
     const decision = { id: L.id, description: L.name, questions: { [L.id]: qOf(L) } };
-    const sp = C.splitCases(C.normalizeCases(L.cases), { valFrac: 0.15, seed: 0 });
+    // teacher cases are the trainer's "synthetic" ones: they only train, so your answers pick the epoch and measure it
+    const sp = C.splitCases(C.normalizeCases(L.cases.map((c) => (isTeacher(c) ? { ...c, source: "synthetic" } : c))), { valFrac: 0.15, seed: 0 });
     const ex = (cs) => C.examples(decision, cs, M.tok.build);
     const data = { train: ex(sp.train), val: ex(sp.val), test: ex(sp.test) };
     const nNew = L.newSince; L.newSince = 0;
@@ -554,6 +663,7 @@ async function nextTrain() {
     L.ver++;
     L.stats = { test: res.test?.accuracy ?? null, nTest: res.test?.n ?? 0, prior: res.prior?.accuracy ?? null, val: res.val?.accuracy ?? null,
       nTrain: data.train.length, nVal: data.val.length, bestEpoch: res.bestEpoch, mode: head ? "head only" : frozen ? "LoRA, shared head" : `LoRA r${rank}, own head`, ms: Math.round(performance.now() - t0), at: Date.now() };
+    if (isMulti(L) && sp.test.length) Object.assign(L.stats, await multiScore(L, sp).catch((e) => { console.warn("held-out check", e); return {}; }));
     store.put(L);
   } catch (e) { showErr(e); }
   $("trainbar").firstElementChild.style.width = "0";
@@ -562,60 +672,153 @@ async function nextTrain() {
   nextTrain();
 }
 
+// The trainer scores a held-out post right when its top option is the answer's top option. For a multi
+// label, right is the top option being any of the answer's options, and the baseline always gives the
+// option most answers have.
+async function multiScore(L, sp) {
+  const recs = sp.test.map((c) => ({ state: c.state, res: {}, c }));
+  await scoreRecs(L, recs);
+  const n = new Map();
+  for (const c of [...sp.train, ...sp.val]) for (const o of goldOf(L, c)) n.set(o, (n.get(o) ?? 0) + 1);
+  const common = [...n].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const hit = (o, c) => goldOf(L, c).includes(o);
+  return { test: recs.filter((r) => hit(r.res[L.id].top, r.c)).length / recs.length, prior: recs.filter((r) => hit(common, r.c)).length / recs.length, nTest: recs.length };
+}
+
+// ---------- starters: Sonnet's answers and a spike for each starting label, published in experiments ----------
+// starters.json: { head: { id, json, bin, sha256 }, labels: [{ id, file, version, posts, test, prior, nTest }] }
+const STARTERS = EXP + "sky-labeler-starters/out/v2/";
+let starterList = null;
+function starters() {
+  return starterList ??= fetch(STARTERS + "starters.json").then((r) => (r.ok ? r.json() : {})).then((j) => j.labels ?? []).catch(() => []);
+}
+const fetchStarter = (s) => fetch(STARTERS + s.file).then((r) => { if (!r.ok) throw new Error(`${s.file}: HTTP ${r.status}`); return r.json(); });
+// Adds a starter to label L and keeps your answers. The teacher's answers replace any from an earlier
+// starter, except on posts you answered. When L still has the wording the starter was trained on, its
+// spike comes too; otherwise L retrains on the starter's answers. Returns { n, spike }.
+function addStarter(L, j, s = {}, { save = true } = {}) {
+  const S = j.label;
+  if (j.format !== "sky-labeler-label" || S?.id !== L.id) throw new Error("That is not a starter for this label.");
+  const wording = sameWording(L, S), fits = fitsOf(L);
+  const mine = yours(L), answered = new Set(mine.map((c) => c.id));
+  const teach = S.cases.filter((c) => !answered.has(c.id) && fits(c.gold?.[S.id]))
+    .map((c) => ({ id: c.id, state: c.state, gold: { [L.id]: c.gold[S.id] }, source: "teacher" }));
+  L.cases = [...mine, ...teach];
+  L.starter = { version: s.version ?? S.stats?.at ?? null, n: teach.length };
+  const spike = wording ? spikeFrom(j.spike) : null;
+  if (spike) {
+    L.spike = spike;
+    L.ver++;
+    L.stats = { ...S.stats, starter: true, teacher: "Sonnet", nTrain: S.stats?.nTrain ?? teach.length };
+    L.newSince = mine.filter((c) => c.split !== "test").length;   // your answers are not in the starter's spike yet
+  } else L.newSince = Math.max(L.newSince, settings.every);
+  if (save) {
+    store.put(L); renderTabs(); refreshAll(); wantScore();
+    if (L.newSince >= settings.every && trainable(L).ok) queueTrain(L);
+  }
+  return { n: teach.length, spike: !!spike };
+}
+// The published starter for label L, when there is one and L does not have that version yet.
+async function newStarterFor(L) {
+  const s = (await starters()).find((x) => x.id === L?.id);
+  return s && L.starter?.version !== s.version ? s : null;
+}
+const starterTitle = (s) => `Add a starter: ${s.posts} posts Sonnet answered, and a spike trained on them that agrees with Sonnet on ${pct(s.test)} of the ${s.nTest} posts it did not train on`;
+
 // ---------- UI: tabs, panel, focus, keys ----------
 function renderTabs() {
   $("tabs").innerHTML = labels.map((L) => {
     const tr = training?.L === L, q = trainQueue.includes(L);
     const acc = L.stats?.test != null ? `<span class="acc" title="held-out accuracy">${pct(L.stats.test)}</span>` : "";
-    return `<button class="tab${L === active() ? " active" : ""}" data-id="${esc(L.id)}">${esc(L.name)} <span class="n">${L.cases.length}</span>${acc}${tr ? ' <span class="spin"></span>' : q ? ' <span class="n">queued</span>' : ""}</button>`;
-  }).join("") + `<button class="tab" id="addLabel" title="New label">+ label</button><label class="tab" title="Import a label exported from this page">import<input type="file" id="importFile" accept=".json,application/json" hidden></label>`;
+    return `<button class="tab${L === active() ? " active" : ""}" data-id="${esc(L.id)}">${esc(L.name)} <span class="n">${yours(L).length}</span>${acc}${tr ? ' <span class="spin"></span>' : q ? ' <span class="n">queued</span>' : ""}</button>`;
+  }).join("") + `<button class="tab" id="addLabel" title="New label">+ label</button><label class="tab" title="Import labels exported from this page or the extension: a file for a label you have can be merged into it">import<input type="file" id="importFile" accept=".json,application/json" multiple hidden></label>`;
   renderPanel();
+}
+// A one-line account of a label's state, for the panel under the tabs.
+function labelStatus(L) {
+  const t = trainable(L), s = L.stats, tr = training?.L === L ? training : null;
+  const nTest = L.cases.filter((c) => c.split === "test").length, mine = yours(L).length, nT = L.cases.length - mine;
+  if (tr) return tr.step ? `Training ${L.name}: step ${tr.step} of ${tr.of}, epoch ${tr.epoch}.` : `Preparing to train ${L.name}: ${tr.phase ?? "waiting"}…`;
+  if (s?.starter) return `Starter spike: it agrees with ${s.teacher ?? "the teacher"} on ${pct(s.test)} of ${s.nTest} posts it did not train on, against ${pct(s.prior)} for always giving the most common ${isMulti(L) ? "option" : "answer"}. Trained on ${s.nTrain} of its answers. ${mine} answers of yours${mine ? `, ${L.newSince} since` : ""}.`;
+  if (s) return `Held out: ${s.nTest ? `${pct(s.test)} right on ${s.nTest} posts${isMulti(L) ? " (the top option is one of yours)" : ""}, against ${pct(s.prior)} for always giving the most common ${isMulti(L) ? "option" : "answer"}` : "no held-out posts yet"}. Trained (${s.mode ?? "LoRA"}) on ${s.nTrain} in ${(s.ms / 1000).toFixed(0)} s. ${L.newSince} new since.`;
+  const n = `${mine} answered${nT ? `, plus ${nT} from the starter` : ""}`;
+  return t.ok ? `${n}, ready to train.` : `${n} (${nTest} held out), ${t.why}.`;
 }
 function renderPanel() {
   const L = active();
   if (!L) { $("panel").innerHTML = ""; return; }
-  const t = trainable(L), s = L.stats, tr = training?.L === L;
-  const nTest = L.cases.filter((c) => c.split === "test").length;
-  let stat;
-  if (tr) stat = training.step ? `Training ${L.name}: step ${training.step} of ${training.of}, epoch ${training.epoch}. <button id="stopTrain">Stop</button>`
-    : `Preparing to train ${L.name}: ${training.phase ?? "waiting"}…`;
-  else if (s) stat = `Held out: ${s.nTest ? `${pct(s.test)} right on ${s.nTest} posts, against ${pct(s.prior)} for always giving the most common answer` : "no held-out posts yet"}. Trained (${s.mode ?? "LoRA"}) on ${s.nTrain} in ${(s.ms / 1000).toFixed(0)} s. ${L.newSince} new since.`;
-  else stat = t.ok ? `${L.cases.length} labelled, ready to train.` : `${L.cases.length} labelled (${nTest} held out), ${t.why}.`;
-  $("panel").innerHTML = `<div class="stats muted">${stat}</div><div class="row">
+  const t = trainable(L), tr = training?.L === L;
+  $("panel").innerHTML = `<div class="stats muted">${esc(labelStatus(L))}${tr && training.step ? ' <button id="stopTrain">Stop</button>' : ""}</div><div class="row">
     <button id="trainNow" ${!t.ok || tr ? "disabled" : ""} title="t">Train now</button>
     <button id="nextUnsure" title="u">Least sure</button>
     <button id="editLabel">Edit</button>
-    <button id="exportLabel" title="The label, its labelled posts and its spike, as one file">Export</button>
+    <button id="starter" hidden>Starter</button>
+    <button id="exportLabel" title="The label, its answers and its spike, as one file">Export</button>
     <button id="exportCases" title="A dataset the spike creator page imports">Cases</button>
     <button id="deleteLabel">Delete</button></div>`;
+  newStarterFor(L).then((st) => { const b = $("starter"); if (b && st && active() === L) { b.hidden = false; b.title = starterTitle(st); } });
 }
 $("tabs").addEventListener("click", (e) => {
   const b = e.target.closest(".tab"); if (!b) return;
   if (b.id === "addLabel") return openLabelDlg(null);
-  if (b.dataset.id) { settings.active = b.dataset.id; saveSettings(); renderTabs(); refreshLab(); }
+  if (b.dataset.id) { settings.active = b.dataset.id; saveSettings(); renderTabs(); refreshAll(); }
 });
+// Import takes several files at once. A file for a label you have asks whether to merge the two or replace yours.
+const counted = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+function answersIn(cases) { const t = cases.filter(isTeacher).length; return counted(cases.length - t, "answer") + (t ? ` and ${counted(t, "starter answer")}` : ""); }
 $("tabs").addEventListener("change", async (e) => {
   if (e.target.id !== "importFile") return;
-  try { await importLabel(JSON.parse(await e.target.files[0].text())); } catch (err) { showErr(err); }
+  const files = [...e.target.files], notes = [];
+  e.target.value = "";
+  let last = null;
+  for (const f of files) {
+    try {
+      const j = JSON.parse(await f.text());
+      const r = await importLabel(j, (old, mergeable) => choose(
+        `You have a label ${old.name}, with ${answersIn(old.cases)}. ${f.name} holds ${answersIn(j.label?.cases ?? [])}. ` + (mergeable
+          ? "Merge adds the file's answers to yours: where you both answered a post, yours stays. Replace swaps your label for the file's."
+          : "They are different kinds of label, so the file can only replace yours."),
+        mergeable ? [["merge", "Merge", true], ["replace", "Replace"]] : [["replace", "Replace", true]]));
+      if (!r) continue;
+      last = r.L;
+      const m = r.merged;
+      notes.push(m ? `${r.L.name}: merged ${counted(m.own, "answer")} and ${counted(m.teacher, "starter answer")} from ${f.name}` +
+        (m.kept ? `; kept yours on ${counted(m.kept, "post")} you both answered` : "") + (m.skipped ? `; left out ${m.skipped} with options this label does not have` : "") + "."
+        : `${r.L.name}: imported ${answersIn(r.L.cases)} from ${f.name}.`);
+    } catch (err) { showErr(err); }
+  }
+  if (last) { settings.active = last.id; saveSettings(); renderTabs(); refreshAll(); wantScore(); }
+  const st = $("panel").querySelector(".stats");
+  if (st && notes.length) st.textContent = notes.join(" ");
 });
-$("panel").addEventListener("click", (e) => {
+$("panel").addEventListener("click", async (e) => {
   const L = active(), id = e.target.id;
   if (id === "trainNow") queueTrain(L);
   if (id === "stopTrain") stopFlag = true;
   if (id === "nextUnsure") jumpUnsure();
   if (id === "editLabel") openLabelDlg(L);
+  if (id === "starter") {
+    try {
+      const st = await newStarterFor(L);
+      if (st && await choose(`${starterTitle(st)}? Your answers stay. The starter's answers only train the label: your held-out answers still measure it, and your answer to one of its posts takes the place of the starter's.`) === "yes") {
+        const r = addStarter(L, await fetchStarter(st), st);
+        $("panel").querySelector(".stats").textContent = r.spike ? `Added ${r.n} starter answers and the starter's spike.`
+          : `Added ${r.n} starter answers. ${L.name}'s wording differs from the starter's, so the label retrains on them instead of taking its spike.`;
+      }
+    } catch (err) { showErr(err); }
+  }
   if (id === "exportLabel") exportLabel(L);
-  if (id === "exportCases") download(`${L.id}.dataset.json`, JSON.stringify({ decision: { id: L.id, description: L.name, questions: { [L.id]: qOf(L) } }, cases: L.cases }, null, 1));
-  if (id === "deleteLabel" && confirm(`Delete the label ${L.name}, its ${L.cases.length} labelled posts and its spike?`)) {
+  if (id === "exportCases") download(`${L.id}.dataset.json`, JSON.stringify({ decision: { id: L.id, description: L.name, questions: { [L.id]: qOf(L) } },
+    cases: L.cases.map((c) => (isTeacher(c) ? { ...c, source: "synthetic" } : c)) }, null, 1));   // the creator page's name for teacher answers
+  if (id === "deleteLabel" && confirm(`Delete the label ${L.name}, its ${yours(L).length} answers and its spike?`)) {
     labels.splice(labels.indexOf(L), 1); store.del(L.id); settings.active = labels[0]?.id; saveSettings(); renderTabs(); refreshAll();
   }
 });
-function refreshLab() { for (const u of order) renderLab(posts.get(u)); }
-function refreshAll() { for (const u of order) { const r = posts.get(u); renderChips(r); renderLab(r); } }
+function refreshAll() { for (const u of order) renderRow(posts.get(u)); }
 
 function setFocus(i, scroll = true) {
   if (i < 0 || i >= order.length) return;
-  posts.get(order[focusIdx])?.el.classList.remove("focus");
+  posts.get(order[focusIdx])?.el.classList.remove("focus");   // the row's key hints show on the focused post only
   focusIdx = i;
   const el = posts.get(order[i]).el;
   el.classList.add("focus");
@@ -624,7 +827,7 @@ function setFocus(i, scroll = true) {
 }
 function jumpUnsure() {
   const L = active(); if (!L) return;
-  const labelled = new Set(L.cases.map((c) => c.id));
+  const labelled = new Set(yours(L).map((c) => c.id));
   let best = -1, bestU = -1;
   for (let i = 0; i < order.length; i++) {
     const rec = posts.get(order[i]);
@@ -642,7 +845,13 @@ function advance() {
 $("feed").addEventListener("click", (e) => {
   const art = e.target.closest(".post"); if (!art) return;
   const i = order.indexOf(art.dataset.uri);
-  if (e.target.closest(".lab button")) { setFocus(i, false); setLabel(posts.get(art.dataset.uri), e.target.closest("button").dataset.o); return; }
+  const b = e.target.closest(".lab button"), rec = posts.get(art.dataset.uri);
+  if (b) {
+    setFocus(i, false);
+    if (b.dataset.more) { const k = `${rec.post.uri}|${b.dataset.more}`; more.has(k) ? more.delete(k) : more.add(k); renderRow(rec); }
+    else answer(byId(b.dataset.l), rec, b.dataset.o);
+    return;
+  }
   if (e.target.closest(".extra")) e.target.closest(".extra").classList.toggle("open");
   if (!e.target.closest("a")) setFocus(i, false);
 });
@@ -655,9 +864,9 @@ document.addEventListener("keydown", (e) => {
   else if (k === "t" && L && trainable(L).ok) queueTrain(L);
   else if (k === "[" || k === "]") {
     const i = labels.indexOf(L), j = (i + (k === "]" ? 1 : -1) + labels.length) % labels.length;
-    settings.active = labels[j].id; saveSettings(); renderTabs(); refreshLab();
+    settings.active = labels[j].id; saveSettings(); renderTabs(); refreshAll();
   } else if (L && rec && (k === "y" || k === "n") && L.type === "noul") { setLabel(rec, k === "y" ? "true" : "false"); advance(); }
-  else if (L && rec && /^[1-9]$/.test(k) && L.type === "choice") { const o = optNames(L)[+k - 1]; if (o) { setLabel(rec, o); advance(); } }
+  else if (L && rec && KEYS.includes(k) && L.type === "choice") { const o = optNames(L)[KEYS.indexOf(k)]; if (!o) return; setLabel(rec, o); if (!isMulti(L)) advance(); }
   else if (L && rec && k === "x") setLabel(rec, "");
   else if (k === "?") $("helpDlg").showModal();
   else return;
@@ -671,12 +880,13 @@ function openLabelDlg(L) {
   $("labelDlgTitle").textContent = L ? `Edit ${L.name}` : "New label";
   $("lName").value = L?.name ?? ""; $("lType").value = L?.type ?? "noul"; $("lInstr").value = L?.instructions ?? "";
   $("lYes").value = L?.type === "noul" ? L.criteria.true : ""; $("lNo").value = L?.type === "noul" ? L.criteria.false : "";
+  $("lMulti").checked = isMulti(L);
   $("lOpts").value = L?.type === "choice" ? Object.entries(L.criteria).map(([k, v]) => `${k}: ${v}`).join("\n") : "";
   $("lGate").innerHTML = `<option value="">nothing</option>` + labels.filter((x) => x.type === "noul" && x !== L).map((x) => `<option value="${esc(x.id)}" ${L?.gatedBy === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("");
   $("lType").disabled = !!L?.cases.length;   // the answers already given name these options
   $("lErr").textContent = ""; syncType(); $("labelDlg").showModal();
 }
-function syncType() { const ch = $("lType").value === "choice"; $("lOptsL").hidden = !ch; $("lYesL").hidden = ch; $("lNoL").hidden = ch; }
+function syncType() { const ch = $("lType").value === "choice"; $("lOptsL").hidden = !ch; $("lMultiL").hidden = !ch; $("lYesL").hidden = ch; $("lNoL").hidden = ch; }
 $("lType").onchange = syncType;
 $("labelForm").addEventListener("submit", (e) => {
   if (e.submitter?.value !== "ok") return;
@@ -689,19 +899,23 @@ $("labelForm").addEventListener("submit", (e) => {
       criteria = {};
       for (const line of $("lOpts").value.split("\n")) { const i = line.indexOf(":"); const k = (i > 0 ? line.slice(0, i) : line).trim().toLowerCase().replace(/[^\w-]/g, "_"); if (k) criteria[k] = (i > 0 ? line.slice(i + 1) : line).trim() || k; }
       if (Object.keys(criteria).length < 2) throw new Error("A choice needs at least two options.");
-      if (editing?.cases.length) { const used = new Set(editing.cases.map((c) => c.gold[editing.id])); const gone = [...used].filter((o) => !(o in criteria)); if (gone.length) throw new Error(`Posts are labelled ${gone.join(", ")}; keep those options.`); }
+      if (editing?.cases.length) {
+        const used = new Set(editing.cases.flatMap((c) => goldOf(editing, c))), gone = [...used].filter((o) => !(o in criteria));
+        if (gone.length) throw new Error(`Posts are answered ${gone.join(", ")}; keep those options.`);
+        if (!$("lMulti").checked && editing.cases.some((c) => goldOf(editing, c).length > 1)) throw new Error("Some posts have several options; keep \"more than one option\" ticked.");
+      }
     }
-    const gatedBy = $("lGate").value || undefined;
+    const gatedBy = $("lGate").value || undefined, multi = type === "choice" && $("lMulti").checked;
     if (editing) {
-      const changed = editing.instructions !== instructions || JSON.stringify(editing.criteria) !== JSON.stringify(criteria);
-      Object.assign(editing, { name, instructions, criteria, gatedBy });
+      const changed = editing.instructions !== instructions || JSON.stringify(editing.criteria) !== JSON.stringify(criteria) || isMulti(editing) !== multi;
+      Object.assign(editing, { name, instructions, criteria, gatedBy, multi });
       if (changed && editing.spike) { editing.newSince = Math.max(editing.newSince, settings.every); }   // the wording is part of the input: retrain
       store.put(editing);
       if (changed && trainable(editing).ok) queueTrain(editing);
     } else {
       let id = name.toLowerCase().replace(/[^\w]+/g, "_").replace(/^_|_$/g, "") || "label";
       while (byId(id)) id += "_";
-      const L = newLabel({ id, name, type, instructions, criteria, gatedBy });
+      const L = newLabel({ id, name, type, instructions, criteria, gatedBy, multi });
       labels.push(L); store.put(L); settings.active = id; saveSettings();
     }
     renderTabs(); refreshAll();
@@ -721,24 +935,65 @@ function spikeFrom(j) {
   if (!j.sm.head && j.sm.sharedHead !== HEAD_ID) { console.warn("spike needs head", j.sm.sharedHead, "; have", HEAD_ID); return null; }
   return { sm: j.sm, bytes: Uint8Array.from(atob(j.bin), (c) => c.charCodeAt(0)) };
 }
-async function importLabel(j) {
+// Adds a label from an exported file. When a label with its id is here already, choose(old, mergeable)
+// decides: "merge" blends the file into it (see mergeLabel), "replace" swaps it for the file's, anything
+// else keeps it as it is. Returns { L, merged } (merged: mergeLabel's counts), or null.
+async function importLabel(j, choose = async () => "replace") {
   if (j.format !== "sky-labeler-label" || !j.label?.id) throw new Error("That file is not a label exported from Sky Labeler.");
+  const old = byId(j.label.id);
+  const how = old ? await choose(old, old.type === j.label.type) : "replace";
+  if (how === "merge" && old.type === j.label.type) return { L: old, merged: mergeLabel(old, j) };
+  if (how !== "replace") return null;
   const L = { ...newLabel({}), ...j.label, spike: spikeFrom(j.spike) };
   if (j.spike && !L.spike) L.newSince = Math.max(L.newSince ?? 0, settings.every);
-  const old = byId(L.id);
-  if (old && !confirm(`Replace your label ${old.name} (${old.cases.length} labelled posts) with the imported one?`)) return;
+  L.nAdded ??= yours(L).length;
   L.pos = old?.pos ?? nextPos();
   if (old) labels.splice(labels.indexOf(old), 1, L); else labels.push(L);
   L.ver = (old?.ver ?? 0) + (L.ver ?? 0) + 1;
-  store.put(L); settings.active = L.id; saveSettings(); renderTabs(); refreshAll(); wantScore();
+  store.put(L);
+  return { L, merged: null };
+}
+// Blends label file j into label L, which keeps its wording. Your answers in L stay. The file's own answers
+// come in on posts L has no answer of yours for, taking the place of a starter's answer there, and keep their
+// held-out split; the file's starter answers come in only on posts L has no answer for at all. Answers with
+// options L does not have are left out. L keeps its spike, or takes the file's when it has none and the
+// wording is the same; when anything came in, it retrains. Returns { own, teacher, kept, skipped }.
+function mergeLabel(L, j) {
+  const S = j.label, fits = fitsOf(L), at = new Map(L.cases.map((c) => [c.id, c]));
+  const n = { own: 0, teacher: 0, kept: 0, skipped: 0 };
+  for (const c of S.cases ?? []) {
+    const g = c.gold?.[S.id], teacher = isTeacher(c), have = at.get(c.id);
+    if (!c.id || !c.state || !fits(g)) { n.skipped++; continue; }
+    if (have && (!isTeacher(have) || teacher)) { if (!teacher && !isTeacher(have)) n.kept++; continue; }
+    const x = { id: c.id, state: c.state, gold: { [L.id]: structuredClone(g) } };
+    if (teacher) x.source = "teacher";
+    else { if (c.split === "test") x.split = "test"; L.nAdded = (L.nAdded ?? 0) + 1; }
+    if (have) L.cases[L.cases.indexOf(have)] = x; else L.cases.push(x);
+    at.set(c.id, x);
+    n[teacher ? "teacher" : "own"]++;
+  }
+  if (!L.spike && sameWording(L, S)) { const sp = spikeFrom(j.spike); if (sp) { L.spike = sp; L.ver++; L.stats = S.stats ? { ...S.stats } : null; } }
+  if (n.own + n.teacher) L.newSince = Math.max((L.newSince ?? 0) + n.own, settings.every);
+  store.put(L);
+  if (n.own + n.teacher && trainable(L).ok) queueTrain(L);
+  return n;
+}
+// A question in a dialog: choose(text, [[value, text, primary]]) resolves to the value of the button pressed,
+// or null for Cancel. With no buttons given it offers OK ("yes").
+function choose(text, opts = [["yes", "OK", true]]) {
+  return new Promise((res) => {
+    $("askText").textContent = text;
+    $("askBtns").innerHTML = `<button value="no">Cancel</button>` + opts.map(([v, t, primary]) => `<button value="${esc(v)}"${primary ? ' class="primary"' : ""}>${esc(t)}</button>`).join("");
+    $("askDlg").onclose = () => { const v = $("askDlg").returnValue; res(v && v !== "no" ? v : null); };
+    $("askDlg").returnValue = ""; $("askDlg").showModal();
+  });
 }
 
 // ---------- settings dialog ----------
 $("helpBtn").onclick = () => $("helpDlg").showModal();
-$("setEvery").value = settings.every; $("setEpochs").value = settings.epochs; $("setOff").checked = settings.showOff; $("setUnsure").checked = settings.toUnsure;
+$("setEvery").value = settings.every; $("setEpochs").value = settings.epochs; $("setUnsure").checked = settings.toUnsure;
 $("setEvery").onchange = () => { settings.every = Math.max(4, +$("setEvery").value || 16); saveSettings(); };
 $("setEpochs").onchange = () => { settings.epochs = Math.max(1, +$("setEpochs").value || 10); saveSettings(); };
-$("setOff").onchange = () => { settings.showOff = $("setOff").checked; saveSettings(); for (const u of order) renderChips(posts.get(u)); };
 $("setUnsure").onchange = () => { settings.toUnsure = $("setUnsure").checked; saveSettings(); };
 $("setFast").checked = !!settings.fast;
 $("setFast").onchange = () => { settings.fast = $("setFast").checked; saveSettings(); };
@@ -748,13 +1003,15 @@ $("srcform").addEventListener("submit", (e) => { e.preventDefault(); setSource($
 (async () => {
   labels = (await store.all().catch(() => null)) ?? [];
   if (!labels.length) {
-    // starter spikes published next to this page, when there are any; otherwise the definitions alone
-    const starters = await fetch("sky-labeler/starters.json").then((r) => (r.ok ? r.json() : [])).catch(() => []);
+    // the starting labels, each with its starter when the starters can be fetched
     for (const t of TEMPLATES) labels.push(newLabel(t));
-    for (const f of starters) { try { const j = await fetch("sky-labeler/" + f).then((r) => r.json()); await importLabel(j); } catch (e) { console.warn("starter", f, e); } }
+    for (const s of await starters()) {
+      const L = byId(s.id);
+      if (L) await fetchStarter(s).then((j) => addStarter(L, j, s, { save: false })).catch((e) => console.warn("starter", s.id, e));
+    }
     for (const L of labels) store.put(L);
   }
-  for (const L of labels) { L.ver ??= 0; L.newSince ??= 0; L.nAdded ??= L.cases.length; }
+  for (const L of labels) { L.ver ??= 0; L.newSince ??= 0; L.nAdded ??= yours(L).length; upgrade(L); }
   labels.sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0));   // IndexedDB returns them by id
   if (!byId(settings.active)) settings.active = labels[0]?.id;
   renderTabs();
@@ -763,7 +1020,7 @@ $("srcform").addEventListener("submit", (e) => { e.preventDefault(); setSource($
   const s = P.get("feed") ?? settings.src ?? "";
   $("src").value = s;
   setSource(s);
-  window.__sky = { labels: () => labels, posts, order, get training() { return training; }, loadModel, queueTrain, setLabel, active };
+  window.__sky = { labels: () => labels, posts, order, get training() { return training; }, loadModel, queueTrain, setLabel, answer, active };
 })();
 </script>
 </body>
