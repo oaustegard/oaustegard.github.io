@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import math
 import random
 import re
@@ -30,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import build_index as bi  # noqa: E402
 
-MUNINN_DATA = Path("/home/user/experiments/muninn-search-ettin/data")
+MUNINN_DATA = Path(os.environ.get("MUNINN_QUERIES_DIR", "/home/user/experiments/muninn-search-ettin/data"))
 SEED = 20261207
 
 
@@ -159,7 +160,10 @@ def phrase_queries(docs, usable, n=30):
 
 
 def muninn_queries():
+    """The 300 muninn-search-ettin queries, or none where that checkout is absent (CI)."""
     out = []
+    if not MUNINN_DATA.is_dir():
+        return out
     for name in ("queries", "queries_hard"):
         for r in json.load(open(MUNINN_DATA / f"{name}.json")):
             out.append((name, r["query"], r["chunk_id"].split("#")[0]))

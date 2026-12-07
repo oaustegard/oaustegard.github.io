@@ -1,0 +1,90 @@
+# Nightly rebuild of the austegard.com search index (/search/): austegard.com, muninn.austegard.com and the
+# markdown of every public, non-fork oaustegard repo, encoded with the vendored Shimmer model
+# (scripts/site-search/). The index lives on the orphan branch site-search-data as one commit, replaced on
+# every run; search/ reads it from raw.githubusercontent.com.
+name: Build site-search index
+
+on:
+  schedule:
+    - cron: "41 4 * * *"   # daily 04:41 UTC
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/site-search/**
+      - data/tool-tags.json
+      - .github/workflows/build-site-search.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-site-search
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout the builder
+        uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            scripts/site-search
+            search
+            data
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install the builder's dependencies
+        run: pip install --quiet "model2vec[sparse]==0.12.1" beautifulsoup4 numpy scipy pyyaml
+
+      - name: Crawl the two sites and the public repos
+        run: >
+          python3 scripts/site-search/corpus.py --sites --github-api
+          --tokenizer scripts/site-search/model/tokenizer.json
+          --out build/corpus.jsonl.gz --stats-out build/corpus-stats.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the index
+        run: >
+          python3 scripts/site-search/build_index.py
+          --corpus build/corpus.jsonl.gz --docs build/docs.json --out build/index
+          --model scripts/site-search/model --runtime-model search/model
+          $( [ -f scripts/site-search/aliases.json ] && echo --aliases scripts/site-search/aliases.json )
+
+      - name: Score documents against the catalog labels
+        if: hashFiles('scripts/site-search/catalog.py', 'scripts/site-search/labels.yml') != ''
+        run: >
+          python3 scripts/site-search/catalog.py score
+          --labels scripts/site-search/labels.yml --tags data/tool-tags.json
+          --corpus build/corpus.jsonl.gz --docs build/docs.json
+          --model scripts/site-search/model --out build/index
+
+      - name: Gate - browser and Python rank identically
+        run: >
+          node scripts/site-search/tests/tokenizer_parity.mjs &&
+          node scripts/site-search/tests/ranking_parity.mjs
+          --index build/index --corpus build/corpus.jsonl.gz --docs build/docs.json
+
+      - name: Replace the index commit
+        run: |
+          cp build/corpus-stats.json build/index/ 2>/dev/null || true
+          cd build/index
+          git init -q -b site-search-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "site-search index $(python3 -c 'import json;m=json.load(open("manifest.json"));print(m.get("build"), m.get("nDocs"), "docs,", m.get("nChunks"), "chunks")')"
+          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git push -f "https://github.com/${GITHUB_REPOSITORY}.git" HEAD:site-search-data
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
