@@ -172,7 +172,8 @@ async function defaultLoader(url) {
  *
  * @param baseUrl  directory holding meta.json, vocab.txt, qweights.bin and charclass.json: a URL or a
  *                 string, default `./model/` next to this file.
- * @param options  { loader: async (URL) => ArrayBuffer | Uint8Array } supplies the bytes yourself.
+ * @param options  { loader: async (URL) => ArrayBuffer | Uint8Array } supplies the bytes yourself;
+ *                 { tokens: string[], queryWeights: Float64Array|Float32Array } override vocab.txt and qweights.bin.
  */
 export async function loadShimmer(baseUrl = new URL('./model/', import.meta.url), options = {}) {
   const loader = options.loader ?? defaultLoader;
@@ -184,22 +185,32 @@ export async function loadShimmer(baseUrl = new URL('./model/', import.meta.url)
 
   const meta = JSON.parse(decoder.decode(await get('meta.json')));
   if (meta.format !== 1) throw new Error(`shimmer: unsupported model format ${meta.format}`);
+  // options.tokens / options.queryWeights replace vocab.txt and qweights.bin: search.js passes the search
+  // index's own vocabulary and diag-derived weights, so the index and the runtime always agree.
   const [vocabBytes, weightBytes, classBytes] = await Promise.all([
-    get(meta.vocab.file),
-    get(meta.qweights.file),
+    options.tokens ? null : get(meta.vocab.file),
+    options.queryWeights ? null : get(meta.qweights.file),
     get(meta.charclass.file),
   ]);
 
-  const lines = decoder.decode(vocabBytes).split('\n');
-  if (lines[lines.length - 1] === '') lines.pop();
-  const tokens = lines;
-  if (tokens.length !== meta.vocab.size) {
-    throw new Error(`shimmer: vocab.txt has ${tokens.length} tokens, meta.json says ${meta.vocab.size}`);
+  let tokens = options.tokens;
+  if (!tokens) {
+    const lines = decoder.decode(vocabBytes).split('\n');
+    if (lines[lines.length - 1] === '') lines.pop();
+    tokens = lines;
+    if (tokens.length !== meta.vocab.size) {
+      throw new Error(`shimmer: vocab.txt has ${tokens.length} tokens, meta.json says ${meta.vocab.size}`);
+    }
   }
-  if (weightBytes.byteLength !== meta.qweights.bytes || meta.qweights.count !== tokens.length) {
-    throw new Error('shimmer: qweights.bin does not match meta.json');
+  let queryWeights = options.queryWeights;
+  if (!queryWeights) {
+    if (weightBytes.byteLength !== meta.qweights.bytes || meta.qweights.count !== tokens.length) {
+      throw new Error('shimmer: qweights.bin does not match meta.json');
+    }
+    queryWeights = decodeWeights(weightBytes, meta.qweights);
+  } else if (queryWeights.length !== tokens.length) {
+    throw new Error('shimmer: queryWeights and tokens differ in length');
   }
-  const queryWeights = decodeWeights(weightBytes, meta.qweights);
   const { normalize, preTokenize } = makeUnicode(JSON.parse(decoder.decode(classBytes)));
 
   const tk = meta.tokenizer;
