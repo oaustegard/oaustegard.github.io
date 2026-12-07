@@ -826,6 +826,18 @@ def pack(units: list[tuple[str, int]], limit: int, sep: str) -> list[tuple[str, 
     return out
 
 
+def split_word(word: str, cap: int, tok: Tok) -> list[tuple[str, int]]:
+    """Cut one whitespace-free run (a minified line, a long punctuation run) at token boundaries."""
+    enc = tok.t.encode(word, add_special_tokens=False)
+    out: list[tuple[str, int]] = []
+    for i in range(0, len(enc.offsets), cap):
+        start = enc.offsets[i][0]
+        end = enc.offsets[min(i + cap, len(enc.offsets)) - 1][1]
+        piece = word[start:end]
+        out.append((piece, tok.count(piece)))
+    return out
+
+
 def split_oversize(text: str, cap: int, tok: Tok) -> list[tuple[str, int]]:
     """Split one paragraph that alone exceeds the cap: by line (code) or sentence, then by word."""
     multiline = "\n" in text
@@ -839,7 +851,10 @@ def split_oversize(text: str, cap: int, tok: Tok) -> list[tuple[str, int]]:
             continue
         words = u.split()
         wc = tok.counts(words)
-        expanded.extend(pack(list(zip(words, wc)), cap, " "))
+        sized: list[tuple[str, int]] = []
+        for w, c in zip(words, wc):
+            sized.extend(split_word(w, cap, tok) if c > cap else [(w, c)])
+        expanded.extend(pack(sized, cap, " "))
     total = sum(n for _, n in expanded)
     k = max(1, math.ceil(total / cap))
     target = min(cap, math.ceil(total / k))
@@ -1397,8 +1412,10 @@ def crawl_repos(args: argparse.Namespace, fetcher: Fetcher) -> tuple[list[Doc], 
             stats["fatal"] = "repo listing failed"
             return [], stats
         for r in listing:
-            if r.get("fork") or r.get("private") or r["name"] in SKIP_REPOS:
-                stats["skipped"].append((r["name"], "fork" if r.get("fork") else "private" if r.get("private") else "site"))
+            if r.get("fork") or r.get("private") or r["name"] in SKIP_REPOS or r.get("size") == 0:
+                why = ("fork" if r.get("fork") else "private" if r.get("private")
+                       else "site" if r["name"] in SKIP_REPOS else "empty")
+                stats["skipped"].append((r["name"], why))
                 continue
             meta[r["name"]] = repo_record(r)
         base = Path(args.clone_dir) if args.clone_dir else Path(tempfile.mkdtemp(prefix="site-search-repos-"))
