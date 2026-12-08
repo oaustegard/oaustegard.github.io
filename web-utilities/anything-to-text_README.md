@@ -116,6 +116,14 @@ first place.
   language, for translation, and for Auto-detect on tiny, base and small. Downloads: tiny
   25–28 MB, base 47–55 MB, small 171–183 MB, large-v3-turbo 412–493 MB. The original ONNX
   models stay in the menu and take over if a pack fails to load.
+- **Cohere Transcribe 2 Nano** (WebGPU only, ~216 MB, Apache-2.0, by Cohere and Cohere Labs): a
+  second packed engine ([cohere-transcribe-pack](https://austegard.com/experiments/cohere-transcribe-pack/web/))
+  with word timestamps in 14 languages (ar de el en es fr it ja ko nl pl pt vi zh). It uses the
+  Language select; a language it does not support (such as Russian or Hindi) falls back to
+  Auto-detect, with a note under the model. It cannot translate, so Translate is disabled while
+  it is selected. One 4-bit pack serves all 14 languages, so the Build choice does not apply.
+  Segments, SRT, Edit and Compare work as for Whisper.
+  `?cohereworker=` and `?coherebase=` point the worker and pack at local copies, for tests.
 - Audio is decoded to 16 kHz mono in-page (native Web Audio for audio; `ffmpeg.wasm`
   loaded lazily for video / unsupported containers).
 - **Voice-activity detection** segments speech into ≤30 s bundles, dropping silence,
@@ -200,7 +208,7 @@ their default.
 | `cols` | Columns | `auto`, `1`, `2`, `3` |
 | `order` | PDF text order | `geometric`, `pdf` |
 | `layers` | PDF layers | `flat`, `separate` |
-| `asr`, `asr2` | Whisper model, Compare with | `turbo`, `small`, `base`, `tiny` (packed, WebGPU) or `onnx-turbo`, `onnx-small`, `onnx-base`, `onnx-tiny`; a packed name opened without WebGPU uses the ONNX model of that size |
+| `asr`, `asr2` | Whisper model, Compare with | `turbo`, `small`, `base`, `tiny`, `cohere` (packed, WebGPU) or `onnx-turbo`, `onnx-small`, `onnx-base`, `onnx-tiny`; a packed name opened without WebGPU uses the ONNX model of that size |
 | `build` | Build of a packed model | `en` (English-optimized), `all` (all languages) |
 | `lang` | Language | `auto`, or a code such as `de` |
 | `task` | Task | `transcribe`, `translate` |
