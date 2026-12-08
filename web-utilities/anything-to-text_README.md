@@ -119,9 +119,10 @@ first place.
 - **Cohere Transcribe 2 Nano** (WebGPU only, ~216 MB, Apache-2.0, by Cohere and Cohere Labs): a
   second packed engine ([cohere-transcribe-pack](https://austegard.com/experiments/cohere-transcribe-pack/web/))
   with word timestamps in 14 languages (ar de el en es fr it ja ko nl pl pt vi zh). It uses the
-  Language select; a language it does not support (such as Russian or Hindi) falls back to
-  Auto-detect, with a note under the model. It cannot translate, so Translate is disabled while
-  it is selected. One 4-bit pack serves all 14 languages, so the Build choice does not apply.
+  Language menu; a language it does not support (such as Russian or Hindi) falls back to
+  Auto-detect, with a note under the Model menu. It cannot translate, so Translate is disabled while
+  it is selected. One 4-bit pack serves all 14 languages, so the Build menu is hidden while it is selected.
+  Without WebGPU it is not offered; if its pack fails to load, Whisper base (ONNX) takes over.
   Segments, SRT, Edit and Compare work as for Whisper.
   `?cohereworker=` and `?coherebase=` point the worker and pack at local copies, for tests.
 - Audio is decoded to 16 kHz mono in-page (native Web Audio for audio; `ffmpeg.wasm`
@@ -130,7 +131,7 @@ first place.
   so each model call is one full-context window — less compute, cleaner boundaries.
 - Live partial text streams as it decodes; the transcript is **editable inline**, and
   every segment has a **play button** that checks that span against the audio.
-- Language can be auto-detected or pinned; **Translate → EN** is available.
+- Language can be auto-detected or pinned; **Translate → EN** is available with Whisper.
 - **Exports**: copy, `.txt`, and `.srt` (segment ends normalized to the displayed spans).
 - **Edit existing** tab: load a prior recording plus its `.srt`/`.txt`, correct the
   text against per-segment playback, and re-download — no re-transcription needed.
@@ -208,8 +209,8 @@ their default.
 | `cols` | Columns | `auto`, `1`, `2`, `3` |
 | `order` | PDF text order | `geometric`, `pdf` |
 | `layers` | PDF layers | `flat`, `separate` |
-| `asr`, `asr2` | Whisper model, Compare with | `turbo`, `small`, `base`, `tiny`, `cohere` (packed, WebGPU) or `onnx-turbo`, `onnx-small`, `onnx-base`, `onnx-tiny`; a packed name opened without WebGPU uses the ONNX model of that size |
-| `build` | Build of a packed model | `en` (English-optimized), `all` (all languages) |
+| `asr`, `asr2` | Model, Compare with | `turbo`, `small`, `base`, `tiny`, `cohere` (packed, WebGPU) or `onnx-turbo`, `onnx-small`, `onnx-base`, `onnx-tiny`; a packed Whisper name opened without WebGPU uses the ONNX model of that size; `cohere` without WebGPU opens the default model |
+| `build` | Build of a packed Whisper model | `en` (English-optimized), `all` (all languages) |
 | `lang` | Language | `auto`, or a code such as `de` |
 | `task` | Task | `transcribe`, `translate` |
 | `tab` | Transcribe or Edit existing tab | (none), `edit` |
