@@ -19,8 +19,9 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   BM25, SparseUp or both), and shows the SparseUp terms it matched, in italics when they are not query words.
 - **Hybrid.** The checkbox (or `?hybrid=1`) downloads the SparseUp model (151 MB, int8, from
   `model-packs.austegard.workers.dev`, kept in Cache Storage) and runs it on the GPU, so the query is expanded
-  too, not only the posts: "machine learning hype" also matches "ml", "training" and "intelligence". That
-  ranking replaces the term ranking. It needs WebGPU; without it the checkbox is disabled.
+  too, not only the posts: "machine learning hype" also matches "ml", "training" and "intelligence". Results
+  are then ranked by that score alone, so a post can be found by meaning when it shares no word with the query;
+  the badge still says whether BM25 found the post too. It needs WebGPU; without it the checkbox is disabled.
 - **Timeline.** Bars count the matching posts per month, coloured by source (Twitter, Mastodon, Bluesky). Drag
   across them or move the two handles to keep only a date range; drag inside the range, or use ←/→ (Shift: a
   year), to slide it, ▶ play sweeps it to the end, and "clear dates" (or a double-click) undoes it.

@@ -3,13 +3,13 @@
 // BM25 answers at once from a snapshot (post-search.bin on the bsky-post-search-data branch, rebuilt daily by
 // scripts/post-search/build.py). Hybrid is opt-in: it loads SparseUp v2 (151 MB, WebGPU, cached after the first
 // time), encodes the query into weighted vocabulary terms, scores them against the documents' SparseUp vectors
-// from the snapshot, and fuses that ranking with BM25 by reciprocal rank. Posts newer than the snapshot come
+// from the snapshot, and ranks by that score alone. Posts newer than the snapshot come
 // straight from the PDS; they get BM25 at once and SparseUp vectors once the model is loaded.
 
 import { Timeline } from "./timeline.js";
 import { Topics, denseRows } from "./topics.js";
 
-const BUILD = "2026-11-30-15";
+const BUILD = "2026-12-11-1";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -681,14 +681,23 @@ async function search({ typing = false } = {}) {
     info.encodeMs = performance.now() - te;
     if (my !== seq) return;
   } else if (sparse && vocab && pq.raw.length) second = termScores(pq.raw);
-  if (second) {
+  if (second && hybrid) {
+    // The encoder's ranking alone. Fused with BM25 by reciprocal rank, a post that shares no word with the query
+    // drops out: every post both rankings list outscores one that only the encoder lists.
+    const spRank = rank(second.sc, keep);
+    const noVec = (d) => d >= idx.nSnap && !sparse.extra.has(d);   // newer than the snapshot, not encoded yet
+    const inBm = new Set(bmRank.slice(0, ARM_DEPTH)), inSp = new Set(spRank);
+    order = spRank.length ? [...spRank, ...bmRank.filter(noVec)] : bmRank;
+    info = { ...info, arm: `SparseUp (query encoded on the GPU in ${info.encodeMs.toFixed(0)} ms)`, qv: second.qv, inBm, inSp, hybrid };
+    if (spRank.length) info.partial = false;
+  } else if (second) {
     const spRank = rank(second.sc, keep).slice(0, ARM_DEPTH);
     const fused = new Map();
     bmRank.slice(0, ARM_DEPTH).forEach((d, r) => fused.set(d, (fused.get(d) ?? 0) + 1 / (RRF_K + r + 1)));
     spRank.forEach((d, r) => fused.set(d, (fused.get(d) ?? 0) + 1 / (RRF_K + r + 1)));
     const inBm = new Set(bmRank.slice(0, ARM_DEPTH)), inSp = new Set(spRank);
     order = [...fused.keys()].sort((a, b) => fused.get(b) - fused.get(a));
-    info = { ...info, arm: hybrid ? `hybrid (query encoded on the GPU in ${info.encodeMs.toFixed(0)} ms)` : "BM25 · text + SparseUp terms", qv: second.qv, inBm, inSp, hybrid };
+    info = { ...info, arm: "BM25 · text + SparseUp terms", qv: second.qv, inBm, inSp, hybrid };
     if (partial && order.length > bmRank.length) info.partial = false;
   }
   if (my !== seq) return;
