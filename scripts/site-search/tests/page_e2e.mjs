@@ -157,6 +157,26 @@ try {
   check(before === 20, 'unfiltered query shows 20');
   await srcBtn.click();
 
+  // 4b. GitHub repos drill down to one repo; a folder README of the site repo is found
+  await type(page, 'Bluesky list-check');
+  const ghBtn = page.locator('#facets .fgroup[aria-label="Source"] button', { hasText: 'GitHub repos' });
+  await ghBtn.click();
+  await page.waitForFunction(() => [...document.querySelectorAll('#facets .fgroup[aria-label="Source"] button')].some((b) => b.textContent.startsWith('└ ')));
+  r = await rows(page);
+  check(r.length > 0 && r.every((x) => x.badge.startsWith('GitHub · ')), `source=repo shows GitHub results only (${r.length})`);
+  check(r.some((x) => x.href.includes('/oaustegard.github.io/blob/main/bsky/list-check/README.md')), 'source=repo finds bsky/list-check/README.md');
+  const repoBtn = page.locator('#facets .fgroup[aria-label="Source"] button', { hasText: '└ ' }).first();
+  const repoName = (await repoBtn.evaluate((b) => b.firstChild.textContent)).replace(/^└ /, '');
+  await repoBtn.click();
+  await page.waitForFunction((n) => new URL(location.href).searchParams.get('repo') === n
+    && [...document.querySelectorAll('#results .res .badge')].every((b) => b.textContent === `GitHub · ${n}`), repoName);
+  check((await rows(page)).length > 0, `repo drill-down narrows to ${repoName}, in the URL`);
+  await page.locator('#results .res button.badge').first().click(); // the pressed badge clears the repo again
+  await page.waitForFunction(() => !new URL(location.href).searchParams.get('repo'));
+  check(new URL(page.url()).searchParams.get('source') === 'repo', 'clicking the pressed repo badge clears the repo, keeps GitHub');
+  await ghBtn.click();
+  await page.waitForFunction(() => !new URL(location.href).searchParams.get('source'));
+
   // 5. keyboard
   await page.focus('#q');
   await page.keyboard.press('ArrowDown');

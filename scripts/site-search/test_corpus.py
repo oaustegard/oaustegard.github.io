@@ -241,6 +241,9 @@ class RepoTests(unittest.TestCase):
 
             def fake_clone(name: str, root: Path):
                 cloned.append(name)
+                if name == "oaustegard.github.io":  # the site repo: folder READMEs kept, tool-page READMEs left out
+                    return self.make_repo(root, name, {"bsky/list-check/README.md": "# List check\n\n" + words(20, "l"),
+                                                       "bsky/tool_README.md": "# Tool\n\n" + words(20, "t")})
                 return self.make_repo(root, name, {"README.md": "# Keep\n\n" + words(20), "SKILL.md": "# S\n\n" + words(20, "s")})
 
             old = (corpus.github_list_repos, corpus.clone_sparse_md)
@@ -251,14 +254,16 @@ class RepoTests(unittest.TestCase):
                 docs, stats = corpus.crawl_repos(args, corpus.Fetcher())
             finally:
                 corpus.github_list_repos, corpus.clone_sparse_md = old
-        self.assertEqual(cloned, ["keep"])
+        self.assertEqual(sorted(cloned), ["keep", "oaustegard.github.io"])
         self.assertEqual(sorted(d.url for d in docs), [
             "https://github.com/oaustegard/keep/blob/trunk/README.md",
-            "https://github.com/oaustegard/keep/blob/trunk/SKILL.md"])
+            "https://github.com/oaustegard/keep/blob/trunk/SKILL.md",
+            "https://github.com/oaustegard/oaustegard.github.io/blob/HEAD/bsky/list-check/README.md"])
         self.assertEqual({d.kind for d in docs}, {"readme", "skill"})
-        self.assertEqual(docs[0].extra["repo"]["topics"], ["t"])
-        self.assertEqual(sorted(n for n, _ in stats["skipped"]), ["forked", "muninn.austegard.com",
-                                                                  "oaustegard.github.io", "secret"])
+        keep = next(d for d in docs if d.section == "keep")
+        self.assertEqual(keep.extra["repo"]["topics"], ["t"])
+        self.assertEqual(stats["skipped_files"]["oaustegard.github.io"]["skip_name"], 1)
+        self.assertEqual(sorted(n for n, _ in stats["skipped"]), ["forked", "muninn.austegard.com", "secret"])
 
     def test_github_listing_paginates(self) -> None:
         pages = {1: [{"name": f"r{i}"} for i in range(100)], 2: [{"name": "last"}]}

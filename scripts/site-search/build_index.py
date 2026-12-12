@@ -10,7 +10,8 @@ re-chunked) and writes exactly the files of section 1.3, all little-endian:
   manifest.json     build, counts, impact scale, floor, diag scale, qwCut, model parameters, aliases, sources, kinds
   vocab.txt         one token per line, id = line number
   diag.u8           one byte per token: round(diag / diagMax * 255); query weight = (b/255*diagMax)^normCoefficient
-  docs.bin   gzip   u32 docStart[nDocs+1], u16 docFile[nDocs], u8 source[nDocs], u8 kind[nDocs]
+  docs.bin   gzip   u32 docStart[nDocs+1], u16 docFile[nDocs], u8 source[nDocs], u8 kind[nDocs],
+                    u16 section[nDocs] (index into manifest.sections; the repo name for repo documents)
   p/XXXX.bin gzip   postings of the tokens with tokenId % nShards == XXXX (hex)
   d/NNNN.json       whole documents until ~16 chunks: [{u, t, src, kind, sec, date, chunks:[null | {a, h, x}]}]
 
@@ -279,6 +280,9 @@ def main(argv=None):
         chunk_start.append(chunk_start[-1] + 1 + len(d["chunks"]))
     sources = sorted({d["source"] for d in docs})
     kinds = sorted({d["kind"] for d in docs})
+    sections = sorted({d["section"] or "" for d in docs})
+    if len(sections) > 65535:
+        raise SystemExit(f"{len(sections)} sections do not fit the u16 section table")
     doc_file = []
     files, cur, cur_chunks = [], [], 0
     for i, d in enumerate(docs):
@@ -320,6 +324,7 @@ def main(argv=None):
         + np.array(doc_file, "<u2").tobytes()
         + np.array([sources.index(d["source"]) for d in docs], "u1").tobytes()
         + np.array([kinds.index(d["kind"]) for d in docs], "u1").tobytes()
+        + np.array([sections.index(d["section"] or "") for d in docs], "<u2").tobytes()
     )
     (out / "docs.bin").write_bytes(gz(docs_bin))
     (out / "vocab.txt").write_text("\n".join(model.tokens) + "\n", encoding="utf-8")
@@ -349,6 +354,7 @@ def main(argv=None):
         "aliases": aliases,
         "sources": sources,
         "kinds": kinds,
+        "sections": sections,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
     print(f"wrote {out}", file=sys.stderr)

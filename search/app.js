@@ -3,9 +3,10 @@
 
 import { createSearch } from './search.js';
 
-const BUILD = '2026-12-07-2';
+const BUILD = '2026-12-12-1';
 const DEFAULT_INDEX = 'https://raw.githubusercontent.com/oaustegard/oaustegard.github.io/site-search-data/';
 const PAGE = 20;
+const REPO_TOP = 10; // repos listed under "GitHub repos" before the "more" button
 const PAUSE_MS = 150;
 
 // Score multipliers by document kind. Repo markdown (changelogs, templates, reference files: kind "doc") and the
@@ -42,8 +43,11 @@ const S = {
   source: params.get('source') || '',
   kind: params.get('kind') || '',
   label: params.get('label') || '',
+  repo: params.get('repo') || '', // a repo name: GitHub documents of that repo only (implies source=repo)
   shown: PAGE,
 };
+if (S.repo) S.source = 'repo';
+let allRepos = false; // the repo drill-down lists every repo, not only the top REPO_TOP
 let cs = null; // search handle
 let cat = null; // catalog: { labels, byId, tree, docLabels, labelDocs, docSets }
 let seq = 0;
@@ -59,6 +63,7 @@ function syncUrl() {
   if (S.source) p.set('source', S.source);
   if (S.kind) p.set('kind', S.kind);
   if (S.label) p.set('label', S.label);
+  if (S.repo) p.set('repo', S.repo);
   if (params.get('index')) p.set('index', params.get('index'));
   const qs = p.toString();
   history.replaceState(null, '', qs ? `?${qs}` : location.pathname);
@@ -122,28 +127,42 @@ async function loadCatalog(nDocs) {
 // ---- facets -----------------------------------------------------------------------------------------------
 
 const passes = (d, f, meta) =>
-  (!f.source || meta.sourceOf(d) === f.source) && (!f.kind || meta.kindOf(d) === f.kind) && (!f.label || !!cat?.docSets[d].has(cat.byId.get(f.label)?.i));
+  (!f.source || meta.sourceOf(d) === f.source) && (!f.kind || meta.kindOf(d) === f.kind) && (!f.label || !!cat?.docSets[d].has(cat.byId.get(f.label)?.i))
+  && (!f.repo || meta.repoOf(d) === f.repo);
 
-function makeMeta(m, docSource, docKind) {
-  return { sourceOf: (d) => m.sources[docSource[d]], kindOf: (d) => m.kinds[docKind[d]] };
+function makeMeta(m, corpus) {
+  const { docSource, docKind, docSection } = corpus;
+  const sectionOf = docSection ? (d) => m.sections[docSection[d]] : () => null;
+  return {
+    sourceOf: (d) => m.sources[docSource[d]],
+    kindOf: (d) => m.kinds[docKind[d]],
+    // the repo of a GitHub document; null elsewhere and on an index without the section table
+    repoOf: (d) => (m.sources[docSource[d]] === 'repo' ? sectionOf(d) : null),
+    hasRepos: !!docSection,
+  };
 }
 
-/** Counts for the three facet groups over a list of doc ids, each group counted under the other two filters. */
+/** Counts for the facet groups over a list of doc ids, each group counted under the other filters.
+ *  The repo drill-down is part of Source: source counts ignore it, every other group respects it. */
 function countFacets(ids, meta) {
   const src = new Map();
   const kind = new Map();
   const lab = new Map();
+  const repo = new Map();
   for (const d of ids) {
     const s = meta.sourceOf(d);
     const k = meta.kindOf(d);
+    const r = meta.repoOf(d);
     const okS = !S.source || s === S.source;
+    const okR = !S.repo || r === S.repo;
     const okK = !S.kind || k === S.kind;
     const okL = !S.label || !!cat?.docSets[d].has(cat.byId.get(S.label)?.i);
     if (okK && okL) src.set(s, (src.get(s) ?? 0) + 1);
-    if (okS && okL) kind.set(k, (kind.get(k) ?? 0) + 1);
-    if (okS && okK && cat) for (const l of cat.docSets[d]) lab.set(l, (lab.get(l) ?? 0) + 1);
+    if (r && okK && okL) repo.set(r, (repo.get(r) ?? 0) + 1);
+    if (okS && okR && okL) kind.set(k, (kind.get(k) ?? 0) + 1);
+    if (okS && okR && okK && cat) for (const l of cat.docSets[d]) lab.set(l, (lab.get(l) ?? 0) + 1);
   }
-  return { src, kind, lab };
+  return { src, kind, lab, repo };
 }
 
 function facetButton(text, n, pressed, onclick) {
@@ -152,6 +171,9 @@ function facetButton(text, n, pressed, onclick) {
 
 function toggle(key, value) {
   S[key] = S[key] === value ? '' : value;
+  if (key === 'source' && S.source !== 'repo') S.repo = '';
+  if (key === 'repo' && S.repo) S.source = 'repo';
+  if (key === 'source' || key === 'repo') allRepos = false;
   S.shown = PAGE;
   refresh(true);
 }
@@ -168,7 +190,20 @@ function renderFacets(counts, meta) {
     if (selected && !map.has(selected)) a.push([selected, 0]);
     return a;
   };
-  group('Source', entries(counts.src, S.source).map(([s, n]) => facetButton(sourceName(s), n, S.source === s, () => toggle('source', s))));
+  const srcItems = [];
+  for (const [s, n] of entries(counts.src, S.source)) {
+    srcItems.push(facetButton(sourceName(s), n, S.source === s, () => toggle('source', s)));
+    // drill-down: with GitHub repos selected, its repos follow it, like a topic's subtopics
+    if (s !== 'repo' || S.source !== 'repo' || !meta.hasRepos) continue;
+    const repos = entries(counts.repo, S.repo);
+    const shown = allRepos ? repos : repos.filter(([r], i) => i < REPO_TOP || r === S.repo);
+    for (const [r, k] of shown) srcItems.push(facetButton(`└ ${r}`, k, S.repo === r, () => toggle('repo', r)));
+    if (shown.length < repos.length) {
+      srcItems.push(el('li', null, el('button', { type: 'button', class: 'more-repos', onclick: () => { allRepos = true; renderFacets(counts, meta); } },
+        `└ ${repos.length - shown.length} more repos`)));
+    }
+  }
+  group('Source', srcItems);
   group('Kind', entries(counts.kind, S.kind).map(([k, n]) => facetButton(k, n, S.kind === k, () => toggle('kind', k))));
   if (cat && S.q) {
     const sel = S.label ? cat.byId.get(S.label) : null;
@@ -183,7 +218,7 @@ function renderFacets(counts, meta) {
       .map(([l, n]) => facetButton(l.parent != null ? `└ ${l.name}` : l.name, n, S.label === l.id, () => toggle('label', l.id)));
     group('Topic', items);
   }
-  const active = [S.source && sourceName(S.source), S.kind, S.label && cat?.byId.get(S.label)?.name].filter(Boolean);
+  const active = [S.repo || (S.source && sourceName(S.source)), S.kind, S.label && cat?.byId.get(S.label)?.name].filter(Boolean);
   $('facet-sum').textContent = active.length ? `(${active.join(', ')})` : '';
 }
 
@@ -210,7 +245,10 @@ function highlight(text, detail) {
 }
 
 function badges(r) {
-  const src = r.source === 'repo' ? el('span', { class: 'badge src-repo', title: 'GitHub repository', text: `GitHub · ${r.section || 'repo'}` })
+  const src = r.source === 'repo'
+    ? (r.section && cs?.corpus?.docSection
+      ? el('button', { type: 'button', class: 'badge src-repo', title: `Show only GitHub results from ${r.section}`, 'aria-pressed': String(S.repo === r.section), onclick: () => toggle('repo', r.section), text: `GitHub · ${r.section}` })
+      : el('span', { class: 'badge src-repo', title: 'GitHub repository', text: `GitHub · ${r.section || 'repo'}` }))
     : el('span', { class: `badge src-${r.source === 'muninn' ? 'muninn' : 'site'}`, text: sourceName(r.source) });
   return [src, el('span', { text: r.kind }), r.date ? el('time', { datetime: String(r.date).slice(0, 10), text: String(r.date).slice(0, 10) }) : null];
 }
@@ -279,7 +317,7 @@ function setHead(title, count, extra) {
 }
 
 async function runQuery(my) {
-  const meta = makeMeta(cs.manifest, cs.corpus.docSource, cs.corpus.docKind);
+  const meta = makeMeta(cs.manifest, cs.corpus);
   let counts = null;
   let total = 0;
   const before = cs.stats.bytes;
@@ -296,21 +334,21 @@ async function runQuery(my) {
   });
   if (my !== seq) return;
   const ms = Math.round(performance.now() - t);
-  renderFacets(counts ?? { src: new Map(), kind: new Map(), lab: new Map() }, meta);
+  renderFacets(counts ?? { src: new Map(), kind: new Map(), lab: new Map(), repo: new Map() }, meta);
   $('catalog').replaceChildren();
   setHead(total ? `${total} ${total === 1 ? 'document' : 'documents'}` : 'No documents', `${ms} ms`);
   renderRows(rows, total);
   status(total ? '' : 'Nothing matches those words. Try fewer, or different ones.');
-  log('query', { len: S.q.length, ms, bytes: cs.stats.bytes - before, results: total, filters: [S.source, S.kind, S.label].filter(Boolean).length });
+  log('query', { len: S.q.length, ms, bytes: cs.stats.bytes - before, results: total, filters: [S.source, S.repo, S.kind, S.label].filter(Boolean).length });
 }
 
 async function runCatalog(my) {
-  const meta = makeMeta(cs.manifest, cs.corpus.docSource, cs.corpus.docKind);
+  const meta = makeMeta(cs.manifest, cs.corpus);
   const n = cs.corpus.nDocs;
   const all = Array.from({ length: n }, (_, d) => d);
   const counts = countFacets(all, meta);
   renderFacets(counts, meta);
-  const ok = (d) => (!S.source || meta.sourceOf(d) === S.source) && (!S.kind || meta.kindOf(d) === S.kind);
+  const ok = (d) => (!S.source || meta.sourceOf(d) === S.source) && (!S.kind || meta.kindOf(d) === S.kind) && (!S.repo || meta.repoOf(d) === S.repo);
   const catEl = $('catalog');
   if (!cat) {
     catEl.replaceChildren();
@@ -390,7 +428,7 @@ function wire() {
   $('more').addEventListener('click', () => { focusAfter = S.shown; S.shown += PAGE; refresh(true); });
   const fb = $('facets-box');
   const mq = matchMedia('(min-width: 900px)');
-  const setOpen = () => { fb.open = mq.matches || !!(S.source || S.kind || S.label); };
+  const setOpen = () => { fb.open = mq.matches || !!(S.source || S.kind || S.label || S.repo); };
   setOpen();
   mq.addEventListener?.('change', () => { if (mq.matches) fb.open = true; });
   fb.addEventListener('toggle', () => { if (mq.matches && !fb.open) fb.open = true; });
@@ -439,6 +477,7 @@ async function boot() {
     log('load:index', { ms: Math.round(performance.now() - t0), bytes: cs.stats.bytes, docs: cs.manifest.nDocs, chunks: cs.manifest.nChunks });
     await loadCatalog(cs.manifest.nDocs);
     if (!cat) S.label = '';
+    if (!cs.corpus.docSection) S.repo = '';
     readyDone = true;
     status('');
     await refresh(true);

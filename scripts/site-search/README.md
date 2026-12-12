@@ -24,12 +24,14 @@ Pick any; each one adds its documents to the same output.
 | `--austegard` | austegard.com: every HTML page in `/sitemap.xml` except the 404 page, `_`-prefixed templates, `noindex` pages and meta-refresh stubs. Metadata from `/data/tools.json` (title, blurb, district, kind, added) joined by path; the paired `<name>_README.md` is appended to a tool page. |
 | `--muninn` | muninn.austegard.com: pages linked from `/blog/`, `/perch/`, `/scratch/`, `/references/`, plus `/resume.html` and any page an austegard.com stub moved there. Article text only; date from `article:published_time`, a `<time>` element or the URL. |
 | `--sites` | both of the above |
-| `--github-api` | repos, as CI runs it: `GET /users/oaustegard/repos?type=owner&per_page=100` with `GITHUB_TOKEN`, keep `fork == false` and `private == false`, drop `oaustegard.github.io` and `muninn.austegard.com`, clone each `--depth 1 --filter=blob:none --no-checkout`, `sparse-checkout set --no-cone '*.md'`, checkout. Four clones at a time. |
+| `--github-api` | repos, as CI runs it: `GET /users/oaustegard/repos?type=owner&per_page=100` with `GITHUB_TOKEN`, keep `fork == false` and `private == false`, drop `muninn.austegard.com` (crawled as a site), clone each `--depth 1 --filter=blob:none --no-checkout`, `sparse-checkout set --no-cone '*.md'`, checkout. Four clones at a time. |
 | `--repos-dir DIR` | repos from clones already in `DIR/<name>/` (for environments that cannot call the GitHub API, such as a sandboxed agent session). Metadata from `--repo-meta FILE`, default `DIR/repo-meta.json`: a JSON list or dict of API-style repo objects, or a repo-index table whose F and P columns mark forks and private repos. A directory with no entry is skipped, so a private repo never slips in. |
 
 Markdown rules (both repo modes): `*.md` under 200 KB, no path with a directory named `data`, `results`,
 `cache`, `vendor`, `node_modules`, `third_party`, `fixtures` or `.github`, shallowest 1,500 files per repo,
-and `LICENSE`, `LICENCE`, `CODE_OF_CONDUCT` files are left out.
+and `LICENSE`, `LICENCE`, `CODE_OF_CONDUCT` files are left out. In `oaustegard.github.io` the `<page>_README.md`
+files are left out too, since `--austegard` appends each to its tool page; its folder READMEs
+(`bsky/list-check/README.md`) are served by no page and are indexed only here.
 
 ## CI
 

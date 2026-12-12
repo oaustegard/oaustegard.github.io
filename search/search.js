@@ -166,11 +166,18 @@ export function createSearch(indexBaseUrl, options = {}) {
     off += 2 * n;
     const docSource = docs.subarray(off, off + n);
     const docKind = docs.subarray(off + n, off + 2 * n);
+    off += 2 * n;
+    // u16 section of each document (manifest.sections), absent from indexes built before 2026-12-12
+    let docSection = null;
+    if (Array.isArray(manifest.sections) && docs.byteLength >= off + 2 * n) {
+      docSection = new Uint16Array(n);
+      for (let i = 0; i < n; i++) docSection[i] = view.getUint16(off + 2 * i, true);
+    }
     const firstDocOfFile = new Int32Array(manifest.nDocFiles).fill(-1);
     for (let i = n - 1; i >= 0; i--) firstDocOfFile[docFile[i]] = i;
 
     state = {
-      manifest, tokens, qw, shimmer, docStart, docFile, docSource, docKind, firstDocOfFile,
+      manifest, tokens, qw, shimmer, docStart, docFile, docSource, docKind, docSection, firstDocOfFile,
       aliases: compileAliases(manifest.aliases ?? []),
       coefScale: manifest.impactMax / 255,
     };
@@ -481,7 +488,7 @@ export function createSearch(indexBaseUrl, options = {}) {
   return {
     search,
     docs,
-    get corpus() { return state && { nDocs: state.manifest.nDocs, docSource: state.docSource, docKind: state.docKind }; },
+    get corpus() { return state && { nDocs: state.manifest.nDocs, docSource: state.docSource, docKind: state.docKind, docSection: state.docSection }; },
     ready: () => ready,
     stats,
     get manifest() { return state?.manifest; },

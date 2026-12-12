@@ -62,7 +62,11 @@ BACKOFF_START = 1.0  # seconds before the first retry; doubles each time, capped
 SITE = "https://austegard.com"
 MUNINN = "https://muninn.austegard.com"
 GITHUB_USER = "oaustegard"
-SKIP_REPOS = {"oaustegard.github.io", "muninn.austegard.com"}
+# muninn.austegard.com is crawled as a site and its repo is left out. The austegard.com repo is crawled as a repo
+# too, so its folder READMEs (bsky/list-check/README.md), which no page serves, are found under GitHub; its
+# `<page>_README.md` files are left out there because the site stage already appends each to its tool page.
+SKIP_REPOS = {"muninn.austegard.com"}
+SITE_REPO_SKIP = {"oaustegard.github.io": re.compile(r"_README\.md$", re.I)}
 
 CAP_TOKENS = 350
 MIN_TOKENS = 12
@@ -1287,8 +1291,8 @@ def clone_sparse_md(name: str, dest_root: Path) -> Optional[Path]:
     return dest
 
 
-def md_files(repo_dir: Path) -> tuple[list[str], dict[str, int]]:
-    """Relative paths of eligible markdown files, shallowest first, capped per repo."""
+def md_files(repo_dir: Path, skip_name: Optional[re.Pattern] = None) -> tuple[list[str], dict[str, int]]:
+    """Relative paths of eligible markdown files, shallowest first, capped per repo. `skip_name` drops more file names."""
     found: list[str] = []
     skipped = {"too_big": 0, "skip_dir": 0, "over_cap": 0, "skip_name": 0}
     for root, dirs, files in os.walk(repo_dir):
@@ -1306,7 +1310,7 @@ def md_files(repo_dir: Path) -> tuple[list[str], dict[str, int]]:
             full = os.path.join(root, f)
             if os.path.islink(full):
                 continue
-            if f.lower() in MD_SKIP_FILES:
+            if f.lower() in MD_SKIP_FILES or (skip_name is not None and skip_name.search(f)):
                 skipped["skip_name"] += 1
                 continue
             depth = len(Path(os.path.relpath(os.path.join(root, f), repo_dir)).parts)
@@ -1362,7 +1366,7 @@ def repo_doc_title(rel: str, repo: str, blocks: list[Block], fm: dict[str, str])
 
 def repo_docs(repo: str, repo_dir: Path, meta: dict[str, Any], stats: dict[str, Any]) -> list[Doc]:
     branch = meta.get("default_branch") or local_branch(repo_dir) or "HEAD"
-    files, skipped = md_files(repo_dir)
+    files, skipped = md_files(repo_dir, SITE_REPO_SKIP.get(repo))
     for k, v in skipped.items():
         stats.setdefault("skipped_files", {}).setdefault(repo, {})[k] = v
     docs: list[Doc] = []
