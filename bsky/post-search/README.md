@@ -13,10 +13,10 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   tokens among the up to 128 vocabulary terms SparseUp stored for it. It also finds posts that never use the
   word but are about it (`@elonmusk` and "Elon" posts for "musk"). The tokenizer (3.6 MB, cached) loads in the
   background, and the text ranking answers alone until it has. The tokenizer breaks some words into pieces
-  ("musk" into "mus" and "k", although "Musk" is one token). Such a word uses the term the snapshot lists for
-  it when there is one. When there is none ("bluesky" is "blues" and "ky"), its pieces add to a post's score,
-  but they bring a post into the results only if it has all of them, so a mistyped word does not return
-  hundreds of posts. When no post uses the words, the summary says so. `"phrases"` must appear
+  ("musk" into "mus" and "k", although "Musk" is one token). Such a word uses the term that the daily snapshot of the posts (below) lists
+  for it when there is one. When there is none ("bluesky" is "blues" and "ky"), its pieces add to a post's score,
+  but they bring a post into the results only if it has all of them or matches another query word; a
+  mistyped word would otherwise return hundreds of posts through pieces like "q" and "z". When no post uses the words, the summary says so. `"phrases"` must appear
   exactly, `+word` must appear and `-word` must not (whole words after plural stemming, in the text, image alt
   text or link card); all three filter both rankings. `?q=` links answer from the snapshot as soon as it loads.
 - **Badges and terms.** Each result says which ranking found it (text, SparseUp terms or both; with Hybrid on,
@@ -131,7 +131,8 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   [oaustegard/experiments](https://github.com/oaustegard/experiments) (`sparseup-v2/pack/web` and `_lib/wgsl`,
   commit noted at the top of each file), plus an `opts.fetch` hook in `sparseup.js` for the cached download.
   `sparseup/fold.bin` is the model's fold (token id to term id, 50,370 u16), copied out of the model pack so
-  that the term ranking needs the tokenizer but no model.
+  that the term ranking needs the tokenizer (`tokenizer.json` from the same model pack host as Hybrid) but
+  no model.
 
 ## Running it locally
 
