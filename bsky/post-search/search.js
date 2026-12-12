@@ -1,20 +1,23 @@
 // Post Search: every post in one Bluesky repo, searched in the browser.
 //
-// BM25 answers at once from a snapshot (post-search.bin on the bsky-post-search-data branch, rebuilt daily by
-// scripts/post-search/build.py). Hybrid is opt-in: it loads SparseUp v2 (151 MB, WebGPU, cached after the first
-// time), encodes the query into weighted vocabulary terms, scores them against the documents' SparseUp vectors
-// from the snapshot, and ranks by that score alone. Posts newer than the snapshot come
-// straight from the PDS; they get BM25 at once and SparseUp vectors once the model is loaded.
+// Text BM25 answers at once from a snapshot (post-search.bin on the bsky-post-search-data branch, rebuilt daily by
+// scripts/post-search/build.py). A second ranking, fused with it, scores the query's own SparseUp tokens against
+// the documents' SparseUp vectors; it needs the tokenizer (3.6 MB) but no model. Hybrid is opt-in: it loads
+// SparseUp v2 (151 MB, WebGPU, cached after the first time), encodes the query into weighted vocabulary terms,
+// scores them against the documents' SparseUp vectors from the snapshot, and ranks by that score alone. Posts
+// newer than the snapshot come straight from the PDS; they get BM25 at once and SparseUp vectors once the model
+// is loaded.
 
 import { Timeline } from "./timeline.js";
 import { Topics, denseRows } from "./topics.js";
 
-const BUILD = "2026-12-11-1";
+const BUILD = "2026-12-12-1";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
   || "https://raw.githubusercontent.com/oaustegard/oaustegard.github.io/bsky-post-search-data/post-search.bin";
 const PACK = "https://model-packs.austegard.workers.dev/sparseup-v2/int8-v1/";
+const TOKENIZERS = "https://cdn.jsdelivr.net/npm/@huggingface/tokenizers@0.2.0/dist/tokenizers.mjs";   // as sparseup/sparseup.js
 const SNAP_CACHE = "post-search-snap-v1", MODEL_CACHE = "post-search-model-v1";
 const PAGE = 50, RRF_K = 60, ARM_DEPTH = 300;
 
@@ -203,22 +206,21 @@ function parseQuery(q, typing) {
   q = q.replace(/(^|\s)\+([\p{L}\p{N}]+)/gu, (_, s, w) => { req.push(w.toLowerCase()); return s + w; });
   const ws = words(q);
   const open = typing && ws.length && /[\p{L}\p{N}]$/u.test(q);   // still typing the last word: treat it as a prefix
-  const groups = [], raw = [];
+  const groups = [];
   ws.forEach((w, i) => {
     const t = stem(w);
     if (open && i === ws.length - 1 && w.length >= 2) {
       const ex = idx.bm.prefixTerms(w);
       if (!ex.includes(t)) ex.unshift(t);
       groups.push(ex);
-      raw.push(vocab ? [w, ...vocabPrefix(w)] : [w]);
-    } else if (!STOP.has(w) && (w.length > 1 || /\d/.test(w))) { groups.push([t]); raw.push(t === w ? [w] : [w, t]); }
+    } else if (!STOP.has(w) && (w.length > 1 || /\d/.test(w))) groups.push([t]);
   });
   // A required word still being typed matches as a prefix, so results do not blank out mid-word.
   const reqSets = req.map((w) => {
     const last = open && ws.length && ws[ws.length - 1] === w;
     return termDocs(last ? [stem(w), ...idx.bm.prefixTerms(w, 200)] : [stem(w)]);
   });
-  return { groups, raw, phrases, neg, reqSets, negSets: neg.map((t) => termDocs([t])), text: q.trim() };
+  return { groups, phrases, neg, reqSets, negSets: neg.map((t) => termDocs([t])), text: q.trim() };
 }
 
 function termDocs(terms) {   // posts whose BM25 tokens include any of terms
@@ -261,16 +263,6 @@ async function cachedFetch(url, onBytes) {
   return new Response(blob, { headers });
 }
 
-// The term ranking only matches a post on its TERM_TOP heaviest SparseUp terms. Further down its 128 the
-// model's expansions turn into noise: "Musk" sits around rank 50 in posts that @-mention "aseemk" (subword
-// pieces "ase", "esk"), and 108 of the 127 posts carrying the term without the word have it below rank 16,
-// against none of the 5 that use the word (likewise "jquery": 35 of 38 against 1 of 16).
-const TERM_TOP = 16;
-function nthLargest(a, k) {
-  if (a.length <= k) return 0;
-  return Float64Array.from(a).sort().reverse()[k - 1];
-}
-
 function buildSparseIndex(v, n) {
   // Inverted index over the snapshot's document vectors: term id -> (doc, weight) postings.
   const { off, ids, vals, scale } = v;
@@ -280,17 +272,10 @@ function buildSparseIndex(v, n) {
   for (let i = 0; i < ids.length; i++) start[ids[i] + 1]++;
   for (let i = 1; i < start.length; i++) start[i] += start[i - 1];
   const fill = start.slice(0, -1), doc = new Uint32Array(ids.length), w = new Float32Array(ids.length);
-  const top = new Uint8Array(ids.length);   // 1 when the term is among the post's TERM_TOP heaviest
-  const dl = new Float32Array(n);   // a post's total term weight: its "length" for BM25 over the SparseUp terms
   for (let d = 0; d < n; d++) {
-    const cut = nthLargest(vals.subarray(off[d], off[d + 1]), TERM_TOP);
-    for (let j = off[d]; j < off[d + 1]; j++) {
-      const p = fill[ids[j]]++, x = vals[j] * scale[d];
-      doc[p] = d; w[p] = x; top[p] = vals[j] >= cut ? 1 : 0; dl[d] += x;
-    }
+    for (let j = off[d]; j < off[d + 1]; j++) { const p = fill[ids[j]]++; doc[p] = d; w[p] = vals[j] * scale[d]; }
   }
-  const avg = dl.reduce((a, b) => a + b, 0) / Math.max(1, n);
-  return { start, doc, w, top, dl, avg, n, extra: new Map() };   // extra: doc -> {id: weight} for posts encoded in the browser
+  return { start, doc, w, n, extra: new Map() };   // extra: doc -> {id: weight} for posts encoded in the browser
 }
 
 async function ensureModel() {
@@ -360,58 +345,95 @@ async function ensureSparse() {
   if (!sparse) { idx.vecs = await parseVecs(idx.vecsGz, idx.nSnap); sparse = buildSparseIndex(idx.vecs, idx.nSnap); }
 }
 
-// ---------- BM25 over the SparseUp terms (no model) ----------
+// ---------- the query's own tokens against the SparseUp terms (no model) ----------
 // Every post's SparseUp vector is a bag of weighted vocabulary terms, many of them words the post never uses.
-// Query words are looked up in that vocabulary (the snapshot's vocab section) and scored with BM25, taking a
-// term's weight as its frequency. This finds posts by their expansions with nothing to download.
+// The query goes through SparseUp's tokenizer and each token counts once: a post's score is the sum of its
+// weights on the query's tokens. It finds posts by their expansions with no model to run. On 1,000 posts with
+// written queries it put the post in the top 10 for 96% of keyword queries and 74% of natural-language ones,
+// against 76% and 45% for the BM25 lookup of whole query words in each post's 16 heaviest terms that it replaced
+// (oaustegard/experiments, sparseup-static-query).
+//
+// The tokenizer is case-sensitive. The model's fold merges case variants that are both tokens ("apple" and
+// "Apple" are one term), but "Musk" is one token and "musk" is the pieces "mus" and "k", which no Musk post
+// carries. So a query word that the tokenizer splits and that the snapshot's vocab section knows (itself or
+// its stem) uses the vocab's term ids in place of its pieces. For the 142 such words that 5 or more posts use,
+// 65% of the top 10 contain the word, against 26% with the pieces.
+//
+// A split word the vocab section does not know ("bluesky" is "blues" and "ky") keeps its pieces, and they add
+// to a post's score. But a post is ranked only if it matches another of the query's terms or carries every
+// piece of one such word; otherwise a mistyped word, or one no post uses, returns hundreds of posts through
+// pieces like "q" and "z". Random strings returned posts 100% of the time without this and 0.5% with it, at
+// no change on the written queries.
 
-let vocab = null, vocabKeys = null, idWord = [];
+let vocab = null, idWord = [];   // the snapshot's vocab section: word -> term ids (chip labels, split query words)
 
 function setVocab(v) {
   vocab = new Map(Object.entries(v ?? {}));
-  vocabKeys = [...vocab.keys()].sort();
   idWord = [];
   for (const [word, ids] of vocab) for (const id of ids) idWord[id] ??= word;
 }
 
-function vocabPrefix(p, cap = 20) {
-  let lo = 0, hi = vocabKeys.length;
-  while (lo < hi) { const m = (lo + hi) >> 1; if (vocabKeys[m] < p) lo = m + 1; else hi = m; }
-  const out = [];
-  for (let i = lo; i < vocabKeys.length && vocabKeys[i].startsWith(p) && out.length < cap; i++) out.push(vocabKeys[i]);
-  return out;
+// The tokenizer and the fold (token id -> term id; SparseUp merges tokens that differ in case or leading space
+// into one term). The fold is 50,370 u16, copied out of the model pack because the pack host has no range requests.
+let qtok = null, qtokLoading = null;
+function ensureTokens() {
+  qtokLoading ??= (async () => {
+    const tl = performance.now(), quiet = () => {};
+    const get = (u, kind) => cachedFetch(u, quiet).then((r) => { if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r[kind](); });
+    const [manifest, tj, foldBuf, { Tokenizer }] = await Promise.all([
+      get(new URL("manifest.json", PACK), "json"), get(new URL("tokenizer.json", PACK), "json"),
+      fetch(new URL("./sparseup/fold.bin", import.meta.url)).then((r) => { if (!r.ok) throw new Error(`fold.bin: HTTP ${r.status}`); return r.arrayBuffer(); }),
+      import(TOKENIZERS)]);
+    const tok = new Tokenizer(tj, {}), fold = new Uint16Array(foldBuf);
+    if (fold.length !== manifest.vocab) throw new Error(`fold.bin has ${fold.length} entries, the pack's vocabulary ${manifest.vocab}`);
+    // As the model tokenizes a query (sparseup.js): a leading space, the "[Q]" prefix token, CLS ... SEP. The
+    // prefix and the two special tokens are not part of the query.
+    const dims = (text) => {
+      if (manifest.add_prefix_space && !text.startsWith(" ")) text = " " + text;
+      const ids = Array.from(tok.encode(manifest.query_prefix + text).ids).slice(0, 512);
+      const out = new Set();
+      ids.forEach((id, j) => { if (j !== 1 && id !== manifest.cls && id !== manifest.sep && id < fold.length) out.add(fold[id]); });
+      return out;
+    };
+    // The term ids of one word's pieces, one entry per token.
+    const pieces = (word) => Array.from(tok.encode(" " + word).ids).filter((id) => id !== manifest.cls && id !== manifest.sep && id < fold.length).map((id) => fold[id]);
+    qtok = { dims, pieces };
+    R.log("tokenizer ready", { ms: Math.round(performance.now() - tl) });
+    return qtok;
+  })();
+  return qtokLoading;
 }
 
-function termScores(rawGroups) {
-  const { start, doc, w, top, dl, avg, n, extra } = sparse, k1 = 1.2, b = 0.75;
+function tokenScores(text) {
+  const { start, doc, w, extra } = sparse;
   const N = idx.rows.length, sc = new Float32Array(N), qv = {};
-  for (const words of rawGroups) {
-    const ids = new Set();
-    for (const word of words) for (const id of vocab.get(word) ?? []) ids.add(id);
-    const best = new Map();
-    for (const id of ids) {
-      if (id + 1 >= start.length) continue;
-      const df = start[id + 1] - start[id];
-      if (!df) continue;
-      const idf = Math.log(1 + (n - df + 0.5) / (df + 0.5));
-      qv[id] = idf;
-      for (let p = start[id]; p < start[id + 1]; p++) {
-        if (!top[p]) continue;
-        const d = doc[p], f = w[p];
-        const s = idf * f * (k1 + 1) / (f + k1 * (1 - b + b * dl[d] / avg));
-        if (s > (best.get(d) ?? 0)) best.set(d, s);
-      }
-      for (const [d, dv] of extra) if (id in dv && dv[id] >= extraCut(d, dv)) { const s = idf * dv[id]; if (s > (best.get(d) ?? 0)) best.set(d, s); }
+  const dims = qtok.dims(text), whole = new Set(), groups = [];
+  for (const word of new Set(words(text))) {
+    const pc = qtok.pieces(word);
+    if (pc.length < 2) continue;
+    const t = stem(word), ids = [...(vocab?.get(word) ?? []), ...(t !== word ? vocab?.get(t) ?? [] : [])];
+    for (const p of pc) dims.delete(p);
+    if (ids.length) for (const id of ids) whole.add(id);
+    else groups.push([...new Set(pc)]);
+  }
+  for (const id of whole) dims.add(id);
+  const add = (id, cnt) => {
+    if (!cnt) qv[id] = 1;   // the chips name whole terms, not the pieces of a word
+    if (id + 1 < start.length) for (let p = start[id]; p < start[id + 1]; p++) { sc[doc[p]] += w[p]; if (cnt) cnt[doc[p]]++; }
+    for (const [d, dv] of extra) if (id in dv) { sc[d] += dv[id]; if (cnt) cnt[d]++; }
+  };
+  for (const id of dims) add(id, null);
+  if (groups.length) {
+    const ok = new Uint8Array(N);
+    for (let d = 0; d < N; d++) if (sc[d] > 0) ok[d] = 1;
+    for (const g of groups) {
+      const cnt = new Uint8Array(N);
+      for (const id of g) add(id, cnt);
+      for (let d = 0; d < N; d++) if (cnt[d] === g.length) ok[d] = 1;
     }
-    for (const [d, s] of best) sc[d] += s;
+    for (let d = 0; d < N; d++) if (!ok[d]) sc[d] = 0;
   }
   return { sc, qv };
-}
-
-const extraCuts = new Map();
-function extraCut(d, dv) {
-  if (!extraCuts.has(d)) extraCuts.set(d, nthLargest(Object.values(dv), TERM_TOP));
-  return extraCuts.get(d);
 }
 
 const tokenOf = (id) => (sp ? sp.token(id) : idWord[id] ?? "").trim().toLowerCase();
@@ -673,14 +695,15 @@ async function search({ typing = false } = {}) {
   if (!bmRank.length && pq.groups.length > 1) { bmRank = rank(sc, keep); partial = true; }
   if (!pq.groups.length && pq.phrases.length) bmRank = idx.rows.map((_, d) => d).filter(keep);
   let order = bmRank, info = { arm: "BM25", partial, qv: null, terms: new Set(pq.groups.flat()) };
-  // Second ranking: the SparseUp encoder's query vector (Hybrid), else BM25 over the posts' SparseUp terms.
+  // Second ranking: the SparseUp encoder's query vector (Hybrid), else the query's own tokens against the posts'
+  // SparseUp terms.
   let second = null;
   if (hybrid && pq.text) {
     const te = performance.now();
     second = await sparseScores(pq.text);
     info.encodeMs = performance.now() - te;
     if (my !== seq) return;
-  } else if (sparse && vocab && pq.raw.length) second = termScores(pq.raw);
+  } else if (sparse && qtok && pq.text) second = tokenScores(pq.text);
   if (second && hybrid) {
     // The encoder's ranking alone. Fused with BM25 by reciprocal rank, a post that shares no word with the query
     // drops out: every post both rankings list outscores one that only the encoder lists.
@@ -882,7 +905,11 @@ async function main() {
   status("Loading the snapshot…");
   const snap = await loadSnapshot();
   idx.header = snap.header; idx.vecsGz = snap.vecsGz; idx.nSnap = snap.posts.length; idx.senses = snap.senses; idx.lsa = snap.lsa;
-  if (snap.vocab) { setVocab(snap.vocab); await ensureSparse(); }
+  if (snap.vocab) setVocab(snap.vocab);
+  await ensureSparse();
+  // The token ranking joins when the tokenizer has loaded; until then text BM25 answers alone.
+  ensureTokens().then(() => { if ($("q").value.trim() && !($("hybrid").checked && sp)) search(); })
+    .catch((e) => R.warn("tokenizer failed", { err: String(e.stack ?? e) }));
   const srcOf = new Map(snap.posts.map((r) => [r[0], r[3]]));
   const add = (row, extra = "") => {
     idx.rows.push(row);

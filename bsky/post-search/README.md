@@ -8,11 +8,15 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
 ## Using it
 
 - **Search as you type.** Results merge two rankings. The text ranking is BM25 over the post text and needs
-  every query word (the word still being typed counts as a prefix). The term ranking looks the query words up
-  among the 16 heaviest vocabulary terms that SparseUp, a learned sparse retrieval model, stored for each post,
-  and scores them with BM25; it also finds posts that never use the word but are about it (`@elonmusk` and
-  "Elon" posts for "musk"). Lower-ranked terms are left out because they turn into noise: "Musk" sits around
-  rank 50 of 128 in replies to "@aseemk". When no post uses the words, the summary says so. `"phrases"` must appear
+  every query word (the word still being typed counts as a prefix). The term ranking splits the query
+  with the tokenizer of SparseUp, a learned sparse retrieval model, and adds up the weights a post has on those
+  tokens among the up to 128 vocabulary terms SparseUp stored for it. It also finds posts that never use the
+  word but are about it (`@elonmusk` and "Elon" posts for "musk"). The tokenizer (3.6 MB, cached) loads in the
+  background, and the text ranking answers alone until it has. The tokenizer breaks some words into pieces
+  ("musk" into "mus" and "k", although "Musk" is one token). Such a word uses the term the snapshot lists for
+  it when there is one. When there is none ("bluesky" is "blues" and "ky"), its pieces add to a post's score,
+  but they bring a post into the results only if it has all of them, so a mistyped word does not return
+  hundreds of posts. When no post uses the words, the summary says so. `"phrases"` must appear
   exactly, `+word` must appear and `-word` must not (whole words after plural stemming, in the text, image alt
   text or link card); all three filter both rankings. `?q=` links answer from the snapshot as soon as it loads.
 - **Badges and terms.** Each result says which ranking found it (text, SparseUp terms or both; with Hybrid on,
@@ -70,7 +74,8 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   embed, cid, GLiNER entities]`. `vecs`: u32 offsets (n + 1), then u16 term ids, u8 weights and one f32 scale
   per post; post i's terms are `ids[off[i]:off[i+1]]` and a term's weight is its u8 value times the post's
   scale. Term ids are the model's vocabulary ids after its built-in fold, which maps case and spacing variants
-  of a word to one id. `vocab`: each lowercased word to the term ids the posts use, for the term ranking.
+  of a word to one id. `vocab`: each lowercased word to the term ids the posts use, for the labels under each result and for query
+  words the tokenizer breaks into pieces.
   `lsa`: topic coordinates (below). `senses`: each post's entities after the correction described below. Everything is in one file so the
   5-minute cache of `raw.githubusercontent.com` can never hand the page posts from one build and vectors from
   another.
@@ -125,6 +130,8 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   `sparseup/` is the WebGPU implementation of SparseUp that Hybrid runs, copied from
   [oaustegard/experiments](https://github.com/oaustegard/experiments) (`sparseup-v2/pack/web` and `_lib/wgsl`,
   commit noted at the top of each file), plus an `opts.fetch` hook in `sparseup.js` for the cached download.
+  `sparseup/fold.bin` is the model's fold (token id to term id, 50,370 u16), copied out of the model pack so
+  that the term ranking needs the tokenizer but no model.
 
 ## Running it locally
 
