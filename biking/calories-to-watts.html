@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ai-disclosure" content="ai-assisted">
+<title>Calories to Watts: Average Power from Strava Calories</title>
+<meta name="description" content="Estimate a ride's average power from the calories and moving time Strava shows, when the power itself is hidden.">
+<meta name="color-scheme" content="light dark">
+<style>
+  :root { --bg: #f6f6f2; --fg: #1d1f1a; --mute: #60645a; --line: #d6d8cf; --card: #fff; --acc: #c2410c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14160f; --fg: #e9eae3; --mute: #a2a699; --line: #34372e; --card: #1d2017; --acc: #fb923c; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 34rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+  h1 { font-size: 1.5rem; line-height: 1.2; margin: 0 0 .25rem; }
+  .lede { color: var(--mute); margin: 0 0 1.25rem; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; }
+  label { display: block; font-weight: 600; margin: .75rem 0 .25rem; }
+  label:first-child { margin-top: 0; }
+  .hint { font-weight: 400; color: var(--mute); font-size: .875rem; }
+  input, select { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .5rem .6rem; }
+  input:focus, select:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
+  .result { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+  .watts { font-size: 2.75rem; font-weight: 700; line-height: 1; color: var(--acc); font-variant-numeric: tabular-nums; }
+  .watts small { font-size: 1.1rem; color: var(--mute); font-weight: 600; }
+  .detail { color: var(--mute); margin: .5rem 0 0; font-variant-numeric: tabular-nums; }
+  .err { color: var(--acc); }
+  h2 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  th, td { text-align: left; padding: .35rem .4rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  p { margin: .5rem 0; }
+  a { color: var(--acc); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Calories to watts</h1>
+  <p class="lede">Strava lets riders hide power but not calories. Calories come from the work done, so the average power can be worked out from them.</p>
+
+  <div class="card">
+    <label for="kcal">Calories <span class="hint">(kcal, as Strava shows it)</span></label>
+    <input id="kcal" type="number" inputmode="decimal" min="0" step="1" value="2272">
+
+    <label for="time">Moving time <span class="hint">(h:mm:ss or minutes)</span></label>
+    <input id="time" type="text" inputmode="numeric" value="2:10:14" autocomplete="off">
+
+    <label for="src">Recorded with</label>
+    <select id="src">
+      <option value="17.5" selected>Zwift or Rouvy</option>
+      <option value="16.9">Wahoo head unit with a power meter</option>
+      <option value="14.95">No calories in the upload (Strava calculates them)</option>
+    </select>
+
+    <label for="kg">Rider weight <span class="hint">(kg, optional, for W/kg)</span></label>
+    <input id="kg" type="number" inputmode="decimal" min="0" step="0.1" placeholder="e.g. 78">
+
+    <div class="result" aria-live="polite">
+      <div class="watts" id="out">–</div>
+      <p class="detail" id="detail"></p>
+    </div>
+  </div>
+
+  <h2>Formula and multipliers</h2>
+  <p>Average power = multiplier × calories per minute of moving time. The multiplier depends on which app or device wrote the calorie figure, because each converts work to calories at its own assumed efficiency:</p>
+  <table>
+    <thead><tr><th>Calories written by</th><th class="n">W per kcal/min</th><th>Basis</th></tr></thead>
+    <tbody>
+      <tr><td>Zwift</td><td class="n">17.5</td><td>25% efficiency. 19 rides, range 17.3–17.8</td></tr>
+      <tr><td>Rouvy</td><td class="n">17.5</td><td>9 rides, range 17.4–17.6</td></tr>
+      <tr><td>Wahoo ELEMNT with a power meter</td><td class="n">16.9</td><td>Calories equal kJ. 207 rides</td></tr>
+      <tr><td>Strava's own calculation</td><td class="n">14.95</td><td>The same value to three decimals for two riders, 830 rides</td></tr>
+    </tbody>
+  </table>
+  <p>The multipliers were measured on one rider's Strava history (782 rides, 2014–2026) and checked against a second rider's public export. Garmin and other head units were not measured, and some of them estimate calories from heart rate, which makes the result unreliable. Short, hard races ran up to 6% low on Zwift.</p>
+  <p>The answer is the power the app recorded. Indoors that may be the trainer's reading, which usually runs a few percent below a crank or pedal power meter.</p>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const kcal = $('kcal'), time = $('time'), src = $('src'), kg = $('kg'), out = $('out'), detail = $('detail');
+
+  // "2:10:14" -> seconds; "1:05" -> h:mm; a bare number -> minutes.
+  function seconds(text) {
+    const t = text.trim();
+    if (!t) return null;
+    if (!t.includes(':')) {
+      const m = Number(t.replace(',', '.'));
+      return Number.isFinite(m) && m > 0 ? m * 60 : null;
+    }
+    const parts = t.split(':').map(Number);
+    if (parts.some(p => !Number.isFinite(p) || p < 0)) return null;
+    const [h, m, s] = parts.length === 3 ? parts : parts.length === 2 ? [parts[0], parts[1], 0] : [null];
+    if (h === null) return null;
+    const total = h * 3600 + m * 60 + s;
+    return total > 0 ? total : null;
+  }
+
+  function update() {
+    const c = Number(kcal.value), sec = seconds(time.value), k = Number(src.value), w = Number(kg.value);
+    if (!(c > 0) || !sec) {
+      out.textContent = '–';
+      detail.innerHTML = '<span class="err">Enter calories and a moving time.</span>';
+      return;
+    }
+    const perMin = c / (sec / 60);
+    const watts = k * perMin;
+    out.innerHTML = Math.round(watts) + ' <small>W average</small>';
+    const parts = [perMin.toFixed(2) + ' kcal/min × ' + k, 'about ' + Math.round(watts * sec / 1000).toLocaleString() + ' kJ of work'];
+    if (w > 0) parts.push((watts / w).toFixed(2) + ' W/kg');
+    detail.textContent = parts.join(' · ');
+  }
+
+  [kcal, time, src, kg].forEach(el => el.addEventListener('input', update));
+  update();
+})();
+</script>
+</body>
+</html>
