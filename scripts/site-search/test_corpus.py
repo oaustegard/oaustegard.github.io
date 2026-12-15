@@ -200,6 +200,42 @@ class UrlTests(unittest.TestCase):
                          ["/ai-tools/latent-calculator_README.md"])
 
 
+class ExperimentPagesTests(unittest.TestCase):
+    """austegard.com/experiments/ is crawled from its own sitemap.xml, joined to its pages.json."""
+
+    def fetcher(self, files: dict[str, tuple[str, bytes]]):
+        class F:
+            def get(self, url, headers=None, use_cache=True):
+                if url not in files:
+                    return corpus.Response(url, 404, "text/html", b"", url)
+                ct, body = files[url]
+                return corpus.Response(url, 200, ct, body, url)
+        return F()
+
+    def test_join_and_missing(self) -> None:
+        import json as _json
+        ex = corpus.EXPERIMENTS
+        sitemap = (f'<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                   f"<url><loc>{ex}</loc></url><url><loc>{ex}a/web/</loc></url><url><loc>{ex}b/x.html</loc></url>"
+                   f"</urlset>").encode()
+        pages = {"pages": [{"url": ex + "a/web/", "title": "A page", "blurb": "Does a", "experiment": "a",
+                            "external": False, "primary": True},
+                           {"url": "https://austegard.com/bsky/x/", "title": "X", "blurb": "", "experiment": "x",
+                            "external": True, "primary": True}]}
+        f = self.fetcher({ex + "sitemap.xml": ("application/xml", sitemap),
+                          ex + "pages.json": ("application/json", _json.dumps(pages).encode())})
+        stats: dict = {}
+        got = corpus.experiment_pages(f, stats)
+        self.assertEqual(set(got), {ex, ex + "a/web/", ex + "b/x.html"})
+        self.assertEqual(got[ex + "a/web/"]["title"], "A page")
+        self.assertEqual(got[ex + "b/x.html"], {})                     # in the sitemap, not in pages.json
+        self.assertNotIn("https://austegard.com/bsky/x/", got)          # external pages are crawled elsewhere
+        self.assertEqual(stats["experiments"], 3)
+        stats2: dict = {}
+        self.assertEqual(corpus.experiment_pages(self.fetcher({}), stats2), {})   # not deployed yet: skip, no failure
+        self.assertIn("unavailable", stats2["experiments"])
+
+
 class RepoTests(unittest.TestCase):
     def make_repo(self, root: Path, name: str, files: dict[str, str]) -> Path:
         d = root / name

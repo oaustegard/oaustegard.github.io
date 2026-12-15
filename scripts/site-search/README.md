@@ -21,7 +21,7 @@ Pick any; each one adds its documents to the same output.
 
 | flag | source |
 |---|---|
-| `--austegard` | austegard.com: every HTML page in `/sitemap.xml` except the 404 page, `_`-prefixed templates, `noindex` pages and meta-refresh stubs. Metadata from `/data/tools.json` (title, blurb, district, kind, added) joined by path; the paired `<name>_README.md` is appended to a tool page. |
+| `--austegard` | austegard.com: every HTML page in `/sitemap.xml` except the 404 page, `_`-prefixed templates, `noindex` pages and meta-refresh stubs. Metadata from `/data/tools.json` (title, blurb, district, kind, added) joined by path; the paired `<name>_README.md` is appended to a tool page. Also every page in `/experiments/sitemap.xml` (the experiments repo's Pages site, which the user site's sitemap does not cover), titled from `/experiments/pages.json` and indexed as kind `experiment`; skipped with a note if either file is missing. |
 | `--muninn` | muninn.austegard.com: pages linked from `/blog/`, `/perch/`, `/scratch/`, `/references/`, plus `/resume.html` and any page an austegard.com stub moved there. Article text only; date from `article:published_time`, a `<time>` element or the URL. |
 | `--sites` | both of the above |
 | `--github-api` | repos, as CI runs it: `GET /users/oaustegard/repos?type=owner&per_page=100` with `GITHUB_TOKEN`, keep `fork == false` and `private == false`, drop `muninn.austegard.com` (crawled as a site; `oaustegard.github.io`, the source of austegard.com, is kept, see below), clone each `--depth 1 --filter=blob:none --no-checkout`, `sparse-checkout set --no-cone '*.md'`, checkout. Four clones at a time. |
