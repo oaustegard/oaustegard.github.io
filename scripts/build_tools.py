@@ -13,8 +13,12 @@ Discovery, per district directory (see "dirs" in the notes file):
   *.html except index.html, plus subdirectories that contain an index.html.
   /found/generator.html belongs to the etc district (dirs: etc, found).
   A district may also list pages hosted elsewhere under "external" (href, title,
-  blurb, optional featured, kind, source, image); the Lab district uses it for
-  the pages of the oaustegard/experiments repo. No network access at build time.
+  blurb, optional featured, kind, source, image), or name a JSON file of them in
+  "externalFile" ({"pages": [...]}, same fields). The Experiments district reads
+  data/experiments.json, which scripts/sync_experiments.py copies from
+  austegard.com/experiments/pages.json; its page is that generated index in the
+  oaustegard/experiments repo, so "pageElsewhere": true tells this script not to
+  write a district page. No network access at build time.
 
 Dates: "added" in the notes is the date of the page's first commit (renames
 followed, copies not; see git_added). A page without one gets its git date, with a warning; in a shallow
@@ -301,8 +305,16 @@ def external_tools(district, warn):
     """Entries of a district's "external" list: pages hosted outside this repo."""
     out = []
     base = district.get("sourceBase", "")
-    for x in district.get("external", []):
-        check_blurb(x["href"], x.get("blurb"), warn)
+    synced = []
+    if district.get("externalFile"):
+        f = ROOT / district["externalFile"]
+        if f.is_file():
+            synced = json.loads(f.read_text(encoding="utf-8")).get("pages", [])
+        else:
+            warn("district %s: %s missing (python3 scripts/sync_experiments.py)" % (district["key"], district["externalFile"]))
+    for x in district.get("external", []) + synced:
+        if x not in synced:  # synced blurbs are written for the experiments page, not to this site's 92-character rule
+            check_blurb(x["href"], x.get("blurb"), warn)
         src = x.get("source")
         out.append({
             "slug": src or re.sub(r"[^a-z0-9]+", "-", x["title"].lower()).strip("-"),
@@ -628,7 +640,10 @@ def main(argv):
 
     edit(ROOT / "tools.html", hub)
 
+    elsewhere = {d["key"] for d in notes["districts"] if d.get("pageElsewhere")}
     for d in model:
+        if d["slug"] in elsewhere:
+            continue
         def page(text, label, d=d):
             text = replace_region(text, "blurb", esc(d["blurb"]), True, label)
             text = replace_region(text, "tools", district_tools_region(d), True, label)
