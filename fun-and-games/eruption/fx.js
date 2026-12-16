@@ -277,7 +277,7 @@ export class Lightning {
     let f = 0;
     if (this.strokes.length) {
       this.age += dt;
-      for (const s of this.strokes) { const x = this.age - s.t; if (x >= 0) f += s.i * Math.exp(-x / 0.055); }
+      for (const s of this.strokes) { const x = this.age - s.t; if (x >= 0) f += s.i * Math.exp(-x / 0.075); }
       if (this.age > 1.2 && !this.hold) { this.strokes = []; this.geo.instanceCount = 0; }
     }
     U_.flash.value = f * this.amp;

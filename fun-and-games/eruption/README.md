@@ -102,5 +102,7 @@ above 57.
 ## Testing
 
 Up to 2026-12-15 it has run only on the software GPU (SwiftShader) of a development container,
-in Chromium, at the two lowest levels. That shows the shaders compile and the simulation is
-stable there. It says nothing about speed or appearance on real hardware.
+in Chromium, at the Low, Medium and High levels and at a smaller one used for tests. There the
+shaders compile, the console stays free of errors and the simulation is stable. The WGSL was also
+compiled with naga, the shader compiler of wgpu, as a second check. None of that says anything
+about speed or appearance on real hardware, or about Safari.

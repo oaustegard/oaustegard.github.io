@@ -65,6 +65,7 @@ export async function start({ canvas, log, query, onStatus = () => {}, onStats =
     const i = ORDER.indexOf(tierName);
     if (ms < 2.2 && !isPhone) want = ORDER[Math.min(i + 2, ORDER.length - 1)];
     else if (ms < 4.5 && !isPhone) want = ORDER[i + 1] || tierName;
+    else if (ms > 60) want = 'tiny';
     else if (ms > 20) want = ORDER[Math.max(i - 2, 0)];
     else if (ms > 11) want = ORDER[Math.max(i - 1, 0)];
     log('info', 'solver timing', { msPerStep: +ms.toFixed(2), from: tierName, to: want });
@@ -142,7 +143,7 @@ export async function start({ canvas, log, query, onStatus = () => {}, onStats =
   new ResizeObserver(resize).observe(canvas);
 
   // ---- the eruption over time: a few minutes of paroxysm and lull, on a loop
-  const state = { intensity: 1, user: 1, burst: 1, t: 12, phase: 0, paused: false, nextBolt: 0.4, lastBolt: -9 };
+  const state = { intensity: 1, user: 1, burst: 1, shake: 0, t: 12, phase: 0, paused: false, nextBolt: 0.4, lastBolt: -9 };
   const rand = (() => { let s = (+q('seed') || 20261216) >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; })();
   function conduct(dt) {
     state.t += dt;
@@ -156,7 +157,7 @@ export async function start({ canvas, log, query, onStatus = () => {}, onStats =
   }
   const api = {
     tierName, tier,
-    erupt() { state.burst = 1.0; state.nextBolt = Math.min(state.nextBolt, state.t + 0.25); log('info', 'erupt'); },
+    erupt() { state.burst = 1.0; state.shake = 1; state.nextBolt = Math.min(state.nextBolt, state.t + 0.25); log('info', 'erupt'); },
     setIntensity(v) { state.user = v; },
     setPaused(v) { state.paused = v; },
     onBolt: null, onBurst: null,
@@ -186,7 +187,8 @@ export async function start({ canvas, log, query, onStatus = () => {}, onStats =
   const fixedDt = q('fix') ? 1 / 60 : 0;
   const skip = +q('skip') || 1;   // simulation steps per drawn frame, for time-lapse in tests
   const viewProj = new THREE.Matrix4();
-  let last = performance.now(), frames = 0, acc = 0, slow = 0, fast = 0, fpsEma = 60, statT = 0, simEvery = 1, simPhase = 0;
+  const shake = new THREE.Vector3();
+  let last = performance.now(), frames = 0, acc = 0, slow = 0, fast = 0, fpsEma = 60, statT = 0, simEvery = 1, simPhase = 0, settle = 0;
   const sway = { az: Math.atan2(home.x - target.x, home.z - target.z), r: 0 };
   function frame(now) {
     const real = Math.min(0.1, Math.max(0.001, (now - last) / 1000)); last = now;
@@ -200,7 +202,13 @@ export async function start({ canvas, log, query, onStatus = () => {}, onStats =
       const na = a + dt * 0.022 * Math.cos(state.t * 0.05);
       camera.position.x = controls.target.x + Math.sin(na) * d; camera.position.z = controls.target.z + Math.cos(na) * d;
     }
+    camera.position.sub(shake);        // take last frame's shake back out before the controls read the camera
     controls.update();
+    // a burst shakes the camera for half a second
+    state.shake = Math.max(0, state.shake - dt * 2.2);
+    const sh = 0.035 * state.shake * state.shake;
+    shake.set(Math.sin(state.t * 71) * sh, Math.sin(state.t * 93 + 1.7) * sh, Math.sin(state.t * 57 + 0.6) * sh);
+    camera.position.add(shake);
     camera.updateMatrixWorld();
     viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     U.viewProj.value.copy(viewProj);
@@ -217,17 +225,20 @@ export async function start({ canvas, log, query, onStatus = () => {}, onStats =
       const rate = 0.16 + 1.1 * Math.max(0, state.intensity - 0.35) ** 1.5;
       state.nextBolt = state.t + (0.25 + rand() * 1.6) / rate;
     }
-    lightning.update(state.t, dt, U);
+    lightning.update(state.t, dt * skip, U);
     sim.p.bolt = lightning.lightPos; sim.p.boltOn = U.flash.value > 0.02 ? 1 : 0;
     U.ventGlow.value = 0.35 + 1.25 * Math.min(1.3, state.intensity) * (0.9 + 0.1 * Math.sin(state.t * 23) * Math.sin(state.t * 7.1));
     U.fountain.value = 0.25 + 0.75 * Math.min(1.4, state.intensity);
     if (q('flash')) { U.flash.value = +q('flash'); sim.p.boltOn = 1; }
 
     if (!state.paused) {
-      // on a GPU that cannot keep up, the grids are stepped every other frame with twice the time step
-      if (++simPhase >= simEvery) {
+      // The grids are stepped 60 times a second whatever the display's rate, so a 120 Hz screen does not
+      // pay for the solver twice; on a GPU that cannot keep up, 30 times a second with twice the time step.
+      simPhase += dt;
+      if (simPhase >= simEvery / 60 - 0.003) {
+        const sdt = Math.min(simPhase, 1 / 20);
         simPhase = 0;
-        sim.p.dt = dt * simEvery; sim.p.lavaDt = dt * simEvery; sim.p.intensity = state.intensity;
+        sim.p.dt = sdt; sim.p.lavaDt = sdt; sim.p.intensity = state.intensity;
         sim.step();
       }
       bombs.update(dt, state, U);
@@ -245,12 +256,13 @@ export async function start({ canvas, log, query, onStatus = () => {}, onStats =
     frames++; acc += real;
     if (frames === 2) log('info', 'first frames drawn', { msSincePageStart: Math.round(performance.now()) });
     fpsEma += (1 / real - fpsEma) * 0.05;
-    if (frames > 90 && !fixedDt) {
+    if (settle > 0) settle--;
+    else if (frames > 90 && !fixedDt) {
       if (fpsEma < 44) slow += real; else slow = 0;
       if (fpsEma > 57.5) fast += real; else fast = 0;
-      if (slow > 1.5 && volScale > 0.26) { volScale = Math.max(0.26, volScale * 0.85); slow = 0; resize(); log('info', 'ash pass scaled down', { volScale: +volScale.toFixed(2), fps: Math.round(fpsEma) }); }
+      if (slow > 1.5 && volScale > 0.26) { volScale = Math.max(0.26, volScale * 0.85); slow = 0; settle = 90; resize(); log('info', 'ash pass scaled down', { volScale: +volScale.toFixed(2), fps: Math.round(fpsEma) }); }
       else if (slow > 3 && simEvery === 1) { simEvery = 2; slow = 0; log('info', 'simulation stepped every other frame', { fps: Math.round(fpsEma) }); }
-      if (fast > 6 && volScale < tier.volScale) { volScale = Math.min(tier.volScale, volScale * 1.1); fast = 0; resize(); }
+      if (fast > 6 && volScale < tier.volScale) { volScale = Math.min(tier.volScale, volScale * 1.1); fast = 0; settle = 90; resize(); }
     }
     if (now - statT > 1000) { statT = now; onStats({ fps: fpsEma, tier: tierName, volScale, intensity: state.intensity, top: col ? col.top : 0 }); }
     if (q('debug') && col) console.log('col', JSON.stringify({ t: +state.t.toFixed(2), I: +state.intensity.toFixed(2), top: +col.top.toFixed(2), speed: +col.speed.toFixed(2), peak: +col.peak.toFixed(2), cells: col.cells.length }));

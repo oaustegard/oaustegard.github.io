@@ -50,7 +50,7 @@ const hash31 = Fn(([p]) => fract(sin(dot(p, vec3(127.1, 311.7, 74.7))).mul(43758
 export const sky = Fn(([rd]) => {
   const up = rd.y;
   const hz = pow(clamp(float(1).sub(abs(up)), 0, 1), 5);
-  const col = mix(vec3(0.0035, 0.006, 0.014), vec3(0.016, 0.028, 0.05), hz).toVar();
+  const col = mix(vec3(0.005, 0.009, 0.020), vec3(0.024, 0.040, 0.070), hz).toVar();
   // light spilling round the moon
   const md = max(dot(rd, MOON), 0);
   col.addAssign(MOON_COL.mul(pow(md, 18).mul(0.035).add(pow(md, 220).mul(0.22))).mul(U.moonI));
@@ -150,8 +150,8 @@ export function buildScene({ tex, tier, rtVol }) {
     const R = normalize(vec3(R0.x, abs(R0.y).add(0.02), R0.z));
     const fres = pow(float(1).sub(max(dot(V.negate(), n), 0)), 5).mul(0.98).add(0.02);
     const refl = sky(R).toVar();
-    // moon glitter
-    refl.addAssign(MOON_COL.mul(pow(max(dot(R, MOON), 0), 420).mul(9)).mul(U.moonI));
+    // moon glitter: a sharp path, and a broad sheen on the side of the sea the moon is on
+    refl.addAssign(MOON_COL.mul(pow(max(dot(R, MOON), 0), 420).mul(9).add(pow(max(dot(R, MOON), 0), 14).mul(0.10))).mul(U.moonI));
     // the vent and the lightning, as highlights
     const lvn = VENT_LIGHT.add(vec3(0, 0.25, 0)).sub(P);
     refl.addAssign(VENT_COL.mul(pow(max(dot(R, normalize(lvn)), 0), 34).mul(U.ventGlow).mul(7.5)).div(dot(lvn, lvn).mul(0.12).add(1)));
@@ -175,7 +175,7 @@ export function buildScene({ tex, tier, rtVol }) {
     const foam = smoothstep(-0.006, -0.0006, th).mul(onMap).mul(n2.a.mul(0.8).add(0.2)).mul(0.6);
     col.addAssign(vec3(0.05, 0.065, 0.09).mul(foam).mul(U.moonI.mul(0.7).add(0.3)).add(vec3(1.0, 0.3, 0.06).mul(foam).mul(g.mul(6))));
     // far away the sea takes the colour of the sky at the horizon, so no line shows where its plane ends
-    col.assign(mix(col, vec3(0.016, 0.028, 0.05), smoothstep(6, 55, dist)));
+    col.assign(mix(col, vec3(0.024, 0.040, 0.070), smoothstep(6, 55, dist)));
     return vec4(col, dist);
   })();
   const sea = new THREE.Mesh(seaGeo, water);
@@ -264,7 +264,7 @@ export function buildVolume({ tex, tier, rtScene }) {
           const sp = texture3D(tex.sca, uvp).level(0);
           const phi = sp.x;
           const small = texture3D(tex.noise, p.mul(1.37).add(push.mul(1.2))).level(0).a;
-          const shaped = phi.mul(nz.a.mul(0.55).add(0.62)).sub(float(1).sub(small).mul(0.05));
+          const shaped = phi.mul(nz.a.mul(0.55).add(0.62)).sub(float(1).sub(small).mul(0.075));
           // gas fresh from the vent is too hot to be opaque: it glows, and turns to dark ash as it cools
           const fresh = clamp(sp.w, 0, 1);
           const ashD = smoothstep(0.035, 0.20, shaped).mul(1.6).mul(float(1).sub(fresh.mul(0.8)));
@@ -291,7 +291,9 @@ export function buildVolume({ tex, tier, rtScene }) {
               N.assign(normalize(vec3(p.x, 0.12, p.z).mul(0.6).add(push.mul(2.4))));
             }
             const steam = steamD.div(dens.add(1e-4));
-            const albedo = mix(vec3(0.46, 0.41, 0.38), vec3(0.90, 0.92, 0.96), steam);
+            // the creases between billows see less of every light than the lobes do
+            const crease = mix(0.42, 1.0, smoothstep(0.22, 0.68, nz.a.mul(0.7).add(small.mul(0.3))));
+            const albedo = mix(vec3(0.46, 0.41, 0.38).mul(small.mul(0.3).add(0.85)), vec3(0.90, 0.92, 0.96), steam).mul(crease);
             const lit = vec3(0).toVar();
             // moon: half-lambert on the surface, plus the forward glow through thin edges
             const nm = dot(N, MOON).mul(0.5).add(0.5);
@@ -352,7 +354,7 @@ export function buildComposite({ rtScene, rtVol, rtOver }) {
     const vol = texture(rtVol.texture, screenUV);
     const col = base.mul(vol.a).add(vol.rgb).toVar();
     // where thousands of bombs overlap at the vent their sum is capped, so it stays a colour and not a white hole
-    if (rtOver) col.addAssign(min(texture(rtOver.texture, screenUV).rgb, vec3(4.2, 2.0, 0.65)));
+    if (rtOver) col.addAssign(min(texture(rtOver.texture, screenUV).rgb, vec3(3.4, 1.35, 0.32)));
     return vec4(min(col, vec3(14)), 1);
   })();
   return new THREE.QuadMesh(mat);
