@@ -265,7 +265,7 @@ export function buildVolume({ tex, tier, rtScene }) {
           const fresh = clamp(sp.w, 0, 1);
           const ashD = smoothstep(0.035, 0.20, shaped).mul(1.6).mul(float(1).sub(fresh.mul(0.8)));
           // steam is thin and soft-edged where ash is dense and sharp
-          const steamD = clamp(sp.z.mul(small.mul(1.3).add(0.1)).mul(0.5), 0, 0.22);
+          const steamD = clamp(sp.z.mul(small.mul(1.3).add(0.15)).mul(0.65), 0, 0.3);
           // nothing is drawn right at the walls of the simulated box
           const edge = smoothstep(0.0, 0.07, min(uvw.x, float(1).sub(uvw.x))).mul(smoothstep(0.0, 0.07, min(uvw.z, float(1).sub(uvw.z)))).mul(smoothstep(0.0, 0.05, float(1).sub(uvw.y)));
           const dens = ashD.add(steamD).mul(edge);

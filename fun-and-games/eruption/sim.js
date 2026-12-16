@@ -346,7 +346,7 @@ fn solid(c: vec3i) -> bool {
   let g = textureLoad(ground, clamp(c.xz, vec2i(0), G - 1), 0).x;
   return U.box0.y + (f32(c.y) + 0.5) * U.box0.w < g;
 }
-fn windAt(y: f32) -> vec3f { let k = smoothstep(1.0, 5.5, y); return vec3f(U.wind.x, 0.0, U.wind.y) * k; }
+fn windAt(y: f32) -> vec3f { let k = 0.25 + 0.75 * smoothstep(0.8, 4.5, y); return vec3f(U.wind.x, 0.0, U.wind.y) * k; }
 `;
 
 const K_CURL = PRELUDE + /* wgsl */`
@@ -620,9 +620,9 @@ export class Sim {
     this.p = {
       dt: 1 / 60, intensity: 1, jet: 1.5, heat: 1.0, ash: 1.6, ventR: 0.22,
       buoy: 7.0, weight: 2.4, vort: 4.0, tropo: 4.4, stratLo: 0.03, stratHi: 0.5,
-      heatDecay: 0.05, ashDecay: 0.022, settle: 0.03, glowDecay: 2.0, steamDecay: 0.4, drag: 0.02,
-      windX: 0.10, windZ: 0.05, turb: 0.9, sigma: 14,
-      bolt: [0, 3, 0], boltOn: 0, ventLight: [0, WORLD.vent[1] + 0.16, 0], steam: 1.2,
+      heatDecay: 0.05, ashDecay: 0.022, settle: 0.03, glowDecay: 2.0, steamDecay: 0.2, drag: 0.02,
+      windX: 0.42, windZ: 0.14, turb: 0.9, sigma: 14,
+      bolt: [0, 3, 0], boltOn: 0, ventLight: [0, WORLD.vent[1] + 0.16, 0], steam: 2.0,
       mob: 0.235, yield: 0.0016, yieldCool: 9, rate: 0.011, coolRad: 0.045, coolCond: 0.0016, solidus: 0.22, freeze: 0.5,
       lavaDt: 1 / 60, bombMass: 0.00003, lavaVentR: 0.05, hVis: 0.0035,
       fiss: [-0.095, 0.245, 0.27, 0.11], omega: 1.8,

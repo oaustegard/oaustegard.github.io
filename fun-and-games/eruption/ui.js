@@ -56,12 +56,25 @@ class Sound {
       this.roar = c.createGain(); this.roar.gain.value = 0.03;
       this._loop(this.white).connect(bp).connect(this.roar).connect(this.master);
     }
-    this.ctx.resume();
+    // iOS mutes Web Audio when the ring switch is on silent unless the page declares itself as playback.
+    // Safari has an API for that; elsewhere on iOS a silent looping <audio> element has the same effect.
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* not supported */ }
+    if (!this.keep) {
+      const n = 8000, b = new Uint8Array(44 + n), v = new DataView(b.buffer);
+      b.set([82, 73, 70, 70], 0); v.setUint32(4, 36 + n, true); b.set([87, 65, 86, 69, 102, 109, 116, 32], 8);
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true);
+      v.setUint16(32, 1, true); v.setUint16(34, 8, true); b.set([100, 97, 116, 97], 36); v.setUint32(40, n, true); b.fill(128, 44);
+      this.keep = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' })));
+      this.keep.loop = true; this.keep.setAttribute('playsinline', '');
+    }
+    this.keep.play().catch(e => log('warn', 'silent audio element did not play', { error: String(e) }));
+    this.ctx.resume().then(() => log('info', 'audio context', { state: this.ctx.state, rate: this.ctx.sampleRate, session: navigator.audioSession ? navigator.audioSession.type : 'none' }),
+      e => log('warn', 'audio context did not resume', { error: String(e) }));
     this.on = true;
     this.master.gain.setTargetAtTime(0.9, this.ctx.currentTime, 0.4);
     return true;
   }
-  disable() { if (this.ctx) this.master.gain.setTargetAtTime(0, this.ctx.currentTime, 0.15); this.on = false; }
+  disable() { if (this.ctx) this.master.gain.setTargetAtTime(0, this.ctx.currentTime, 0.15); if (this.keep) this.keep.pause(); this.on = false; }
   follow(intensity) {
     if (!this.on) return;
     const t = this.ctx.currentTime;
