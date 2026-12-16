@@ -81,17 +81,31 @@ class Sound {
     this.rumble.gain.setTargetAtTime(0.22 + 0.5 * intensity, t, 0.4);
     this.roar.gain.setTargetAtTime(0.012 + 0.11 * intensity * intensity, t, 0.25);
   }
+  // Thunder is a roll, not a hit: several soft-edged bursts of low noise from along the bolt arrive one
+  // after another and blur together. Only a near bolt adds a short crack at the start.
   thunder(amp, distance) {
     if (!this.on) return;
-    const c = this.ctx, t = c.currentTime + 0.12 + distance * 0.11;
-    const s = c.createBufferSource(); s.buffer = this.white;
-    const lp = c.createBiquadFilter(); lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(2600, t); lp.frequency.exponentialRampToValueAtTime(110, t + 1.3);
-    const g = c.createGain(); const a = Math.min(1, 0.35 + 0.5 * amp) / (1 + distance * 0.08);
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(a, t + 0.015);
-    g.gain.exponentialRampToValueAtTime(a * 0.35, t + 0.25); g.gain.exponentialRampToValueAtTime(0.0008, t + 2.6);
-    s.connect(lp).connect(g).connect(this.master);
-    s.start(t, Math.random() * 1.5); s.stop(t + 2.8);
+    const c = this.ctx, t0 = c.currentTime + 0.15 + distance * 0.11;
+    const loud = Math.min(1, 0.4 + 0.5 * amp) / (1 + distance * 0.06);
+    const claps = 4 + Math.floor(Math.random() * 3);
+    for (let k = 0; k < claps; k++) {
+      const t = t0 + k * (0.16 + Math.random() * 0.3), len = 2.2 + Math.random() * 2.2;
+      const s = c.createBufferSource(); s.buffer = this.brown; s.playbackRate.value = 0.6 + Math.random() * 0.5;
+      const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.2;
+      lp.frequency.setValueAtTime(420 - k * 40, t); lp.frequency.exponentialRampToValueAtTime(70, t + len);
+      const g = c.createGain(), a = loud * (k === 0 ? 1 : 0.75 - k * 0.08);
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(a, t + 0.09 + k * 0.03);
+      g.gain.exponentialRampToValueAtTime(a * 0.4, t + len * 0.35); g.gain.exponentialRampToValueAtTime(0.0006, t + len);
+      s.connect(lp).connect(g).connect(this.master);
+      s.start(t, Math.random() * 2); s.stop(t + len + 0.1);
+    }
+    if (distance < 7.5) {
+      const s = c.createBufferSource(); s.buffer = this.white;
+      const bp = c.createBiquadFilter(); bp.type = 'lowpass'; bp.frequency.value = 1400; bp.Q.value = 0.2;
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t0); g.gain.linearRampToValueAtTime(loud * 0.28, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0006, t0 + 0.28);
+      s.connect(bp).connect(g).connect(this.master); s.start(t0, Math.random() * 2); s.stop(t0 + 0.3);
+    }
   }
   thump() {
     if (!this.on) return;

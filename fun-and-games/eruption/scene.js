@@ -23,6 +23,8 @@ export const U = {
   boltA: uniform(new THREE.Vector3(0, 3, 0)),
   boltB: uniform(new THREE.Vector3(0, 2, 0)),
   moonI: uniform(1),
+  veil: uniform(0),            // how much ash the eruption has put into the sky so far, 0 to 1
+  windDir: uniform(new THREE.Vector2(0.95, 0.32)),
   exposure: uniform(1),
   aspect: uniform(1),
   projY: uniform(1),            // projection scale: world size at distance 1 to half-screen heights
@@ -67,6 +69,11 @@ export const sky = Fn(([rd]) => {
   const disc = smoothstep(0.99962, 0.99972, md);
   const limb = sqrt(clamp(md.sub(0.99962).div(0.00038), 0, 1)).mul(0.35).add(0.65);
   col.addAssign(vec3(1.0, 0.97, 0.88).mul(disc).mul(limb).mul(2.4).mul(U.moonI));
+  // ash that has left the simulated air stays up: a veil that spreads downwind from above the mountain
+  // and thickens for as long as the eruption goes on, hiding the stars behind it
+  const down = dot(normalize(rd.xz.add(vec2(1e-4, 0))), U.windDir).mul(0.5).add(0.5);
+  const cover = U.veil.mul(smoothstep(0.02, 0.5, up)).mul(mix(0.45, 1.0, down));
+  col.assign(mix(col, vec3(0.013, 0.014, 0.017).add(MOON_COL.mul(pow(md, 6).mul(0.02))), clamp(cover, 0, 0.92)));
   return col;
 });
 

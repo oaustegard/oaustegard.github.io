@@ -446,7 +446,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   s.x *= exp(-U.phys2.w * dt);
   // toward the walls of the box the ash thins out, so the umbrella fades before it reaches them
   let wall = max(abs(pos.x / f32(G.x) - 0.5), abs(pos.z / f32(G.z) - 0.5)) * 2.0;
-  s.x *= exp(-dt * 0.9 * smoothstep(0.62, 1.0, wall));
+  s.x *= exp(-dt * 0.7 * smoothstep(0.82, 1.0, wall));
   s.z *= exp(-U.phys3.z * dt);
   s.w *= exp(-U.phys3.y * dt);
   // the vent
@@ -620,7 +620,7 @@ export class Sim {
     this.p = {
       dt: 1 / 60, intensity: 1, jet: 1.5, heat: 1.0, ash: 1.6, ventR: 0.22,
       buoy: 7.0, weight: 2.4, vort: 4.0, tropo: 4.4, stratLo: 0.03, stratHi: 0.5,
-      heatDecay: 0.05, ashDecay: 0.022, settle: 0.03, glowDecay: 2.0, steamDecay: 0.2, drag: 0.02,
+      heatDecay: 0.05, ashDecay: 0.004, settle: 0.03, glowDecay: 2.0, steamDecay: 0.2, drag: 0.02,
       windX: 0.42, windZ: 0.14, turb: 0.9, sigma: 14,
       bolt: [0, 3, 0], boltOn: 0, ventLight: [0, WORLD.vent[1] + 0.16, 0], steam: 2.0,
       mob: 0.235, yield: 0.0016, yieldCool: 9, rate: 0.011, coolRad: 0.045, coolCond: 0.0016, solidus: 0.22, freeze: 0.5,

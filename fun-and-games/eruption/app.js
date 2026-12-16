@@ -229,6 +229,9 @@ export async function start({ canvas, log, query, onStatus = () => {}, onStats =
     sim.p.bolt = lightning.lightPos; sim.p.boltOn = U.flash.value > 0.02 ? 1 : 0;
     U.ventGlow.value = 0.35 + 1.25 * Math.min(1.3, state.intensity) * (0.9 + 0.1 * Math.sin(state.t * 23) * Math.sin(state.t * 7.1));
     U.fountain.value = 0.25 + 0.75 * Math.min(1.4, state.intensity);
+    // the veil builds over about four minutes of strong eruption and thins very slowly in a lull
+    if (!state.paused) U.veil.value = Math.min(1, Math.max(0, U.veil.value + dt * (state.intensity - 0.3) / 170));
+    U.windDir.value.set(sim.p.windX, sim.p.windZ).normalize();
     if (q('flash')) { U.flash.value = +q('flash'); sim.p.boltOn = 1; }
 
     if (!state.paused) {
