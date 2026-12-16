@@ -63,10 +63,6 @@ export const sky = Fn(([rd]) => {
   const tw = sin(U.time.mul(h.mul(9).add(2)).add(h.mul(40))).mul(0.25).add(0.75);
   const star = smoothstep(0.93, 1.0, h).mul(exp(d.mul(d).mul(-90))).mul(tw).mul(smoothstep(-0.02, 0.12, up));
   col.addAssign(mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.86, 0.7), hash31(ip.add(3.1))).mul(star).mul(1.6));
-  // a band of unresolved stars across the sky
-  const band = exp(dot(rd, vec3(0.42, 0.55, -0.72)).mul(dot(rd, vec3(0.42, 0.55, -0.72))).mul(-14));
-  const dust = hash31(floor(rd.mul(55))).mul(0.5).add(hash31(floor(rd.mul(23))).mul(0.5));
-  col.addAssign(vec3(0.020, 0.024, 0.034).mul(band).mul(dust.mul(0.9).add(0.35)).mul(smoothstep(0.0, 0.25, up)));
   // the moon
   const disc = smoothstep(0.99962, 0.99972, md);
   const limb = sqrt(clamp(md.sub(0.99962).div(0.00038), 0, 1)).mul(0.35).add(0.65);
@@ -218,7 +214,7 @@ export function buildVolume({ tex, tier, rtScene }) {
     const trans = float(1).toVar();
     If(tF.greaterThan(tN), () => {
       // each ray starts at a different depth, and differently each frame, so the steps average out instead of banding
-      const jit = fract(sin(dot(screenCoordinate.xy.add(U.frame.mod(64).mul(7.31)), vec2(12.9898, 78.233))).mul(43758.5453));
+      const jit = interleavedGradientNoise(screenCoordinate.xy.add(U.frame.mod(32).mul(5.588238))).mul(0.6);
       const t = tN.add(jit.mul(dsSmall)).toVar();
       const cosM = dot(rd, MOON);
       // forward scattering: thin ash in front of the moon lights up

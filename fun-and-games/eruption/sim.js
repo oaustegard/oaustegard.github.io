@@ -271,11 +271,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let w = (vec2f(c) + 0.5) * dx - U.terr.x;
   // a lake in the crater, and two fissures on the flank that feed the flows
   let rv = length(w - U.vent.xz) / (U.lava3.z * 1.6);
-  if (rv < 1.0) { let add = 0.35 * U.lava.w * dt * (1.0 - rv * rv); h += add; heat += add; }
+  if (rv < 1.0 && h < 0.006) { let add = 0.35 * U.lava.w * dt * (1.0 - rv * rv); h += add; heat += add; }   // the lake only tops itself up
   let r1 = length(w - U.fiss.xy) / U.lava3.z;
-  if (r1 < 1.0) { let add = U.lava.w * dt * (1.0 - r1 * r1); h += add; heat += add; }
+  if (r1 < 1.0 && h < 0.02) { let add = U.lava.w * dt * (1.0 - r1 * r1); h += add; heat += add; }
   let r2 = length(w - U.fiss.zw) / U.lava3.z;
-  if (r2 < 1.0) { let add = 0.55 * U.lava.w * dt * (1.0 - r2 * r2); h += add; heat += add; }
+  if (r2 < 1.0 && h < 0.02) { let add = 0.55 * U.lava.w * dt * (1.0 - r2 * r2); h += add; heat += add; }
   // spatter from the fountain
   let m = f32(atomicExchange(&dep[c.y * n + c.x], 0)) * U.lava3.y;
   if (m > 0.0) { h += m; heat += m * 0.92; }
@@ -288,9 +288,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var rock = s.z;
   if (T < U.lava2.z) {
     let fr = min(1.0, U.lava2.w * dt * (1.0 - T / U.lava2.z) + 0.002);
-    rock += h * fr; h -= h * fr;
+    // frozen lava raises the ground only a little, and only so far: most of a flow's volume is lost to this model
+    rock = min(rock + h * fr * 0.25, 0.012); h -= h * fr;
   }
-  if (h < 2e-6) { rock += h; h = 0.0; T = 0.0; }
+  if (h < 2e-6) { h = 0.0; T = 0.0; }
   textureStore(dst, c, vec4f(h, T, rock, 0.0));
 }`;
 
@@ -443,6 +444,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   s.y -= strat * v.y * dt;
   s.y *= exp(-U.phys2.z * dt);
   s.x *= exp(-U.phys2.w * dt);
+  // toward the walls of the box the ash thins out, so the umbrella fades before it reaches them
+  let wall = max(abs(pos.x / f32(G.x) - 0.5), abs(pos.z / f32(G.z) - 0.5)) * 2.0;
+  s.x *= exp(-dt * 0.9 * smoothstep(0.62, 1.0, wall));
   s.z *= exp(-U.phys3.z * dt);
   s.w *= exp(-U.phys3.y * dt);
   // the vent
@@ -620,7 +624,7 @@ export class Sim {
       windX: 0.10, windZ: 0.05, turb: 0.9, sigma: 14,
       bolt: [0, 3, 0], boltOn: 0, ventLight: [0, WORLD.vent[1] + 0.16, 0], steam: 1.2,
       mob: 0.235, yield: 0.0016, yieldCool: 9, rate: 0.011, coolRad: 0.045, coolCond: 0.0016, solidus: 0.22, freeze: 0.5,
-      lavaDt: 1 / 60, bombMass: 0.0005, lavaVentR: 0.05, hVis: 0.0035,
+      lavaDt: 1 / 60, bombMass: 0.00003, lavaVentR: 0.05, hVis: 0.0035,
       fiss: [-0.095, 0.245, 0.27, 0.11], omega: 1.8,
     };
   }
