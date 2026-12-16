@@ -9,7 +9,7 @@ file by type:
 
 | Input | Engine | Output |
 |---|---|---|
-| Images (`png`, `jpg`, …) | OCR: **Indra OCR** (needs WebGPU) by default, **OCRia-nano-1** (WebGPU lines, or Markdown tables on the CPU), PaddleOCR **PP-OCRv6** (packed on WebGPU, onnxruntime-web otherwise) **Tesseract** (fine-tuned English) or **Nemotron 3.5 Parse** (large, most layout-aware); optionally a second model to compare against | Markdown (Indra) or text lines in reading order, with confidence |
+| Images (`png`, `jpg`, …) | OCR: **Indra OCR** (needs WebGPU) by default, **Indra Tiny** (about 1 MB, Apache-2.0, WebGPU or CPU), **OCRia-nano-1** (WebGPU lines, or Markdown tables on the CPU), PaddleOCR **PP-OCRv6** (packed on WebGPU, onnxruntime-web otherwise) **Tesseract** (fine-tuned English) or **Nemotron 3.5 Parse** (large, most layout-aware); optionally a second model to compare against | Markdown (Indra, Indra Tiny) or text lines in reading order, with confidence |
 | PDFs | pdf.js text layer when present, OCR fallback otherwise | per-page text, exact where the PDF is born-digital |
 | Audio / video (`mp4`, `mov`, `mkv`, `webm`, `mp3`, `wav`, `m4a`, `flac`, `ogg`, …) | Speech-to-text — **Whisper**, from quantized packs on a WebGPU engine ([whisper-pack](https://github.com/oaustegard/experiments/tree/main/whisper-pack)), or via Transformers.js | timestamped transcript, editable, with per-segment playback |
 | Documents (`docx`, `pptx`, `xlsx`, `odt`, EPUB, HTML, LaTeX, … — full list below) | **pandoc** 3.10, the official WebAssembly build, in a web worker | Markdown (GitHub or pandoc) or plain text |
@@ -33,10 +33,19 @@ first place.
   weights under Datalab's OpenRAIL-M license), writes each page as Markdown: headings,
   whole paragraphs, lists and tables, in the reading order it predicts. It corrects
   skew and 90-degree rotation first. It runs on the GPU through WebGPU, which current
-  Chrome, Edge and Safari provide. The code and about 2.3 MB of weights download from
+  Chrome, Edge and Safari provide. The code downloads from
   [austegard.com/experiments/indra-browser](https://austegard.com/experiments/indra-browser/web/)
-  on first use; models for other writing systems and its spelling-correction tables
+  and about 2.3 MB of weights from that experiment's R2 bucket on first use; models for other writing systems and its spelling-correction tables
   download only when a page needs them.
+- **Indra Tiny** ([datalab-to/indra-tiny](https://huggingface.co/datalab-to/indra-tiny),
+  Datalab's smallest Indra release: six models, 952 KB, code and weights under Apache-2.0)
+  also writes Markdown with headings, reading order and tables, and corrects skew and rotation.
+  It reads Latin, Cyrillic, Greek, Devanagari and Bengali script only. It runs on hand-written
+  WebGPU kernels, at about 0.4 to 1.2 s a page on a Mac, and falls back to the CPU without
+  WebGPU, at tens of seconds a page. The code and models download from
+  [austegard.com/experiments/indra-tiny](https://austegard.com/experiments/indra-tiny/web/)
+  on first use; on its test pages it writes the same Markdown as Datalab's Python package
+  ([write-up](https://github.com/oaustegard/experiments/blob/main/indra-tiny/RESULTS.md)).
 - **OCRia-nano-1** ([llamaindex/OCRia-nano-1](https://huggingface.co/llamaindex/OCRia-nano-1),
   8.1M parameters). With WebGPU it runs from int8-packed weights on WGSL kernels with a JS port of
   LiteParse's OCR page logic: about 4 MB on first run and about 1 s per page, returning text
