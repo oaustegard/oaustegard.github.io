@@ -123,7 +123,7 @@ const sound = new Sound();
 
 // ---------------------------------------------------------------- controls
 const QUALITY = [['', 'Automatic'], ['low', 'Low'], ['phone', 'Medium'], ['mid', 'High'], ['high', 'Very high'], ['ultra', 'Ultra']];
-const STATUS = { compile: 'Compiling shaders', warm: 'Letting the lava run', run: '', lost: 'The GPU device was lost. Reload to start again.' };
+const STATUS = { compile: 'Compiling shaders', warm: 'Waking the mountain', run: '', lost: 'The GPU device was lost. Reload to start again.' };
 
 function App({ bus }) {
   const [status, setStatus] = useState('compile');
@@ -135,6 +135,7 @@ function App({ bus }) {
   const apiRef = useRef(null);
   useEffect(() => { bus.status = setStatus; bus.stats = setStats; bus.api = a => { apiRef.current = a; setApi(a); }; bus.ready(); }, []);
   useEffect(() => { document.body.classList.toggle('quiet', quiet); }, [quiet]);
+  useEffect(() => { if (status === 'run') document.getElementById('still').classList.add('gone'); }, [status]);
   useEffect(() => {
     const key = e => {
       if (e.target.closest && e.target.closest('input, select, button, summary')) return;
@@ -153,7 +154,7 @@ function App({ bus }) {
   const pickQuality = e => { const u = new URL(location.href); if (e.target.value) u.searchParams.set('q', e.target.value); else u.searchParams.delete('q'); location.href = u.href; };
   const tierLabel = api ? (QUALITY.find(([k]) => k === api.tierName) || ['', api.tierName])[1] : '';
   return html`
-    <div class=${'veil' + (status === 'run' ? ' gone' : '')} aria-live="polite"><div><b>Eruption</b>${STATUS[status] || ''}</div></div>
+    <div class=${'veil' + (status === 'run' ? ' gone' : '')} aria-live="polite"><div>${STATUS[status] || ''}</div></div>
     ${api && html`<div class="bar" role="group" aria-label="Eruption controls">
       <button class="primary" onClick=${erupt}>Erupt</button>
       <label><span class="lbl">Strength</span>

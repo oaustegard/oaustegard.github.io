@@ -55,6 +55,7 @@ export async function start({ canvas, log, query, onStatus = () => {}, onStats =
 
   if (!fixed && !q('n')) {
     // three steps, timed to completion, decide whether this GPU wants a finer or coarser grid
+    sim.p.intensity = 0;   // timed with the vent shut, so the air is still clear when the eruption starts
     for (let i = 0; i < 2; i++) sim.step({ lava: false });
     await device.queue.onSubmittedWorkDone();
     const t0 = performance.now();
@@ -102,6 +103,7 @@ export async function start({ canvas, log, query, onStatus = () => {}, onStats =
   controls.minPolarAngle = 0.5; controls.maxPolarAngle = 1.56;
   controls.enablePan = false; controls.rotateSpeed = 0.55; controls.zoomSpeed = 0.7;
   let lastTouch = -1e9;
+  const pre = !!q('pre');   // draws the mountain before the eruption and holds it: how the loading picture is made
   controls.addEventListener('start', () => { lastTouch = performance.now(); });
   controls.addEventListener('end', () => { lastTouch = performance.now(); });
   if (q('cam')) { const c = q('cam').split(',').map(Number); camera.position.set(c[0], c[1], c[2]); if (c.length >= 6) controls.target.set(c[3], c[4], c[5]); if (c[6]) { camera.fov = c[6]; camera.updateProjectionMatrix(); } }
@@ -143,6 +145,7 @@ export async function start({ canvas, log, query, onStatus = () => {}, onStats =
   new ResizeObserver(resize).observe(canvas);
 
   // ---- the eruption over time: a few minutes of paroxysm and lull, on a loop
+  const T0 = 12;
   const state = { intensity: 1, user: 1, burst: 1, shake: 0, t: 12, phase: 0, paused: false, nextBolt: 0.4, lastBolt: -9 };
   const rand = (() => { let s = (+q('seed') || 20261216) >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; })();
   function conduct(dt) {
@@ -167,9 +170,10 @@ export async function start({ canvas, log, query, onStatus = () => {}, onStats =
   };
 
   // ---- prewarm so the first frame already has lava on the flanks and a column in the air
-  onStatus('warm');
-  const lavaWarm = q('lwarm') ? +q('lwarm') : (tier.lavaN >= 1024 ? 5200 : 2600);
-  const airWarm = q('warm') ? +q('warm') : 210;
+  // The page opens on the quiet mountain, the same view as its loading picture, and erupts from there.
+  // ?lwarm and ?warm run the lava and the air ahead first, for tests.
+  const lavaWarm = +q('lwarm') || 0;
+  const airWarm = +q('warm') || 0;
   {
     const t0 = performance.now();
     const keep = sim.p.rate;
@@ -227,7 +231,7 @@ export async function start({ canvas, log, query, onStatus = () => {}, onStats =
     }
     lightning.update(state.t, dt * skip, U);
     sim.p.bolt = lightning.lightPos; sim.p.boltOn = U.flash.value > 0.02 ? 1 : 0;
-    U.ventGlow.value = 0.35 + 1.25 * Math.min(1.3, state.intensity) * (0.9 + 0.1 * Math.sin(state.t * 23) * Math.sin(state.t * 7.1));
+    U.ventGlow.value = Math.min(1, (state.t - T0) / 1.2) * (0.35 + 1.25 * Math.min(1.3, state.intensity) * (0.9 + 0.1 * Math.sin(state.t * 23) * Math.sin(state.t * 7.1)));
     U.fountain.value = 0.25 + 0.75 * Math.min(1.4, state.intensity);
     // the veil builds over about four minutes of strong eruption and thins very slowly in a lull
     if (!state.paused) U.veil.value = Math.min(1, Math.max(0, U.veil.value + dt * (state.intensity - 0.3) / 170));
@@ -270,9 +274,10 @@ export async function start({ canvas, log, query, onStatus = () => {}, onStats =
     if (now - statT > 1000) { statT = now; onStats({ fps: fpsEma, tier: tierName, volScale, intensity: state.intensity, top: col ? col.top : 0 }); }
     if (q('debug') && col) console.log('col', JSON.stringify({ t: +state.t.toFixed(2), I: +state.intensity.toFixed(2), top: +col.top.toFixed(2), speed: +col.speed.toFixed(2), peak: +col.peak.toFixed(2), cells: col.cells.length }));
     window.__frames = frames;
+    if (frames === 3) { lastTouch = now - 3000; onStatus('run'); }   // the loading picture fades once real frames are on screen
   }
   renderer.setAnimationLoop(frame);
-  onStatus('run');
+  if (pre) state.paused = true;
   log('info', 'running', { tier: tierName, grid: sim.grid.join('x'), cells: sim.grid[0] * sim.grid[1] * sim.grid[2], lava: tier.lavaN, bombs: tier.bombs, size: [size.x, size.y] });
   let n10 = 0;
   setInterval(() => { if (document.hidden) return; n10++; if (n10 <= 3 || n10 % 6 === 0) log('info', 'fps', { fps: Math.round(fpsEma), volScale: +volScale.toFixed(2), tier: tierName }); }, 10000);
