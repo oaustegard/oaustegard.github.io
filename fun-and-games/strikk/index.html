@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Strikk: a knitting machine on the GPU</title>
+<meta name="description" content="A WebGPU knitting machine: it knits Selbu roses or your own words stitch by stitch in simulated wool, and you can grab the cloth.">
+<meta property="og:title" content="Strikk">
+<meta property="og:description" content="A WebGPU knitting machine. Draw a pattern, watch it knitted in wool, grab the cloth.">
+<meta name="theme-color" content="#0d0c0e">
+<script src="https://austegard.com/web-utilities/agent-log.js"></script>
+<script src="/experiments/gpu-bridge/web/relay.js"></script>
+<script>
+const BUILD = window.BUILD = "202612160001";   // keep equal to build.json
+window.relay = (window.Relay || { start() { return this; }, log() {}, warn() {}, error() {} }).start({ page: "strikk", build: BUILD });
+// A phone can keep a cached copy after a deploy: build.json is fetched past every cache.
+fetch("build.json", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(b => {
+  if (!b || b.build === BUILD) return;
+  window.relay.warn("stale page", { running: BUILD, current: b.build });
+  if (!sessionStorage.getItem("strikk-reloaded")) { sessionStorage.setItem("strikk-reloaded", "1"); location.reload(); }
+}).catch(() => {});
+</script>
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three.webgpu.js", "three/webgpu": "./vendor/three.webgpu.js", "three/tsl": "./vendor/three.tsl.js",
+  "three/addons/": "./vendor/addons/",
+  "preact": "./vendor/preact.module.js", "preact/hooks": "./vendor/hooks.module.js", "htm": "./vendor/htm.module.js"
+} }
+</script>
+<style>
+  :root { color-scheme: dark; --ink: #f1e8d6; --dim: #a79d8c; --red: #c5382f; --panel: rgb(17 15 17 / 0.78); --line: rgb(241 232 214 / 0.16); }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: #0d0c0e; color: var(--ink); overflow: hidden;
+    font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; accent-color: var(--red); }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  header { position: fixed; top: max(14px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); pointer-events: none; }
+  header h1 { margin: 0; font: 600 26px/1 ui-serif, Georgia, serif; letter-spacing: 0.02em; }
+  header p { margin: 4px 0 0; color: var(--dim); font-size: 12.5px; max-width: 30ch; }
+  .panel { position: fixed; right: max(12px, env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); width: min(292px, calc(100vw - 24px));
+    max-height: calc(100dvh - 24px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  .panel > summary { list-style: none; cursor: pointer; padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-weight: 600; }
+  .panel > summary::-webkit-details-marker { display: none; }
+  .panel > summary::after { content: "▾"; color: var(--dim); }
+  .panel:not([open]) > summary::after { content: "▸"; }
+  .panel .body { padding: 2px 14px 14px; display: grid; gap: 11px; }
+  label.row { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 10px; color: var(--dim); font-size: 12.5px; }
+  label.row input[type=range] { width: 100%; }
+  select, input[type=text], button { font: inherit; color: var(--ink); background: rgb(255 255 255 / 0.06); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; min-height: 36px; }
+  select, input[type=text] { width: 100%; }
+  button { cursor: pointer; }
+  button:hover { background: rgb(255 255 255 / 0.12); }
+  button.primary { background: var(--red); border-color: transparent; font-weight: 600; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+  .buttons > * { flex: 1; }
+  .swatches { display: flex; gap: 8px; align-items: center; }
+  .swatches label { position: relative; flex: 1; height: 34px; border-radius: 8px; border: 2px solid transparent; overflow: hidden; cursor: pointer; }
+  .swatches label.on { border-color: var(--ink); }
+  .swatches input[type=radio] { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .swatches input[type=color] { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; padding: 0; border: 0; background: none; cursor: pointer; }
+  .chart { width: 100%; image-rendering: pixelated; border-radius: 6px; border: 1px solid var(--line); touch-action: none; cursor: crosshair; display: block; }
+  .hint { color: var(--dim); font-size: 12px; margin: 0; }
+  progress { width: 100%; height: 6px; }
+  .check { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 12.5px; }
+  #fail { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; background: #0d0c0e; }
+  #fail div { max-width: 44ch; } #fail h2 { font: 600 22px ui-serif, Georgia, serif; }
+  @media (max-width: 640px) { header p { display: none; } .panel { top: auto; bottom: max(12px, env(safe-area-inset-bottom)); max-height: 62dvh; } }
+</style>
+</head>
+<body>
+<canvas id="stage" aria-label="A knitting machine knitting a patterned cloth"></canvas>
+<header><h1>Strikk</h1><p>Drag the cloth to pull it. Drag anywhere else to look around.</p></header>
+<div id="ui"></div>
+<div id="fail" hidden><div><h2>This needs WebGPU</h2><p id="failmsg">Strikk simulates and draws its wool on the GPU through WebGPU, which this browser does not offer. Current Chrome, Edge, Safari and Firefox do.</p></div></div>
+<script type="module" src="./ui.js"></script>
+</body>
+</html>
