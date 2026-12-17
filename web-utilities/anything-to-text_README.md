@@ -109,7 +109,11 @@ first place.
   annotations separately** splits each page that has annotations into two entries: the
   page content alone (the blank form) and the fields and annotations alone. The mode
   applies to PDFs added after it is set.
-- Large jobs process in batches — press **Run batch**, then **Continue**.
+- Pages are read one at a time, from the moment the files are added to the last page;
+  **Stop** ends the run after the page being read and **Run** goes on from there. Each
+  page's render, tiles and pdf.js images are freed as soon as it is read, and only the
+  previews near the screen keep a decoded image, so a long scan needs no more memory than
+  a short one.
 - **Exports**: copy all text, `.txt`, `.md` (Markdown when the engine writes it: Indra, Indra Tiny,
   OCRia on the CPU or Nemotron; plain text lines otherwise), `.json` (with normalized bounding boxes and
   per-segment confidence), and `.html` (an absolutely-positioned text layer that
@@ -189,10 +193,8 @@ mistake, so the marked words are where to look for errors.
   agree. The words they disagree on are also drawn on the page preview, red for the first
   model and outlined in blue for the second (click the preview to enlarge it); a word's box
   is its share of the detected line, so it is approximate. Pages taken from a PDF's
-  embedded text layer are exact and are not compared. Pages
-  are read in batches of **Batch size** (10 by default): when all the pages fit in one batch,
-  both models read them as soon as they are added; a larger set waits for **Run batch** and
-  **Continue**. Choosing a compare model after a run keeps the first model's readings and
+  embedded text layer are exact and are not compared. Both
+  models read each page as soon as the files are added. Choosing a compare model after a run keeps the first model's readings and
   reads only with the new one; choosing another replaces the comparison. The `.json` export
   carries the second reading under `compare`.
 - **Transcription**: the speech is cut into chunks of up to 30 seconds with the silence
@@ -215,7 +217,7 @@ their default.
 | `mode` | which section the page opens on | `ocr`, `transcribe`, `doc` (none: all) |
 | `ocr`, `ocr2` | OCR model, Compare with | `indra`, `tiny`, `small`, `tesseract` |
 | `math` | Math as LaTeX | `auto`, `on`, `off` |
-| `dpi`, `batch` | PDF DPI, Batch size | 200 (72-400), 10 (1-50) |
+| `dpi` | PDF DPI | 200 (72-400) |
 | `cols` | Columns | `auto`, `1`, `2`, `3` |
 | `order` | PDF text order | `geometric`, `pdf` |
 | `layers` | PDF layers | `flat`, `separate` |

@@ -105,6 +105,8 @@ button.ghost:disabled { color: var(--a2t-faint); border-color: var(--a2t-line); 
 .page .hdr-actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
 .src { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--a2t-line); color: var(--a2t-dim); }
 .src.ocr { color: var(--a2t-accent); border-color: color-mix(in srgb, var(--a2t-accent) 45%, transparent); }
+/* a long document is a long list of cards: the browser skips layout and paint of the ones far off screen */
+#pages > .page { content-visibility: auto; contain-intrinsic-size: auto none auto 480px; }
 .page .cols { display: flex; gap: 16px; margin-top: 8px; align-items: flex-start; --pw: clamp(260px, 32%, 640px); }
 /* two readings side by side need the room: a narrower preview (click still zooms it) */
 .page .cols.has-cmp { --pw: clamp(240px, 24%, 460px); }
@@ -309,7 +311,6 @@ mark.d { background: color-mix(in srgb, var(--a2t-cmp-a) 24%, transparent); colo
           </div>
         </div>
         <div><label class="field" for="dpi">PDF DPI</label><input id="dpi" type="number" value="200" step="50" min="72" max="400"></div>
-        <div><label class="field" for="batch">Batch size</label><input id="batch" type="number" value="10" step="1" min="1" max="50"></div>
         <div>
           <label class="field" for="columns">Columns</label>
           <select id="columns">
@@ -345,8 +346,8 @@ mark.d { background: color-mix(in srgb, var(--a2t-cmp-a) 24%, transparent); colo
         </div>
       </div>
       <div class="runbar">
-        <button id="run" class="primary" disabled>Run batch</button>
-        <button id="continue" class="ghost" disabled>Continue</button>
+        <button id="run" class="primary" disabled title="Read every page that is not read yet; new files start on their own">Run</button>
+        <button id="stop" class="ghost" disabled title="Stop after the page being read; Run goes on from there">Stop</button>
         <button id="estimate" class="ghost" disabled>Estimate</button>
         <button id="reset" class="ghost" disabled title="Clear the results and keep the files, to read them again">Clear results</button>
         <button id="clear" class="ghost" disabled title="Remove the files and their results">Clear</button>
@@ -858,7 +859,7 @@ const PDF_DOC_OPTS = {
 };
 
 
-const BUILD = "2026-12-16-indra-tiny-r2"; /* keep equal to anything-to-text_build.json */
+const BUILD = "2026-12-17-stream"; /* keep equal to anything-to-text_build.json */
 const relay = (window.Relay || { start() { return this; }, log() {}, warn() {}, error() {} }).start({ page: "anything-to-text", build: BUILD });
 window.a2tRelay = relay; /* the transcriber module below logs through the same relay */
 /* a cached copy of an older build reloads itself once */
@@ -875,7 +876,7 @@ fetch("anything-to-text_build.json", { cache: "no-store" }).then(r => (r.ok ? r.
 
 const $ = s => document.querySelector(s);
 const statusEl = $("#status"), etaEl = $("#eta"), pagesEl = $("#pages");
-const estimateBtn = $("#estimate"), runBtn = $("#run"), continueBtn = $("#continue"), clearBtn = $("#clear"), resetBtn = $("#reset");
+const estimateBtn = $("#estimate"), runBtn = $("#run"), stopBtn = $("#stop"), clearBtn = $("#clear"), resetBtn = $("#reset");
 const copyBtn = $("#copy"), txtBtn = $("#txt"), mdBtn = $("#md"), jsonBtn = $("#json"), htmlBtn = $("#html");
 const showJsonBtn = $("#show-json"), showHtmlBtn = $("#show-html");
 const overlay = $("#overlay"), ovBody = $("#ov-body"), ovTitle = $("#ov-title"), ovClose = $("#ov-close");
@@ -899,6 +900,23 @@ const paddles = {};            /* tier -> lazy PaddleOcrService */
 let pages = [];                /* { id, image, kind, render, status, text, lines, meanConf, ms, error, alt } -- alt: the compare model's reading */
 let nextIndex = 0;             /* pointer to the next unprocessed page */
 const pdfDocs = [];            /* keep pdf documents alive so lazy page render works */
+
+/* ---------- memory ----------
+   Pages are read one at a time, and nothing a reading makes outlives it except the text and
+   a small preview. A canvas keeps its pixels until the garbage collector reaches it, and
+   WebKit counts every live canvas against one fixed budget per page, which the collector
+   does not see; a page rendered at 200 DPI is about 15 MB, and its tiles and orientation
+   copies add as much again. A 113-page scan crashed Safari on an iPhone before this
+   (2026-12-17). So each canvas is emptied as soon as the reading is done with it, and the
+   pdf.js page drops its decoded images. */
+function freeCanvas(cv) { if (cv && cv.width) { cv.width = 0; cv.height = 0; } }
+async function releasePdfPage(pg) {
+  if (pg.kind !== "pdf" || !pg.pdfDoc) return;
+  try {
+    (await pg.getPdfPage()).cleanup();
+    await pg.pdfDoc.cleanup(true);   /* the worker's caches too; keepLoadedFonts, so text pages do not re-add fonts */
+  } catch (e) { console.warn("[memory] pdf cleanup", pg.image, e); }
+}
 
 /* ---------- OCR model selection ----------
    PP-OCRv6 in two tiers (medium was dropped: Indra reads better at a fraction of its
@@ -1381,7 +1399,7 @@ async function addPdf(file) {
         id: pages.length, image: label + " p." + pageNo + LAYER_SUFFIX[layer], kind: "pdf", layer,
         status: "pending", text: "", lines: [], segments: [], pageW: 0, pageH: 0,
         meanConf: 0, ms: 0, error: null, source: null, preview: null, forceOcr: false, forceText: false,
-        getPdfPage: () => doc.getPage(pageNo),
+        pdfDoc: doc, getPdfPage: () => doc.getPage(pageNo),
         render: async (scale) => {
           const pdfPage = await doc.getPage(pageNo);
           const viewport = pdfPage.getViewport({ scale });
@@ -1417,6 +1435,7 @@ async function renderPdfCanvas(pdfPage, viewport, layer) {
     }
   }
   fctx.putImageData(f, 0, 0);
+  freeCanvas(bare);
   return full;
 }
 
@@ -1465,6 +1484,7 @@ async function extractAnnotText(pdfPage, viewport) {
 async function accept(fileList) {
   const files = [...fileList];
   if (!files.length) return;
+  paused = false;
   setStatus("Reading input...");
   for (const f of files) {
     try {
@@ -1497,7 +1517,6 @@ function estimate() {
   const mins = secs / 60;
   const eta = mins >= 1 ? (mins.toFixed(1) + " min") : (secs + " s");
   let msg = pages.length + " page(s); " + remaining + " pending; about " + eta + " of processing.";
-  if (remaining > 10) msg += " Larger than 10 pages - process in batches: press Run, then Continue.";
   etaEl.textContent = msg;
   console.log("[estimate]", msg);
 }
@@ -1506,10 +1525,6 @@ function estimate() {
 function clampDpi() {
   const v = parseInt($("#dpi").value, 10);
   return Math.min(400, Math.max(72, isNaN(v) ? 200 : v));
-}
-function batchSize() {
-  const v = parseInt($("#batch").value, 10);
-  return Math.min(50, Math.max(1, isNaN(v) ? 10 : v));
 }
 
 /* Group boxes into lines by vertical proximity, then sort top-to-bottom, left-to-right.
@@ -1697,7 +1712,12 @@ function rotateCanvas(src, deg) {
   ctx.drawImage(src, -src.width / 2, -src.height / 2);
   return cv;
 }
-async function renderPage(pg, scale) { return rotateCanvas(await pg.render(scale), pg.rot || 0); }
+async function renderPage(pg, scale) {
+  const src = await pg.render(scale);
+  const cv = rotateCanvas(src, pg.rot || 0);
+  if (cv !== src) freeCanvas(src);
+  return cv;
+}
 
 /* ---------- automatic orientation ----------
    Run before the page is read, on a copy no longer than ORIENT_MAX, by the first PP-OCRv6
@@ -1759,20 +1779,25 @@ async function autoOrient(pg, canvas) {
   setStatus("Checking the orientation of " + pg.image + "...");
   const read = await orientReader(model);
   const small = fitCanvas(canvas, ORIENT_MAX);
-  const r0 = await read(small);
-  const s0 = orientScore(r0), tall = tallShare(r0);
-  let deg = null, s90 = null, s270 = null, s180 = null;
-  if (tall !== null && tall > ORIENT_SIDE) {
-    s90 = orientScore(await read(rotateCanvas(small, 90)));
-    s270 = orientScore(await read(rotateCanvas(small, 270)));
-    if (s90 !== null && (s270 === null || s90 > s270 + 0.05)) deg = 90;
-    else if (s270 !== null && (s90 === null || s270 > s90 + 0.05)) deg = 270;
-  } else if (s0 !== null && s0 >= ORIENT_SURE) {
-    deg = 0;
-  } else {
-    s180 = orientScore(await read(rotateCanvas(small, 180)));
-    if (s180 !== null) deg = (s0 === null || s180 > s0 + ORIENT_MARGIN) ? 180 : 0;
-    else if (s0 !== null) deg = 0;
+  const readTurned = async d => { const c = rotateCanvas(small, d); try { return await read(c); } finally { freeCanvas(c); } };
+  let r0, s0, tall, deg = null, s90 = null, s270 = null, s180 = null;
+  try {
+    r0 = await read(small);
+    s0 = orientScore(r0); tall = tallShare(r0);
+    if (tall !== null && tall > ORIENT_SIDE) {
+      s90 = orientScore(await readTurned(90));
+      s270 = orientScore(await readTurned(270));
+      if (s90 !== null && (s270 === null || s90 > s270 + 0.05)) deg = 90;
+      else if (s270 !== null && (s90 === null || s270 > s90 + 0.05)) deg = 270;
+    } else if (s0 !== null && s0 >= ORIENT_SURE) {
+      deg = 0;
+    } else {
+      s180 = orientScore(await readTurned(180));
+      if (s180 !== null) deg = (s0 === null || s180 > s0 + ORIENT_MARGIN) ? 180 : 0;
+      else if (s0 !== null) deg = 0;
+    }
+  } finally {
+    if (small !== canvas) freeCanvas(small);
   }
   const r = v => v === null ? null : +v.toFixed(3);
   console.log("[orient]", pg.image, "model", model, "tall", r(tall), "s0", r(s0), "s90", r(s90), "s270", r(s270), "s180", r(s180), "->", deg);
@@ -1788,19 +1813,29 @@ async function applyAutoRotate(pg, canvas) {
   pg.autoRot = deg;            /* null: could not tell, left as it is */
   if (!deg) return canvas;
   pg.rot = deg;
-  return rotateCanvas(canvas, deg);
+  const turned = rotateCanvas(canvas, deg);
+  freeCanvas(canvas);
+  return turned;
 }
 
-/* Downscaled preview data URL so each card can show the rendered page next to its text
-   without holding full-resolution canvases in memory. */
-function makePreview(canvas, maxW) {
-  const cap = maxW || 1600;
-  const scale = Math.min(1, cap / (canvas.width || 1));
+/* Each card shows the rendered page next to its text. The preview is a JPEG no wider than
+   PREVIEW_MAX, kept as a Blob (outside the JavaScript heap, as a data URL string would
+   not be) behind an object URL; only cards near the viewport decode it (previewWindow). */
+const PREVIEW_MAX = 1400;
+function dropPreview(pg) {
+  if (pg.preview && pg.preview.startsWith("blob:")) URL.revokeObjectURL(pg.preview);
+  pg.preview = null;
+}
+async function setPreview(pg, canvas) {
+  const scale = Math.min(1, PREVIEW_MAX / (canvas.width || 1));
   const pv = document.createElement("canvas");
   pv.width = Math.max(1, Math.round(canvas.width * scale));
   pv.height = Math.max(1, Math.round(canvas.height * scale));
   pv.getContext("2d").drawImage(canvas, 0, 0, pv.width, pv.height);
-  return pv.toDataURL("image/jpeg", 0.85);
+  const blob = await new Promise(res => pv.toBlob(res, "image/jpeg", 0.8));
+  dropPreview(pg);
+  if (blob) { pg.preview = URL.createObjectURL(blob); pg.previewW = pv.width; pg.previewH = pv.height; }
+  freeCanvas(pv);
 }
 
 /* Extract pdf.js text-layer runs as uniform {text, box, confidence} items in canvas
@@ -1855,11 +1890,16 @@ function buildResult(pg, items, source, res) {
    model's reading of the same render when Compare is on. */
 async function processPage(pg) {
   let canvas = null;
-  if (pg.status !== "done") {
-    canvas = await readPrimary(pg);
-    updatePage(pg);
+  try {
+    if (pg.status !== "done") {
+      canvas = await readPrimary(pg);
+      updatePage(pg);
+    }
+    await readCompare(pg, canvas);
+  } finally {
+    freeCanvas(canvas);
+    await releasePdfPage(pg);
   }
-  await readCompare(pg, canvas);
 }
 
 /* The primary reading. Returns the rendered canvas when the page was OCRed, so the compare
@@ -1886,7 +1926,8 @@ async function readPrimary(pg) {
     if (hasUsableText(pg.layer === "annots" ? annotItems : contentItems)) {
       const canvas = await renderPdfCanvas(pdfPage, viewport, pg.layer);
       pg.pageW = canvas.width; pg.pageH = canvas.height;
-      pg.preview = makePreview(canvas);
+      await setPreview(pg, canvas);
+      freeCanvas(canvas);
       buildResult(pg, items, "text", null);
       pg.ms = Math.round(performance.now() - t0);
       pg.status = "done";
@@ -1896,7 +1937,8 @@ async function readPrimary(pg) {
     if (pg.forceText) {
       const canvas = await renderPdfCanvas(pdfPage, viewport, pg.layer);
       pg.pageW = canvas.width; pg.pageH = canvas.height;
-      pg.preview = makePreview(canvas);
+      await setPreview(pg, canvas);
+      freeCanvas(canvas);
       buildResult(pg, items, "text", null);
       pg.ms = Math.round(performance.now() - t0);
       pg.status = "done";
@@ -1909,8 +1951,10 @@ async function readPrimary(pg) {
   /* OCR path: images, forced-OCR PDF pages, and text-less PDF pages. The model loads
      lazily here, so a PDF that is entirely born-digital never touches the weights. */
   const canvas = await applyAutoRotate(pg, await renderPage(pg, scale));
-  pg.preview = makePreview(canvas);
-  await readOcr(primaryModel(), pg, canvas, "primary");
+  try {
+    await setPreview(pg, canvas);
+    await readOcr(primaryModel(), pg, canvas, "primary");
+  } catch (e) { freeCanvas(canvas); throw e; }
   pg.ms = Math.round(performance.now() - t0);
   pg.status = "done";
   return canvas;
@@ -1925,8 +1969,9 @@ async function readCompare(pg, canvas) {
   pg.alt = { model: vs, image: pg.image, status: "pending" };
   updatePage(pg);
   const t0 = performance.now();
+  const own = !canvas;
   try {
-    if (!canvas) canvas = await renderPage(pg, clampDpi() / 72);
+    if (own) canvas = await renderPage(pg, clampDpi() / 72);
     setStatus("Comparing " + pg.image + " with " + OCR_LABEL[vs] + "...");
     await readOcr(vs, pg.alt, canvas, "compare");
     pg.alt.status = "done";
@@ -1934,6 +1979,8 @@ async function readCompare(pg, canvas) {
     pg.alt.status = "error";
     pg.alt.error = (e && e.message) || String(e);
     console.error("[compare] page failed", pg.image, e);
+  } finally {
+    if (own) freeCanvas(canvas);
   }
   pg.alt.ms = Math.round(performance.now() - t0);
   relay.log("compare page", { image: pg.image, a: pg.model, b: pg.alt.model, status: pg.alt.status, ms: pg.alt.ms });
@@ -2081,7 +2128,9 @@ async function recognizeTiled(canvas, label, read) {
     const sub = document.createElement("canvas");
     sub.width = c.w; sub.height = c.h;
     sub.getContext("2d").drawImage(canvas, c.x, c.y, c.w, c.h, 0, 0, c.w, c.h);
-    for (const r of await readTile(sub)) {
+    let got;
+    try { got = await readTile(sub); } finally { freeCanvas(sub); }
+    for (const r of got) {
       if (!r || !r.box) continue;
       all.push({
         text: r.text, confidence: r.confidence,
@@ -2094,25 +2143,34 @@ async function recognizeTiled(canvas, label, read) {
   return { items, meanConf: meanConfidence(null, items) };
 }
 
-async function runBatch() {
+/* Read every pending page, one at a time, to the end or until Stop. Pages added during the
+   run (a second file, pictures out of a document) are read in the same run. Memory stays
+   flat however long the run is (see freeCanvas), so there is no batch to wait for. */
+async function runAll() {
   if (nextIndex >= pages.length) return;
   setBusy(true);
-  const end = Math.min(pages.length, nextIndex + batchSize());
-  setStatus("Processing pages " + (nextIndex + 1) + "-" + end + " of " + pages.length + "...");
-  for (; nextIndex < end; nextIndex++) {
+  const t0 = performance.now(), from = nextIndex;
+  relay.log("run start", { from, pages: pages.length });
+  for (; nextIndex < pages.length && !paused; nextIndex++) {
     const pg = pages[nextIndex];
+    setStatus("Page " + (nextIndex + 1) + " of " + pages.length + "...");
     try {
       await processPage(pg);
     } catch (e) {
-      /* one bad page records its error and we keep going - never abort the batch */
+      /* one bad page records its error and we keep going - never abort the run */
       pg.status = "error";
       pg.error = (e && e.message) || String(e);
       console.error("[process] page failed", pg.image, e);
+      relay.error("page failed", { image: pg.image, e: pg.error });
     }
     updatePage(pg);
+    estimate();
+    /* let the page paint, and the collector run, between pages */
+    await new Promise(r => setTimeout(r, 0));
   }
   const remaining = pages.length - nextIndex;
-  setStatus(remaining > 0 ? ("Batch done. " + remaining + " page(s) remaining - press Continue.") : "Done.");
+  relay.log("run end", { from, to: nextIndex, remaining, stopped: paused, s: Math.round((performance.now() - t0) / 1000) });
+  setStatus(remaining > 0 ? ("Stopped. " + remaining + " page(s) left - press Run to go on.") : "Done.");
   setBusy(false);
   estimate();
 }
@@ -2149,19 +2207,22 @@ async function reprocessPage(id, mode) {
 /* Manual rotation. The preview turns at once; the page is read again once the clicks stop
    (so a half turn is two clicks and one read), by every model that is on. */
 const rotTimers = new Map();
-async function rotatedDataUrl(url, deg) {
-  const img = new Image(); img.src = url; await img.decode();
+async function rotatePreview(pg, deg) {
+  const img = new Image(); img.src = pg.preview; await img.decode();
   const cv = document.createElement("canvas");
   cv.width = img.naturalWidth; cv.height = img.naturalHeight;
   cv.getContext("2d").drawImage(img, 0, 0);
-  return rotateCanvas(cv, deg).toDataURL("image/jpeg", 0.85);
+  const turned = rotateCanvas(cv, deg);
+  if (turned !== cv) freeCanvas(cv);
+  await setPreview(pg, turned);
+  freeCanvas(turned);
 }
 async function rotatePage(id, deg) {
   const pg = pages[id];
   if (!pg || (running && !rotTimers.has(id))) { if (running) setStatus("Rotate once the current read has finished."); return; }
   pg.rot = (((pg.rot || 0) + deg) % 360 + 360) % 360;
   pg.rotManual = true;
-  if (pg.preview) { try { pg.preview = await rotatedDataUrl(pg.preview, deg); } catch (e) { console.error("[rotate] preview", e); } }
+  if (pg.preview) { try { await rotatePreview(pg, deg); } catch (e) { console.error("[rotate] preview", e); } }
   pg.status = "pending"; pg.alt = null; pg.error = null; pg.text = ""; pg.lines = []; pg.segments = [];
   updatePage(pg);
   clearTimeout(rotTimers.get(id));
@@ -2174,7 +2235,26 @@ async function rotatePage(id, deg) {
 }
 
 /* ---------- rendering (additive: each page block updates in place) ---------- */
+/* Only previews within a couple of screens of the viewport have an image source; the rest
+   drop theirs, so the browser can let go of the decoded pixels (about 8 MB a page at
+   PREVIEW_MAX). The img keeps its size from width and height either way. */
+const previewWindow = "IntersectionObserver" in window ? new IntersectionObserver(entries => {
+  for (const e of entries) {
+    const img = e.target;
+    if (e.isIntersecting) { if (img.getAttribute("src") !== img.dataset.src) img.src = img.dataset.src; }
+    else if (img.hasAttribute("src")) img.removeAttribute("src");
+  }
+}, { rootMargin: "150% 0px" }) : null;
+function watchPreviews(div) {
+  for (const img of div.querySelectorAll("img[data-src]")) {
+    if (previewWindow) previewWindow.observe(img); else img.src = img.dataset.src;
+  }
+}
+function unwatchPreviews(div) {
+  if (previewWindow) for (const img of div.querySelectorAll("img[data-src]")) previewWindow.unobserve(img);
+}
 function renderPages() {
+  if (previewWindow) previewWindow.disconnect();
   pagesEl.innerHTML = "";
   for (const pg of pages) {
     const div = document.createElement("div");
@@ -2182,11 +2262,12 @@ function renderPages() {
     div.id = "pg-" + pg.id;
     div.innerHTML = pageInner(pg);
     pagesEl.appendChild(div);
+    watchPreviews(div);
   }
 }
 function updatePage(pg) {
   const div = $("#pg-" + pg.id);
-  if (div) div.innerHTML = pageInner(pg);
+  if (div) { unwatchPreviews(div); div.innerHTML = pageInner(pg); watchPreviews(div); }
   /* an image from a document: hand its reading back, so the document text carries it */
   if (pg.origin && (pg.status === "done" || pg.status === "error"))
     window.dispatchEvent(new CustomEvent("ocr:page", { detail: { origin: pg.origin, status: pg.status, text: pg.text || "", markdown: pg.markdown || null, error: pg.error } }));
@@ -2260,7 +2341,8 @@ function diffBoxes(side, reading, cls) {
 /* the page preview with the disagreeing words drawn over it */
 function previewHtml(pg) {
   if (!pg.preview) return "";
-  const img = '<img src="' + pg.preview + '" alt="page preview">';
+  const dims = pg.previewW ? ' width="' + pg.previewW + '" height="' + pg.previewH + '" style="aspect-ratio:' + pg.previewW + ' / ' + pg.previewH + '"' : "";
+  const img = '<img data-src="' + pg.preview + '"' + dims + ' alt="page preview" decoding="async">';
   if (!(pg.status === "done" && pg.alt && pg.alt.status === "done" && pg.source === "ocr")) return img.replace("<img ", '<img class="preview" ');
   pageDiff(pg);
   const pct = v => (v * 100).toFixed(3) + "%";
@@ -2365,14 +2447,15 @@ function download(name, text, type) {
 }
 
 /* ---------- control state ---------- */
-let running = false;         /* a batch is being read */
+let running = false;         /* pages are being read */
+let paused = false;          /* Stop was pressed: the run ends after the current page, and nothing starts again by itself until Run */
 let rerunAfter = false;      /* a setting changed during a run: re-read when it ends */
 function setBusy(b) {
   running = b;
   resetBtn.disabled = b || !pages.some(p => p.status !== "pending");
   estimateBtn.disabled = b || !pages.length;
   runBtn.disabled = b || nextIndex >= pages.length;
-  continueBtn.disabled = b || nextIndex >= pages.length || nextIndex === 0;
+  stopBtn.disabled = !b;
   clearBtn.disabled = b;
 }
 function refreshControls() {
@@ -2380,8 +2463,8 @@ function refreshControls() {
   const more = nextIndex < pages.length;
   const someDone = pages.some(p => p.status === "done");
   estimateBtn.disabled = !has;
-  runBtn.disabled = !more;
-  continueBtn.disabled = !more || nextIndex === 0;
+  runBtn.disabled = running || !more;
+  stopBtn.disabled = !running;
   clearBtn.disabled = !has;
   resetBtn.disabled = running || !pages.some(p => p.status !== "pending");
   copyBtn.disabled = !someDone;
@@ -2405,10 +2488,10 @@ function resetResults() {
   estimate();
 }
 
-/* Run straight away when what is left fits in one batch; otherwise leave it to Run batch. */
+/* Read whatever is pending straight away, unless Stop was pressed. */
 function autoRun() {
-  if (running || !pages.length || nextIndex >= pages.length) return;
-  if (pages.length - nextIndex <= batchSize()) runBatch().then(afterRun);
+  if (running || paused || !pages.length || nextIndex >= pages.length) return;
+  runAll().then(afterRun);
 }
 function afterRun() {
   refreshControls();
@@ -2421,21 +2504,19 @@ function afterRun() {
 }
 
 /* The compare model changed. The primary readings stay; readings by an old compare model
-   are dropped, and the pages that now need a compare reading are read at once when they
-   fit in one batch, as new files are; a larger set waits for Run batch. */
+   are dropped, and the pages that now need a compare reading are read at once. */
 function compareChanged() {
   syncVsOptions();
   A2T.sync();
   estimate();
   if (!pages.length) return;
-  if (running) { if (!rerunAfter) rerunAfter = "compare"; setStatus("Compare model changed - comparing when this batch ends."); return; }
+  if (running) { if (!rerunAfter) rerunAfter = "compare"; setStatus("Compare model changed - comparing when this pass ends."); return; }
   const vs = compareModel();
   for (const p of pages) if (p.alt && p.alt.model !== vs) p.alt = null;
   renderPages();
   if (vs) {
     const first = pages.findIndex(p => p.status !== "done" || (p.source === "ocr" && !(p.alt && p.alt.status === "done")));
     if (first >= 0 && first < nextIndex) nextIndex = first;
-    if (pages.length - nextIndex > batchSize()) setStatus("Compare model set - press Run batch to read the pages with " + OCR_LABEL[vs] + " too.");
   }
   refreshControls();
   estimate();
@@ -2447,19 +2528,21 @@ function syncVsOptions() {
   if (vsSel.value && vsSel.value === tierSel.value) vsSel.value = "";
 }
 
-/* A reading setting changed: results read with the old one are cleared, and a page set that fits in one batch is
+/* A reading setting changed: results read with the old one are cleared and the pages are
    read again at once. During a run, this happens when the run ends. */
 function settingsChanged() {
   if (!pages.length) return;
-  if (running) { rerunAfter = true; setStatus("Settings changed - re-reading when this batch ends."); return; }
-  if (!pages.some(p => p.status !== "pending")) { autoRun(); return; }
-  resetResults();
-  if (pages.length <= batchSize()) autoRun();
-  else setStatus("Settings changed - results cleared. Press Run batch to read again.");
+  if (running) { rerunAfter = true; setStatus("Settings changed - re-reading when this pass ends."); return; }
+  if (pages.some(p => p.status !== "pending")) resetResults();
+  if (paused) setStatus("Settings changed - results cleared. Press Run to read again.");
+  autoRun();
 }
 
 function clearAll() {
+  for (const p of pages) dropPreview(p);
+  for (const d of pdfDocs) d.destroy().catch(() => {});
   pages = []; nextIndex = 0; pdfDocs.length = 0;
+  if (previewWindow) previewWindow.disconnect();
   pagesEl.innerHTML = ""; etaEl.textContent = "";
   refreshControls();
   setStatus("Cleared. Choose images or a PDF.");
@@ -2482,7 +2565,7 @@ document.getElementById("autorot").addEventListener("change", () => {
   for (const p of pages) if (!p.rotManual) { p.rot = 0; p.autoRot = undefined; }
   A2T.sync(); settingsChanged();
 });
-for (const id of ["math", "dpi", "batch", "columns", "textorder"]) document.getElementById(id).addEventListener("change", () => { A2T.sync(); settingsChanged(); });
+for (const id of ["math", "dpi", "columns", "textorder"]) document.getElementById(id).addEventListener("change", () => { A2T.sync(); settingsChanged(); });
 /* the layer mode decides how many entries a PDF becomes, so it applies at intake */
 document.getElementById("pdflayers").onchange = () => {
   A2T.sync();
@@ -2494,7 +2577,7 @@ document.getElementById("pdflayers").onchange = () => {
    the other settings only when they differ from the default. */
 const OCR_URL = [
   ["ocr", tierSel, null], ["ocr2", vsSel, ""], ["math", document.getElementById("math"), "auto"],
-  ["dpi", document.getElementById("dpi"), "200"], ["batch", document.getElementById("batch"), "10"],
+  ["dpi", document.getElementById("dpi"), "200"],
   ["cols", document.getElementById("columns"), "auto"], ["order", document.getElementById("textorder"), "geometric"],
   ["layers", document.getElementById("pdflayers"), "flat"], ["rot", document.getElementById("autorot"), "on"],
 ];
@@ -2511,10 +2594,10 @@ A2T.register("ocr", {
   hasContent: () => pages.length > 0,
 });
 /* Indra is the default; without WebGPU, readOcr switches the select to PP-OCRv6 small (packed engine when WebGPU has an adapter, else onnxruntime-web) */
-runBtn.onclick = () => runBatch().then(afterRun);
-continueBtn.onclick = () => runBatch().then(afterRun);
+runBtn.onclick = () => { paused = false; autoRun(); };
+stopBtn.onclick = () => { if (!running) return; paused = true; stopBtn.disabled = true; setStatus("Stopping after this page..."); };
 clearBtn.onclick = clearAll;
-resetBtn.onclick = () => { resetResults(); setStatus("Results cleared. Press Run batch, or change a setting, to read again."); };
+resetBtn.onclick = () => { resetResults(); setStatus("Results cleared. Press Run, or change a setting, to read again."); };
 copyBtn.onclick = async () => {
   try { await navigator.clipboard.writeText(allText()); setStatus("Copied all text to clipboard."); }
   catch (e) { console.error("[copy] failed", e); setStatus("Copy failed: " + (e && e.message || e)); }
@@ -2571,7 +2654,7 @@ pagesEl.addEventListener("click", async e => {
 
 
 setStatus("Ready - choose images or a PDF.");
-estimateBtn.disabled = true; runBtn.disabled = true; continueBtn.disabled = true; clearBtn.disabled = true; resetBtn.disabled = true;
+estimateBtn.disabled = true; runBtn.disabled = true; stopBtn.disabled = true; clearBtn.disabled = true; resetBtn.disabled = true;
 
 </script>
 
