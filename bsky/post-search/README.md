@@ -3,8 +3,8 @@
 Search every post on the austegard.com Bluesky account, including the Twitter archive (2009–2022) and the
 Mastodon archive (2022–2024) that were re-posted into it with their original dates. Each archived post starts
 with `🐦 Archive:` or `🐘 Archive:`, which is how the build tells a post's source; a reply inherits the source
-of the post that starts its thread. It can also search the posts by others that the account has liked, and the
-posts you have saved on Bluesky. Live at <https://austegard.com/bsky/post-search/>.
+of the post that starts its thread. It can also search the posts by others that the account has liked and, after you sign in with
+Bluesky, the posts you have saved (any account can sign in; the saved posts are the signed-in account's own). Live at <https://austegard.com/bsky/post-search/>.
 
 ## Using it
 
@@ -20,16 +20,18 @@ posts you have saved on Bluesky. Live at <https://austegard.com/bsky/post-search
   mistyped word would otherwise return hundreds of posts through pieces like "q" and "z". When no post uses the words, the summary says so. `"phrases"` must appear
   exactly, `+word` must appear and `-word` must not (whole words after plural stemming, in the text, image alt
   text or link card); all three filter both rankings. `?q=` links answer from the snapshot as soon as it loads.
-- **Mine, liked, saved.** Three checkboxes choose whose posts are searched (`in=`): the account's own posts (on by
-  default), the posts by others it has liked, and your saved posts (bookmarks). Liked posts are in the snapshot
-  with their SparseUp terms, entities and topic coordinates; likes made since the snapshot are read from the PDS and
-  the posts from the public AppView. Saved posts are private, so checking the box asks for a Bluesky sign-in
-  through the shared `/bsky` OAuth client (`atproto-oauth.js`, which asks for
-  `rpc:app.bsky.bookmark.getBookmarks?aud=*`), and the page reads them with `app.bsky.bookmark.getBookmarks`
-  through the PDS. They are kept only in the page: BM25 at once, SparseUp terms once Hybrid has encoded them, and
-  no entities or topic. A sign-in made on another `/bsky` page before Post Search asked for that permission is
-  refused, and the page asks to sign in again. A post by someone else shows its author and a liked or saved badge.
-  Topics are clustered over the kinds checked, so liked posts shape them only while they are searched.
+- **Mine, liked, saved.** Three checkboxes choose which posts are searched (`in=mine,likes,saved`; `liked` is
+  accepted for `likes`): the account's own posts (on by default), the posts by others the account has liked, and
+  the posts that whoever signs in has saved on Bluesky (bookmarks). At least one box stays checked. Liked posts are
+  in the snapshot with their SparseUp terms, entities and topic coordinates; likes made since the snapshot are read
+  from the account's server and the posts from Bluesky's public API (`public.api.bsky.app`, the AppView). Saved
+  posts are private, so checking the box asks for a Bluesky sign-in through `../atproto-oauth.js`, the OAuth client
+  the sign-in pages under `/bsky/` share (it asks for `rpc:app.bsky.bookmark.getBookmarks?aud=*`). The page then
+  reads them with `app.bsky.bookmark.getBookmarks` and keeps them only in the page: the text ranking at once,
+  SparseUp terms once Hybrid (below) has encoded them, and no entities or topic. A sign-in from another `/bsky/`
+  page may lack that permission; the page then asks to sign in again. A post by someone else shows its author and
+  a liked or saved badge. Topics are clustered over the boxes checked, so liked posts shape them only while they
+  are searched.
 - **Badges and terms.** Each result says which ranking found it (text, SparseUp terms or both; with Hybrid on,
   BM25, SparseUp or both), and shows the SparseUp terms it matched, in italics when they are not query words.
 - **Hybrid.** The checkbox (or `?hybrid=1`) downloads the SparseUp model (151 MB, int8, from
@@ -68,8 +70,8 @@ posts you have saved on Bluesky. Live at <https://austegard.com/bsky/post-search
   public AppView (`app.bsky.feed.getPosts`, 25 at a time) on every run, so a deleted post leaves the snapshot the
   next day. It leaves out the account's own posts (already there) and posts by authors labelled
   `!no-unauthenticated`, who asked not to be shown to logged-out viewers. A liked post's vector and tags are kept
-  by cid like the posts', its entity senses are resolved together with the posts', and its topic coordinates are
-  projected into the posts' SVD basis, which they do not change.
+  by record content id like the posts', its entities are resolved together with the posts' (see Entities), and its
+  topic coordinates use the basis fitted on the account's own posts (see Topics).
 - **Links.** The text that is indexed and encoded has its links normalised; the page shows them as written.
   Hashtag and mention links (the Mastodon archive's `mastodon.social/tags/ChatGPT`, `mastodon.social/@user`)
   become `#ChatGPT` and `@user`; links to the platforms themselves (twitter.com, t.co, x.com, mastodon.social,
@@ -87,17 +89,18 @@ posts you have saved on Bluesky. Live at <https://austegard.com/bsky/post-search
   applies the sparse head itself, so the workflow never executes the custom Python that ships in the model's
   Hugging Face repo.
 - **File format.** `b"PSN1"`, a little-endian u32 header length, a JSON header (build time, account, model
-  revisions, entity type names and each section's offset and length after the header), then five gzip
+  revisions, entity type names and each section's offset and length after the header), then eight gzip
   sections. `posts`: one JSON array per post, newest first, `[rkey, createdAt, text, source, parent, facets,
   embed, cid, GLiNER entities]`. `vecs`: u32 offsets (n + 1), then u16 term ids, u8 weights and one f32 scale
   per post; post i's terms are `ids[off[i]:off[i+1]]` and a term's weight is its u8 value times the post's
   scale. Term ids are the model's vocabulary ids after its built-in fold, which maps case and spacing variants
   of a word to one id. `vocab`: each lowercased word to the term ids the posts use, for the labels under each result and for query
   words the tokenizer breaks into pieces.
-  `lsa`: topic coordinates (below). `senses`: each post's entities after the correction described below, and in
-  its `liked` list each liked post's. `liked`, `liked_vecs` and `liked_lsa`: the liked posts, most recently liked
-  first, as `posts`, `vecs` and `lsa`; a liked row has the post's full `at://` uri in place of the rkey, its parent
-  as a full uri, and two more fields, `[did, handle, display name]` of the author and the time of the like. Everything is in one file so the
+  `lsa`: topic coordinates (below). `senses`: an object whose `posts` and `liked` lists give each post's and each
+  liked post's entities after the correction described below. `liked`, `liked_vecs` and `liked_lsa`: the liked
+  posts, most recently liked first, as `posts`, `vecs` and `lsa`; a liked row has the post's full `at://` uri in
+  place of the rkey, its parent as a full uri, and two more fields at indexes 9 and 10: `[did, handle, display
+  name]` of the author and the time of the like. Everything is in one file so the
   5-minute cache of `raw.githubusercontent.com` can never hand the page posts from one build and vectors from
   another.
 - **Entities.** The build tags each post not in the previous snapshot with
@@ -145,7 +148,7 @@ posts you have saved on Bluesky. Live at <https://austegard.com/bsky/post-search
   survived dropping common terms, replies to others and poorly described posts from the clustering, so it is shown
   in grey as "no single subject" (two of its three label words conversational, such as "yeah" or "people"). Posts newer than
   the snapshot have no topic until the next build.
-- **Page files.** `index.html` and `search.js` do the loading, both rankings and the rendering in the browser;
+- **Page files.** `index.html` and `search.js` (which imports `../atproto-oauth.js` for the saved posts' sign-in) do the loading, both rankings and the rendering in the browser;
   the BM25 index is built when the page loads. `timeline.js` draws the timeline and `topics.js` the topics (both WebGPU, or Canvas 2D where
   WebGPU is missing). `build.json` holds a build id, and a page cached with an older id reloads itself.
   `sparseup/` is the WebGPU implementation of SparseUp that Hybrid runs, copied from

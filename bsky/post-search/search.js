@@ -17,7 +17,7 @@ import { Timeline } from "./timeline.js";
 import { Topics, denseRows } from "./topics.js";
 import { BskyOAuth } from "/bsky/atproto-oauth.js";
 
-const BUILD = "2026-12-17-1";
+const BUILD = "2026-12-17-2";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -603,7 +603,7 @@ function filters() {   // kind, source and entity filters; the date range is app
 
 const kindBox = (k) => $(`k-${k}`);
 function activeKinds() { let m = 0; for (const k of KIND_NAMES) if (kindBox(k).checked) m |= KIND[k]; return m; }
-const kindsParam = (v) => { const ks = (v ?? "mine").split(",").filter((k) => k in KIND); return ks.length ? ks : ["mine"]; };
+const kindsParam = (v) => { const ks = (v ?? "mine").split(",").map((k) => (k === "liked" ? "likes" : k)).filter((k) => k in KIND); return ks.length ? ks : ["mine"]; };
 
 // ---------- topics ----------
 
