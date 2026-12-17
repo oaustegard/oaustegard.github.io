@@ -859,9 +859,30 @@ const PDF_DOC_OPTS = {
 };
 
 
-const BUILD = "2026-12-17-stream"; /* keep equal to anything-to-text_build.json */
+const BUILD = "2026-12-17-gpumem"; /* keep equal to anything-to-text_build.json */
 const relay = (window.Relay || { start() { return this; }, log() {}, warn() {}, error() {} }).start({ page: "anything-to-text", build: BUILD });
 window.a2tRelay = relay; /* the transcriber module below logs through the same relay */
+/* With logging on (?log=1), count the GPU buffers every engine creates and destroys, so the log shows live
+   GPU memory after each page. A buffer left to the garbage collector stays counted, which is what WebKit
+   charges the tab for. An iPhone run died after 8 pages and its log held nothing past startup (2026-12-17). */
+const gpuMem = (() => {
+  if (!relay.active || typeof GPUDevice === "undefined" || typeof GPUBuffer === "undefined") return null;
+  const live = new WeakMap();
+  let bytes = 0, count = 0, peak = 0;
+  const create = GPUDevice.prototype.createBuffer, destroy = GPUBuffer.prototype.destroy;
+  GPUDevice.prototype.createBuffer = function (d) {
+    const b = create.call(this, d);
+    live.set(b, d.size); bytes += d.size; count++; if (bytes > peak) peak = bytes;
+    return b;
+  };
+  GPUBuffer.prototype.destroy = function () {
+    const n = live.get(this);
+    if (n !== undefined) { live.delete(this); bytes -= n; count--; }
+    return destroy.call(this);
+  };
+  const mb = v => Math.round(v / 1048576);
+  return () => ({ gpu_mb: mb(bytes), gpu_buffers: count, gpu_peak_mb: mb(peak) });
+})();
 /* a cached copy of an older build reloads itself once */
 fetch("anything-to-text_build.json", { cache: "no-store" }).then(r => (r.ok ? r.json() : null)).then(b => {
   if (!b || !b.build || b.build === BUILD) return;
@@ -1216,6 +1237,11 @@ async function recognizeOcria(pg, canvas) {
 const NEMOTRON_ENGINE = "https://austegard.com/experiments/nemotron-parse-pack/web/engine/nemotron.js";
 const NEMOTRON_PACK = "https://model-packs.austegard.workers.dev/nemotron-parse-pack/v35i8/";
 let nemo = null, nemoLoading = null;
+/* A phone reads at half size (1024 x 832), as nemotron-parse-pack's own page does: at full size the engine
+   holds about 1.5 GB of GPU memory, which closed an iPhone tab (nemotron-parse-pack RESULTS.md finding 6).
+   4,096 tokens, also as there: each doubling of the decoder's cache past that costs up to 346 MB more. */
+const NEMOTRON_PHONE = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+const NEMOTRON_MAX_TOKENS = 4096;
 async function ensureNemotron() {
   if (nemo) return nemo;
   if (!navigator.gpu) throw new Error("Nemotron Parse needs WebGPU, which this browser lacks");
@@ -1238,7 +1264,7 @@ async function ensureNemotron() {
 async function recognizeNemotron(pg, canvas) {
   const t0 = performance.now();
   let n = 0;
-  const r = await nemo.parse(canvas, { maxTokens: 9000,
+  const r = await nemo.parse(canvas, { maxTokens: NEMOTRON_MAX_TOKENS, ...(NEMOTRON_PHONE ? { size: { height: 1024, width: 832 } } : {}),
     onToken: () => { if (++n % 64 === 0) setStatus("OCR " + pg.image + " (Nemotron Parse): " + n + " tokens written..."); } });
   pg.pageW = canvas.width; pg.pageH = canvas.height;
   /* one item per block with text; the decoder's block order is its reading order */
@@ -2165,6 +2191,12 @@ async function runAll() {
     }
     updatePage(pg);
     estimate();
+    if (relay.active) {
+      /* one line per page, sent at once: a page that dies mid-run still leaves how far it got and what it held */
+      relay.log("page done", { n: nextIndex + 1, of: pages.length, status: pg.status, engine: pg.engine || pg.source, ms: pg.ms,
+                               lines: pg.lines.length, ...(gpuMem ? gpuMem() : {}) });
+      relay.flush && relay.flush();
+    }
     /* let the page paint, and the collector run, between pages */
     await new Promise(r => setTimeout(r, 0));
   }
