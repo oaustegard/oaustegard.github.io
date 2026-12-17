@@ -52,10 +52,12 @@ const SPACE = [
   'space:com.austegard.pad?authority=*&collection=com.austegard.pad.outbox',
   'space:com.austegard.pad?collection=com.austegard.pad.outbox&manage=create'
 ];
+/* Calls proxied to the Bluesky AppView: Post Search reads the account's saved posts (bookmarks are private). */
+const RPC = ['rpc:app.bsky.bookmark.getBookmarks?aud=*'];
 export const SHARED_METADATA = '/bsky/oauth-client-metadata.json';
-export const SHARED_SCOPE = ['atproto', ...REPO, ...SPACE].join(' ');
+export const SHARED_SCOPE = ['atproto', ...REPO, ...RPC, ...SPACE].join(' ');
 /** without the space grants, for a server that refuses them */
-export const SHARED_FALLBACK = ['atproto', ...REPO].join(' ');
+export const SHARED_FALLBACK = ['atproto', ...REPO, ...RPC].join(' ');
 
 /** Whether a granted scope string covers the repo writes these pages make. */
 export function scopeFits(granted) {

@@ -7,11 +7,17 @@
 // scores them against the documents' SparseUp vectors from the snapshot, and ranks by that score alone. Posts
 // newer than the snapshot come straight from the PDS; they get BM25 at once and SparseUp vectors once the model
 // is loaded.
+//
+// Three kinds of post can be searched, each with its own checkbox (in=mine,likes,saved; mine alone by default): the
+// account's own posts, the posts it has liked (in the snapshot, with vectors and entities, plus likes since then
+// from the PDS and the public AppView), and its saved posts (bookmarks), which are private and so are read in the
+// browser after a Bluesky sign-in. A post can be of several kinds; idx.kind holds a bit per kind.
 
 import { Timeline } from "./timeline.js";
 import { Topics, denseRows } from "./topics.js";
+import { BskyOAuth } from "/bsky/atproto-oauth.js";
 
-const BUILD = "2026-12-12-1";
+const BUILD = "2026-12-17-1";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -20,6 +26,9 @@ const PACK = "https://model-packs.austegard.workers.dev/sparseup-v2/int8-v1/";
 const TOKENIZERS = "https://cdn.jsdelivr.net/npm/@huggingface/tokenizers@0.2.0/dist/tokenizers.mjs";   // as sparseup/sparseup.js
 const SNAP_CACHE = "post-search-snap-v1", MODEL_CACHE = "post-search-model-v1";
 const PAGE = 50, RRF_K = 60, ARM_DEPTH = 300;
+const APPVIEW = "https://public.api.bsky.app";
+const KIND = { mine: 1, likes: 2, saved: 4 }, KIND_NAMES = Object.keys(KIND);
+const NO_CATCHUP = new URLSearchParams(location.search).get("catchup") === "0";   // tests: the snapshot alone
 
 const $ = (id) => document.getElementById(id);
 const R = globalThis.Relay ?? { log() {}, warn() {}, error() {} };
@@ -57,7 +66,11 @@ async function loadSnapshot() {
   R.log("snapshot", { n: posts.length, built: header.built, bytes: buf.byteLength, from, ms: ms() });
   const json = async (name) => header.sections[name] ? JSON.parse(new TextDecoder().decode(await gunzip(sec(name)))) : null;
   const lsa = header.sections.lsa ? new Int8Array((await gunzip(sec("lsa"))).buffer) : null;
-  return { header, posts, vecsGz: sec("vecs"), vocab: await json("vocab"), senses: await json("senses"), lsa };
+  // Posts the account has liked (older snapshots have none).
+  const liked = (await json("liked")) ?? [];
+  const likedLsa = header.sections.liked_lsa ? new Int8Array((await gunzip(sec("liked_lsa"))).buffer) : null;
+  return { header, posts, vecsGz: sec("vecs"), vocab: await json("vocab"), senses: await json("senses"), lsa,
+           liked, likedVecsGz: header.sections.liked_vecs ? sec("liked_vecs") : null, likedLsa };
 }
 
 async function parseVecs(gz, n) {
@@ -116,6 +129,42 @@ function rowOf(r, bySource) {
   const extra = mt.endsWith("images") ? media.images.map((i) => i.alt ?? "").join(" ")
     : mt.endsWith("external") ? `${media.external.title ?? ""} ${media.external.description ?? ""}` : "";
   return { row: [k, v.createdAt ?? "", v.text ?? "", src, par ? (par.startsWith(`at://${DID}/`) ? rkeyOf(par) : par) : null, facets, embed, r.cid], extra };
+}
+
+// A post by someone else (liked or saved), from an AppView post view: the row has the full at:// uri in place
+// of the rkey, the parent as a full uri, and the author as row[9] = [did, handle, display name].
+function foreignRow(pv) {
+  const { row, extra } = rowOf({ uri: pv.uri, cid: pv.cid, value: pv.record ?? {} }, () => null);
+  row[0] = pv.uri; row[3] = "bluesky"; row[4] = pv.record?.reply?.parent?.uri ?? null; row[8] = null;
+  row[9] = [pv.author?.did ?? "", pv.author?.handle ?? "", pv.author?.displayName ?? ""];
+  return { row, extra };
+}
+const hiddenAuthor = (pv) => (pv.author?.labels ?? []).some((l) => l.val === "!no-unauthenticated");
+
+// Likes made since the snapshot: the like records newer than its newest, then the posts from the public AppView.
+async function catchUpLikes(maxRkey) {
+  const pds = await pdsOf(DID);
+  const uris = [];
+  let cur = null;
+  for (let page = 0; page < 10; page++) {
+    const u = `${pds}/xrpc/com.atproto.repo.listRecords?repo=${DID}&collection=app.bsky.feed.like&limit=100` + (cur ? `&cursor=${cur}` : "");
+    const d = await (await fetch(u)).json();
+    let done = false;
+    for (const r of d.records ?? []) {
+      if (rkeyOf(r.uri) <= maxRkey) { done = true; break; }
+      const s = r.value?.subject?.uri ?? "";
+      if (s.includes("/app.bsky.feed.post/") && !s.startsWith(`at://${DID}/`)) uris.push(s);
+    }
+    cur = d.cursor;
+    if (done || !cur) break;
+  }
+  const out = [];
+  for (let i = 0; i < uris.length; i += 25) {
+    const q = uris.slice(i, i + 25).map((u) => "uris=" + encodeURIComponent(u)).join("&");
+    const d = await (await fetch(`${APPVIEW}/xrpc/app.bsky.feed.getPosts?${q}`)).json();
+    for (const pv of d.posts ?? []) if (!hiddenAuthor(pv)) out.push(foreignRow(pv));
+  }
+  return out;
 }
 
 async function catchUp(maxRkey, bySource) {
@@ -263,19 +312,21 @@ async function cachedFetch(url, onBytes) {
   return new Response(blob, { headers });
 }
 
-function buildSparseIndex(v, n) {
-  // Inverted index over the snapshot's document vectors: term id -> (doc, weight) postings.
-  const { off, ids, vals, scale } = v;
-  let maxId = 0;
-  for (let i = 0; i < ids.length; i++) if (ids[i] > maxId) maxId = ids[i];
+function buildSparseIndex(segs) {
+  // Inverted index over the snapshot's document vectors (the posts, then the liked posts: segs[i] = { v, base, n },
+  // doc ids base..base+n-1): term id -> (doc, weight) postings.
+  let maxId = 0, tot = 0;
+  for (const { v: { ids } } of segs) { tot += ids.length; for (let i = 0; i < ids.length; i++) if (ids[i] > maxId) maxId = ids[i]; }
   const start = new Uint32Array(maxId + 2);
-  for (let i = 0; i < ids.length; i++) start[ids[i] + 1]++;
+  for (const { v: { ids } } of segs) for (let i = 0; i < ids.length; i++) start[ids[i] + 1]++;
   for (let i = 1; i < start.length; i++) start[i] += start[i - 1];
-  const fill = start.slice(0, -1), doc = new Uint32Array(ids.length), w = new Float32Array(ids.length);
-  for (let d = 0; d < n; d++) {
-    for (let j = off[d]; j < off[d + 1]; j++) { const p = fill[ids[j]]++; doc[p] = d; w[p] = vals[j] * scale[d]; }
+  const fill = start.slice(0, -1), doc = new Uint32Array(tot), w = new Float32Array(tot);
+  for (const { v: { off, ids, vals, scale }, base, n } of segs) {
+    for (let d = 0; d < n; d++) {
+      for (let j = off[d]; j < off[d + 1]; j++) { const p = fill[ids[j]]++; doc[p] = base + d; w[p] = vals[j] * scale[d]; }
+    }
   }
-  return { start, doc, w, n, extra: new Map() };   // extra: doc -> {id: weight} for posts encoded in the browser
+  return { start, doc, w, extra: new Map() };   // extra: doc -> {id: weight} for posts encoded in the browser
 }
 
 async function ensureModel() {
@@ -308,7 +359,7 @@ async function ensureModel() {
   try { return await spLoading; } catch (e) { spLoading = null; throw e; }
 }
 
-// Posts from the PDS that are newer than the snapshot have no vectors yet: encode them in the browser.
+// Posts newer than the snapshot (and saved posts) have no vectors yet: encode them in the browser.
 let freshBusy = null;
 async function encodeFresh(model) {
   while (freshBusy) await freshBusy;   // one pass at a time (catch-up can add rows mid-pass)
@@ -319,7 +370,7 @@ async function encodeFresh(model) {
 
 async function encodeFreshPass(model) {
   const todo = [];
-  for (let d = idx.nSnap; d < idx.rows.length; d++) if (!sparse.extra.has(d)) todo.push(d);
+  for (let d = idx.nVec; d < idx.rows.length; d++) if (!sparse.extra.has(d)) todo.push(d);
   for (let i = 0; i < todo.length; i += 16) {
     const batch = todo.slice(i, i + 16);
     const vecs = await onGpu(() => model.encode(batch.map((d) => idx.indexText[d].slice(0, 1500) || " "), "document", 128));
@@ -342,7 +393,10 @@ async function sparseScores(q) {
 }
 
 async function ensureSparse() {
-  if (!sparse) { idx.vecs = await parseVecs(idx.vecsGz, idx.nSnap); sparse = buildSparseIndex(idx.vecs, idx.nSnap); }
+  if (sparse) return;
+  idx.segs = [{ v: await parseVecs(idx.vecsGz, idx.nSnap), base: 0, n: idx.nSnap }];
+  if (idx.likedVecsGz && idx.nLiked) idx.segs.push({ v: await parseVecs(idx.likedVecsGz, idx.nLiked), base: idx.nSnap, n: idx.nLiked });
+  sparse = buildSparseIndex(idx.segs);
 }
 
 // ---------- the query's own tokens against the SparseUp terms (no model) ----------
@@ -441,9 +495,10 @@ const tokenOf = (id) => (sp ? sp.token(id) : idWord[id] ?? "").trim().toLowerCas
 function docTermWeights(d) {   // {id: weight} for one document (for the expansion chips)
   if (sparse.extra.has(d)) return sparse.extra.get(d);
   const out = {};
-  if (d >= idx.nSnap) return out;
-  const v = idx.vecs;
-  for (let j = v.off[d]; j < v.off[d + 1]; j++) out[v.ids[j]] = v.vals[j] * v.scale[d];
+  const seg = idx.segs.find((g) => d >= g.base && d < g.base + g.n);
+  if (!seg) return out;
+  const v = seg.v, i = d - seg.base;
+  for (let j = v.off[i]; j < v.off[i + 1]; j++) out[v.ids[j]] = v.vals[j] * v.scale[i];
   return out;
 }
 
@@ -465,14 +520,16 @@ function indexEntities() {
   if (S) {   // corrected entities from the build (scripts/post-search/entities.py)
     aliasOf = new Map(Object.entries(S.aliases ?? {})); dropped = new Set(S.drop ?? []);
     for (const [key, , , , nameKey] of S.senses) if (key !== nameKey) nameSenses.set(nameKey, [...(nameSenses.get(nameKey) ?? []), key]);
-    S.posts.forEach((list, d) => {
-      for (const si of list) { const [key, name, label, , nameKey] = S.senses[si]; add(key, name, label, nameKey, d); }
+    const fromSenses = (lists, base) => lists?.forEach((list, i) => {
+      for (const si of list) { const [key, name, label, , nameKey] = S.senses[si]; add(key, name, label, nameKey, base + i); }
     });
+    fromSenses(S.posts, 0);
+    fromSenses(S.liked, idx.nSnap);
   }
   // Posts the snapshot has no corrected entities for (newer than it, or an old snapshot): GLiNER's tags,
   // mapped through the build's aliases; a split name goes to its largest sense.
   const names = new Map(), labels = new Map();
-  for (let d = S ? idx.nSnap : 0; d < idx.rows.length; d++) {
+  for (let d = S ? idx.nVec : 0; d < idx.rows.length; d++) {
     for (const [text, li] of idx.rows[d][8] ?? []) {
       let k = entKey(text);
       k = aliasOf.get(k) ?? k;
@@ -517,13 +574,17 @@ function renderEntityPanel(docs) {
   const count = new Map();
   for (const d of docs) for (const k of docEnts[d] ?? []) if (!efilt.includes(k) && !efilt.includes(ents.get(k)?.nameKey)) count.set(k, (count.get(k) ?? 0) + 1);
   const top = [...count].filter(([, n]) => n > 1 || docs.length < 20).sort((a, b) => b[1] - a[1]).slice(0, 14);
-  $("ents").innerHTML = top.length ? `<span class="lab">${docs.length === idx.rows.length ? "Most mentioned" : "Mentioned in these posts"}</span>${top.map(([k, n]) => entButton(k, n)).join("")}` : "";
+  const kinds = activeKinds(), all = docs.length === idx.kind.filter((m) => m & kinds).length;
+  $("ents").innerHTML = top.length ? `<span class="lab">${all ? "Most mentioned" : "Mentioned in these posts"}</span>${top.map(([k, n]) => entButton(k, n)).join("")}` : "";
   $("efilters").innerHTML = (tfilt >= 0 && topics ? `<button type="button" class="ent on topic" data-untopic="1" style="--c:${(([r, g, b]) => `rgb(${r * 255 | 0},${g * 255 | 0},${b * 255 | 0})`)(topics.colorOf(tfilt))}" title="remove topic filter">topic: ${esc(topics.label(tfilt))} ×</button>` : "") + efilt.map((k) => `<button type="button" class="ent on l${ents.get(k)?.label ?? ents.get(nameSenses.get(k)?.[0])?.label}" data-unent="${esc(k)}" title="remove filter">${esc(entName(k))} ×</button>`).join("");
 }
 
 // ---------- search ----------
 
-const idx = { rows: [], indexText: [], bm: new BM25(), nSnap: 0, vecsGz: null, vecs: null, header: null };   // rows: snapshot, then fresh
+// rows: the snapshot's posts (nSnap), its liked posts (nLiked; nVec = nSnap + nLiked rows have vectors), then rows
+// added in the browser (posts and likes since the snapshot, saved posts). kind[d]: KIND bits; uriDoc: at:// uri -> d.
+const idx = { rows: [], indexText: [], kind: [], uriDoc: new Map(), bm: new BM25(), nSnap: 0, nLiked: 0, nVec: 0,
+              vecsGz: null, likedVecsGz: null, segs: [], header: null };
 let seq = 0, shown = PAGE, last = null;
 
 function rank(sc, keep) {
@@ -532,11 +593,17 @@ function rank(sc, keep) {
   return ids.sort((a, b) => sc[b] - sc[a]);
 }
 
-function filters() {   // source and entity filters; the date range is applied after the timeline is counted
-  const src = $("src").value;
+function filters() {   // kind, source and entity filters; the date range is applied after the timeline is counted
+  const src = $("src").value, kinds = activeKinds();
   const sets = efilt.map(entDocs);
-  return (d) => (src === "all" || idx.rows[d][3] === src) && sets.every((s) => s.has(d));
+  return (d) => (idx.kind[d] & kinds) && (src === "all" || idx.rows[d][3] === src) && sets.every((s) => s.has(d));
 }
+
+// ---------- kinds: my posts, liked, saved ----------
+
+const kindBox = (k) => $(`k-${k}`);
+function activeKinds() { let m = 0; for (const k of KIND_NAMES) if (kindBox(k).checked) m |= KIND[k]; return m; }
+const kindsParam = (v) => { const ks = (v ?? "mine").split(",").filter((k) => k in KIND); return ks.length ? ks : ["mine"]; };
 
 // ---------- topics ----------
 
@@ -559,10 +626,10 @@ const LABEL_SKIP = new Set("http https www com org net html htm php status amp l
 // Words are taken from the post text with links removed, so link paths ("original", "status") do not label topics.
 const URLISH = /https?:\/\/\S+|\b[\w.-]+\.(?:com|org|net|io|ly|social|app|co|no|be|gl|me|us|uk|ai|dev)\b\S*/gi;
 let _labelPosts = null;
-function labelPosts() {   // word -> posts using it (snapshot posts only)
+function labelPosts() {   // word -> posts using it (the snapshot's posts and liked posts)
   if (_labelPosts) return _labelPosts;
   const m = new Map();
-  for (let d = 0; d < idx.nSnap; d++) for (const t of new Set(terms(idx.indexText[d].replace(URLISH, " ")))) {
+  for (let d = 0; d < idx.nVec; d++) for (const t of new Set(terms(idx.indexText[d].replace(URLISH, " ")))) {
     let a = m.get(t); if (!a) m.set(t, (a = [])); a.push(d);
   }
   return (_labelPosts = m);
@@ -575,13 +642,16 @@ const CHATTER = new Set(("yeah yes yep nope thanks thank lol haha joke never rea
   "agree right though actually maybe probably pretty feel love hate wow damn sorry fun funny stupid seriously exactly " +
   "true wrong point said saying ever always nothing anything everything someone anyone kind bit lot").split(" "));
 function topicLabels(assign, k, size) {
-  const N = idx.nSnap, best = Array.from({ length: k }, () => []), cnt = new Float32Array(k);
+  // Rates are over the clustered posts (assign >= 0): the kinds shown when clustering, with a vector.
+  let N = 0;
+  for (let d = 0; d < assign.length; d++) if (assign[d] >= 0) N++;
+  const best = Array.from({ length: k }, () => []), cnt = new Float32Array(k);
   for (const [term, docs] of labelPosts()) {
     if (term.length < 3 || /^\d+$/.test(term) || STOP.has(term) || LABEL_SKIP.has(term)) continue;
-    const df = docs.length;
-    if (df < 4) continue;
+    let df = 0;
     cnt.fill(0);
-    for (const d of docs) if (assign[d] >= 0) cnt[assign[d]]++;
+    for (const d of docs) if (assign[d] >= 0) { df++; cnt[assign[d]]++; }
+    if (df < 4) continue;
     for (let c = 0; c < k; c++) {
       if (cnt[c] < 3) continue;
       const fc = cnt[c] / size[c], fa = df / N, lift = fc / fa, sc = fc * Math.log(lift);
@@ -596,7 +666,7 @@ function topicLabels(assign, k, size) {
   const entBest = Array.from({ length: k }, () => []);
   for (const [key, e] of ents) {
     let df = 0; cnt.fill(0);
-    for (const d of e.docs) if (d < N) { df++; if (assign[d] >= 0) cnt[assign[d]]++; }
+    for (const d of e.docs) if (d < assign.length && assign[d] >= 0) { df++; cnt[assign[d]]++; }
     if (df < 4) continue;
     for (let c = 0; c < k; c++) {
       if (cnt[c] < 3) continue;
@@ -615,11 +685,21 @@ function topicLabels(assign, k, size) {
   return { labels, generic };
 }
 
-let rowsLSA = null;
+let rowsLSA = null, clusteredKinds = 0;
 async function recluster(k, pick = -1) {
   if (!idx.lsa) return;
-  rowsLSA ??= { ...denseRows(idx.lsa, idx.nSnap, idx.header.lsa_dims), n: idx.nSnap };
-  const r = await topics.cluster(rowsLSA, k, { labeler: topicLabels });
+  if (!rowsLSA) {   // the posts' rows, then the liked posts' (projected into the same basis by the build)
+    const dims = idx.header.lsa_dims, n = idx.likedLsa ? idx.nVec : idx.nSnap, q = new Int8Array(n * dims);
+    q.set(idx.lsa.subarray(0, idx.nSnap * dims));
+    if (idx.likedLsa) q.set(idx.likedLsa.subarray(0, idx.nLiked * dims), idx.nSnap * dims);
+    rowsLSA = { ...denseRows(q, n, dims), n };
+  }
+  // Cluster only the kinds shown, so liked posts shape the topics only when they are searched.
+  const kinds = clusteredKinds = activeKinds() & (KIND.mine | KIND.likes), ok = rowsLSA.ok.slice();
+  let left = 0;
+  for (let d = 0; d < rowsLSA.n; d++) if (!(idx.kind[d] & kinds)) ok[d] = 0; else left += ok[d];
+  if (left < 3 * k) { search(); return; }   // saved posts alone have no topic rows
+  const r = await topics.cluster({ ...rowsLSA, ok }, k, { labeler: topicLabels });
   R.log("topics", r);
   tfilt = pick >= 0 && pick < k ? pick : -1;
   topics.setPicked(tfilt);
@@ -636,7 +716,8 @@ const monthNo = (iso) => +iso.slice(0, 4) * 12 + (+iso.slice(5, 7) - 1);
 const monthOf = (d) => monthNo(idx.rows[d][1]) - m0;
 
 function initTimeline(p) {
-  const all = idx.rows.map((r) => monthNo(r[1])).filter((m) => m > 0);
+  // Others' posts (liked) can carry any createdAt a client wrote: keep the span between 2006 and this month.
+  const now = monthNo(new Date().toISOString()), all = idx.rows.map((r) => monthNo(r[1])).filter((m) => m >= 2006 * 12 && m <= now);
   m0 = Math.min(...all);
   const m1 = Math.max(monthNo(new Date().toISOString()), ...all);
   months = [];
@@ -708,7 +789,7 @@ async function search({ typing = false } = {}) {
     // The encoder's ranking alone. Fused with BM25 by reciprocal rank, a post that shares no word with the query
     // drops out: every post both rankings list outscores one that only the encoder lists.
     const spRank = rank(second.sc, keep);
-    const noVec = (d) => d >= idx.nSnap && !sparse.extra.has(d);   // newer than the snapshot, not encoded yet
+    const noVec = (d) => d >= idx.nVec && !sparse.extra.has(d);   // newer than the snapshot, not encoded yet
     const inBm = new Set(bmRank.slice(0, ARM_DEPTH)), inSp = new Set(spRank);
     order = spRank.length ? [...spRank, ...bmRank.filter(noVec)] : bmRank;
     info = { ...info, arm: `SparseUp (query encoded on the GPU in ${info.encodeMs.toFixed(0)} ms)`, qv: second.qv, inBm, inSp, hybrid };
@@ -737,7 +818,7 @@ async function search({ typing = false } = {}) {
 
 const enc = new TextEncoder(), dec = new TextDecoder();
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const postUrl = (rk) => `https://bsky.app/profile/${HANDLE}/post/${rk}`;
+const postUrl = (row) => row[9] ? `https://bsky.app/profile/${row[9][0]}/post/${rkeyOf(row[0])}` : `https://bsky.app/profile/${HANDLE}/post/${row[0]}`;
 
 function highlight(s, terms) {
   if (!terms?.size) return esc(s);
@@ -805,8 +886,11 @@ function card(d, info) {
   const reply = row[4] ? `<span class="badge">${row[4].startsWith("at://") ? "reply" : "thread"}</span>` : "";
   const [ta, tb] = info.hybrid ? ["BM25", "SparseUp"] : ["text", "SparseUp terms"];
   const arms = info.inBm ? `<span class="badge arms" title="found by ${info.inBm.has(d) && info.inSp.has(d) ? `${ta} and ${tb}` : info.inBm.has(d) ? ta : tb}">${info.inBm.has(d) && info.inSp.has(d) ? "both" : info.inBm.has(d) ? `${ta} only` : `${tb} only`}</span>` : "";
-  return `<li class="post"><div class="pmeta"><a href="${postUrl(row[0])}" rel="noopener" class="date">${date}</a>
-    <span class="badge src-${row[3]}">${SRC[row[3]]}</span>${reply}${arms}</div>
+  const who = row[9] ? `<a class="who" href="https://bsky.app/profile/${esc(row[9][0])}" rel="noopener" title="${esc(row[9][2] || row[9][1])}">@${esc(row[9][1] || row[9][0])}</a>` : "";
+  const kind = (idx.kind[d] & KIND.likes ? `<span class="badge kind" title="a post you liked">♥ liked</span>` : "")
+    + (idx.kind[d] & KIND.saved ? `<span class="badge kind" title="a post you saved">saved</span>` : "");
+  return `<li class="post"><div class="pmeta"><a href="${postUrl(row)}" rel="noopener" class="date">${date}</a>
+    ${who}<span class="badge src-${row[3]}">${SRC[row[3]]}</span>${kind}${reply}${arms}</div>
     ${renderText(row, info.terms)}${embedLine(row[6])}${chips(d, info)}${entLine(d)}</li>`;
 }
 
@@ -844,13 +928,15 @@ function syncUrl() {
   if ($("hybrid").checked) p.set("hybrid", "1");
   if ($("sort").value !== "rel") p.set("sort", $("sort").value);
   if ($("src").value !== "all") p.set("src", $("src").value);
+  const kinds = KIND_NAMES.filter((k) => kindBox(k).checked);
+  if (kinds.join() !== "mine") p.set("in", kinds.join());
   for (const k of efilt) p.append("e", k);
   if (tl && tl.range[0] > 0) p.set("from", months[tl.range[0]]);
   if (tl && tl.range[1] < months.length - 1) p.set("to", months[tl.range[1]]);
   if (topics?.k && topics.k !== 16) p.set("k", topics.k);
   if (tfilt >= 0) p.set("topic", tfilt);
   for (const k of ["data", "log"]) { const v = new URLSearchParams(location.search).get(k); if (v) p.set(k, v); }
-  history.replaceState(null, "", p.toString() ? "?" + p : location.pathname);
+  history.replaceState(null, "", p.toString() ? "?" + p.toString().replace(/%2C/g, ",") : location.pathname);
 }
 
 function setToggle(state, note = "") {
@@ -894,64 +980,192 @@ async function checkBuild() {
   } catch (e) { /* offline */ }
 }
 
+// Add a row of the given kind; a post already listed (by its at:// uri) only gains the kind. -> true when added.
+function addRow(row, extra = "", kind = KIND.mine) {
+  const uri = row[9] ? row[0] : `at://${DID}/app.bsky.feed.post/${row[0]}`, have = idx.uriDoc.get(uri);
+  if (have !== undefined) { idx.kind[have] |= kind; return false; }
+  idx.uriDoc.set(uri, idx.rows.length);
+  idx.rows.push(row); idx.kind.push(kind);
+  const t = normalizeLinks((row[2].replace(PREFIX, "") + (extra ? "\n" + extra : "")).trim()).trim();
+  idx.indexText.push(t);
+  idx.bm.add(t + (row[6]?.title ? " " + row[6].title : ""));
+  return true;
+}
+
+// After rows were added in the browser: refresh the index, the entities and the vectors, then search again.
+function rowsAdded() {
+  idx.bm.finish();
+  indexEntities();
+  if (sp) encodeFresh(sp).then(() => $("hybrid").checked && search());
+  updateCounts();
+  if ($("q").value || efilt.length || tfilt >= 0) search(); else renderEmpty();
+}
+
+// ---------- liked posts since the snapshot ----------
+
+let likesFresh = null;
+function ensureLikesFresh() {
+  if (likesFresh || idx.header?.max_like_rkey === undefined || NO_CATCHUP) return;
+  likesFresh = catchUpLikes(idx.header.max_like_rkey).then((rows) => {
+    let n = 0;
+    for (const { row, extra } of rows) if (addRow(row, extra, KIND.likes)) n++;
+    R.log("likes catch-up", { fresh: rows.length, added: n });
+    if (rows.length) rowsAdded();
+  }).catch((e) => R.warn("likes catch-up failed", { err: String(e) }));
+}
+
+// ---------- saved posts (bookmarks: private, so read after a Bluesky sign-in) ----------
+
+const auth = new BskyOAuth({ onStatus: (t) => savedNote(t, "loading") });
+let savedState = null;   // null, "loading", "ready" or "signin"
+
+function savedNote(text, kind = "", signIn = false) {
+  const el = $("saved-note");
+  el.className = kind;
+  el.textContent = text;
+  if (signIn) {
+    let last = null;
+    try { last = JSON.parse(localStorage.getItem(`bsky-oauth:${location.pathname}:lastHandle`)); } catch (e) { /* none */ }
+    el.insertAdjacentHTML("beforeend", ` <input id="saved-handle" size="14" aria-label="Bluesky handle" value="${esc(last || HANDLE)}"> <button type="button" id="saved-signin">Sign in to Bluesky</button>`);
+  }
+}
+
+async function loadSaved(res) {
+  if (savedState === "ready" || savedState === "loading") return;
+  savedState = "loading";
+  savedNote("loading saved posts…", "loading");
+  try {
+    if (res === undefined) res = await auth.init();
+    if (!res) {
+      savedState = "signin";
+      savedNote(auth.stale ? "Sign in again: this browser holds an older sign-in." : "Saved posts are private:", "", true);
+      return;
+    }
+    const n = await fetchSaved(res.session);
+    savedState = "ready";
+    savedNote(`${n.toLocaleString()} saved by @${res.handle}`, "ready");
+    R.log("saved loaded", { n });
+    rowsAdded();
+  } catch (e) {
+    R.warn("saved failed", { err: String(e.stack ?? e), status: e.status });
+    if (e.status === 401 || e.status === 403) {   // a sign-in made before this page asked to read saved posts
+      savedState = "signin";
+      savedNote("Sign in again to let this page read your saved posts:", "", true);
+    } else { savedState = null; savedNote(String(e.message ?? e), "error"); }
+  }
+}
+
+async function fetchSaved(session) {
+  let cur = null, n = 0;
+  for (let page = 0; page < 50; page++) {
+    const r = await session.fetchHandler(`/xrpc/app.bsky.bookmark.getBookmarks?limit=100${cur ? `&cursor=${encodeURIComponent(cur)}` : ""}`,
+      { headers: { "atproto-proxy": "did:web:api.bsky.app#bsky_appview" } });
+    if (!r.ok) {
+      const e = new Error(`Could not read saved posts: HTTP ${r.status} ${(await r.text()).slice(0, 160)}`);
+      e.status = r.status;
+      throw e;
+    }
+    const d = await r.json();
+    for (const b of d.bookmarks ?? []) {
+      const pv = b.item;
+      if (!pv?.record || !pv.author) continue;   // deleted, or blocked
+      n++;
+      const own = idx.uriDoc.get(pv.uri);
+      if (own !== undefined) { idx.kind[own] |= KIND.saved; continue; }
+      const { row, extra } = foreignRow(pv);
+      addRow(row, extra, KIND.saved);
+    }
+    cur = d.cursor;
+    if (!cur || !d.bookmarks?.length) break;
+  }
+  return n;
+}
+
+async function onKinds(ev) {
+  if (!activeKinds()) { ev.target.checked = true; return; }   // keep at least one kind
+  syncUrl();
+  if (kindBox("likes").checked) ensureLikesFresh();
+  if (kindBox("saved").checked) loadSaved();
+  else if (savedState !== "ready" && savedState !== "loading") { savedState = null; savedNote(""); }
+  shown = PAGE;
+  updateCounts();
+  if (topics && clusteredKinds !== (activeKinds() & (KIND.mine | KIND.likes))) recluster(topics.k, -1);
+  else if ($("q").value || efilt.length || tfilt >= 0) search(); else renderEmpty();
+}
+
 async function main() {
   globalThis.Relay?.start?.({ page: "post-search", build: BUILD });
   checkBuild();
-  const p = new URLSearchParams(location.search);
+  // On the load that returns from a Bluesky sign-in, the page's own address (with its in=saved) comes back
+  // through auth.url, and auth.init() has to read the sign-in result before syncUrl replaces the address.
+  const authP = auth.callback ? auth.init().catch((e) => { R.warn("sign-in failed", { err: String(e) }); savedNote(String(e.message ?? e), "error"); return null; }) : undefined;
+  const p = auth.url.searchParams;
   $("q").value = p.get("q") ?? "";
   $("sort").value = p.get("sort") ?? "rel";
   $("src").value = p.get("src") ?? "all";
+  const kinds = kindsParam(p.get("in"));
+  for (const k of KIND_NAMES) kindBox(k).checked = kinds.includes(k);
   if (!navigator.gpu) { $("hybrid").disabled = true; setToggle("error", "needs WebGPU"); }
   status("Loading the snapshot…");
   const snap = await loadSnapshot();
+  const authRes = authP === undefined ? undefined : await authP;
   idx.header = snap.header; idx.vecsGz = snap.vecsGz; idx.nSnap = snap.posts.length; idx.senses = snap.senses; idx.lsa = snap.lsa;
+  idx.likedVecsGz = snap.likedVecsGz; idx.likedLsa = snap.likedLsa;
+  idx.nLiked = snap.likedVecsGz ? snap.liked.length : 0; idx.nVec = idx.nSnap + idx.nLiked;
   if (snap.vocab) setVocab(snap.vocab);
   await ensureSparse();
   // The token ranking joins when the tokenizer has loaded; until then text BM25 answers alone.
   ensureTokens().then(() => { if ($("q").value.trim() && !($("hybrid").checked && sp)) search(); })
     .catch((e) => R.warn("tokenizer failed", { err: String(e.stack ?? e) }));
   const srcOf = new Map(snap.posts.map((r) => [r[0], r[3]]));
-  const add = (row, extra = "") => {
-    idx.rows.push(row);
-    const t = normalizeLinks((row[2].replace(PREFIX, "") + (extra ? "\n" + extra : "")).trim()).trim();
-    idx.indexText.push(t);
-    idx.bm.add(t + (row[6]?.title ? " " + row[6].title : ""));
-  };
-  for (const row of snap.posts) add(row);
+  const add = (row, extra = "") => addRow(row, extra, KIND.mine);
+  // Snapshot rows go in by position (their vectors, senses and topic rows are in the same order), never merged.
+  const place = (row, kind) => { idx.uriDoc.delete(row[9] ? row[0] : `at://${DID}/app.bsky.feed.post/${row[0]}`); addRow(row, "", kind); };
+  for (const row of snap.posts) place(row, KIND.mine);
+  for (const row of snap.liked.slice(0, idx.nLiked)) place(row, KIND.likes);
   idx.bm.finish();
+  if (!snap.likedVecsGz) { kindBox("likes").disabled = true; $("k-likes").parentElement.title = "This snapshot has no liked posts yet."; }
   indexEntities();
   efilt = p.getAll("e").map(entFilterKey).filter(Boolean);
   initTimeline(p);
   if (idx.lsa) setTimeout(() => initTopics(p).catch((e) => R.warn("topics failed", { err: String(e.stack ?? e) })), 0);
   const built = new Date(snap.header.built);
-  status(`${idx.rows.length.toLocaleString()} posts, snapshot of ${built.toLocaleDateString()}`);
+  status(`${idx.nSnap.toLocaleString()} posts${idx.nLiked ? ` and ${idx.nLiked.toLocaleString()} liked` : ""}, snapshot of ${built.toLocaleDateString()}`);
   if (p.get("q") || efilt.length) search();
   else renderEmpty();
   // Hybrid asked for by the URL: BM25 above already answered; re-rank when the model is ready.
   if (p.get("hybrid") === "1" && navigator.gpu) { $("hybrid").checked = true; onHybrid(); }
+  if (kinds.includes("saved")) loadSaved(authRes);
+  if (kinds.includes("likes")) ensureLikesFresh();
 
-  if (p.get("catchup") === "0") { updateCounts(); return; }   // tests: the snapshot alone
+  if (NO_CATCHUP) { updateCounts(); return; }
   try {
     const fresh = await catchUp(snap.header.max_rkey, (k) => srcOf.get(k));
     if (fresh.length) {
       // Appended after the snapshot rows, so snapshot doc ids (and the sparse index) stay as they are.
       for (const { row, extra } of fresh) add(row, extra);
-      idx.bm.finish();
-      indexEntities();
-      if (sp) encodeFresh(sp).then(() => $("hybrid").checked && search());
-      status(`${idx.rows.length.toLocaleString()} posts (${fresh.length} since the snapshot of ${built.toLocaleDateString()})`);
+      status(`${(idx.nSnap + fresh.length).toLocaleString()} posts (${fresh.length} since the snapshot of ${built.toLocaleDateString()})`);
       R.log("catch-up", { fresh: fresh.length });
-      if ($("q").value || efilt.length) search(); else renderEmpty();
+      rowsAdded();
     }
   } catch (e) { R.warn("catch-up failed", { err: String(e) }); }
   updateCounts();
 }
 
 function updateCounts() {
-  const c = { bluesky: 0, mastodon: 0, twitter: 0 };
-  for (const r of idx.rows) c[r[3]]++;
-  const years = (s) => { const ys = idx.rows.filter((r) => r[3] === s).map((r) => r[1].slice(0, 4)).sort(); return ys.length ? `${ys[0]}–${ys.at(-1)}` : ""; };
-  $("counts").textContent = Object.entries(c).filter(([, n]) => n).map(([s, n]) => `${n.toLocaleString()} ${SRC[s]} (${years(s)})`).join(" · ");
+  const c = { bluesky: 0, mastodon: 0, twitter: 0 }, yr = { bluesky: [], mastodon: [], twitter: [] };
+  let liked = 0, saved = 0;
+  idx.rows.forEach((r, d) => {
+    const m = idx.kind[d];
+    if (m & KIND.mine) { c[r[3]]++; yr[r[3]].push(r[1].slice(0, 4)); }
+    if (m & KIND.likes) liked++;
+    if (m & KIND.saved) saved++;
+  });
+  const years = (s) => { const ys = yr[s].sort(); return ys.length ? `${ys[0]}–${ys.at(-1)}` : ""; };
+  const mine = Object.entries(c).filter(([, n]) => n).map(([s, n]) => `${n.toLocaleString()} ${SRC[s]} (${years(s)})`);
+  if (liked) mine.push(`${liked.toLocaleString()} liked`);
+  if (saved) mine.push(`${saved.toLocaleString()} saved`);
+  $("counts").textContent = mine.join(" · ");
 }
 
 $("q").addEventListener("input", onType);
@@ -959,6 +1173,11 @@ $("form").addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(t
 $("hybrid").addEventListener("change", onHybrid);
 $("sort").addEventListener("change", () => search());
 $("src").addEventListener("change", () => search());
+for (const k of KIND_NAMES) kindBox(k).addEventListener("change", onKinds);
+document.addEventListener("click", (ev) => {
+  if (ev.target.id !== "saved-signin") return;
+  auth.signIn($("saved-handle").value, { intent: "saved" }).catch((e) => savedNote(String(e.message ?? e), "error", true));
+});
 document.addEventListener("click", (ev) => {
   if (ev.target.closest("[data-untopic]")) { tfilt = -1; topics?.setPicked(-1); search(); return; }
   const add = ev.target.closest("[data-ent]"), rm = ev.target.closest("[data-unent]");

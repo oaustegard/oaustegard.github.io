@@ -252,7 +252,7 @@ export class Topics {
     this.labels = named.labels; this.generic = named.generic;
     this.ms = performance.now() - t0; this.backend = backend;
     this.root.querySelector(".tp-note").textContent =
-      `${n.toLocaleString()} posts in ${k} topics, clustered ${backend === "webgpu" ? `on WebGPU (${RESTARTS} restarts × ${ROUNDS} rounds)` : "on the CPU"} in ${this.ms.toFixed(0)} ms`;
+      `${ok.reduce((a, b) => a + b, 0).toLocaleString()} posts in ${k} topics, clustered ${backend === "webgpu" ? `on WebGPU (${RESTARTS} restarts × ${ROUNDS} rounds)` : "on the CPU"} in ${this.ms.toFixed(0)} ms`;
     return { k, ms: this.ms, backend };
   }
 

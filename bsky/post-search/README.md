@@ -3,7 +3,8 @@
 Search every post on the austegard.com Bluesky account, including the Twitter archive (2009–2022) and the
 Mastodon archive (2022–2024) that were re-posted into it with their original dates. Each archived post starts
 with `🐦 Archive:` or `🐘 Archive:`, which is how the build tells a post's source; a reply inherits the source
-of the post that starts its thread. Live at <https://austegard.com/bsky/post-search/>.
+of the post that starts its thread. It can also search the posts by others that the account has liked, and the
+posts you have saved on Bluesky. Live at <https://austegard.com/bsky/post-search/>.
 
 ## Using it
 
@@ -19,6 +20,16 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   mistyped word would otherwise return hundreds of posts through pieces like "q" and "z". When no post uses the words, the summary says so. `"phrases"` must appear
   exactly, `+word` must appear and `-word` must not (whole words after plural stemming, in the text, image alt
   text or link card); all three filter both rankings. `?q=` links answer from the snapshot as soon as it loads.
+- **Mine, liked, saved.** Three checkboxes choose whose posts are searched (`in=`): the account's own posts (on by
+  default), the posts by others it has liked, and your saved posts (bookmarks). Liked posts are in the snapshot
+  with their SparseUp terms, entities and topic coordinates; likes made since the snapshot are read from the PDS and
+  the posts from the public AppView. Saved posts are private, so checking the box asks for a Bluesky sign-in
+  through the shared `/bsky` OAuth client (`atproto-oauth.js`, which asks for
+  `rpc:app.bsky.bookmark.getBookmarks?aud=*`), and the page reads them with `app.bsky.bookmark.getBookmarks`
+  through the PDS. They are kept only in the page: BM25 at once, SparseUp terms once Hybrid has encoded them, and
+  no entities or topic. A sign-in made on another `/bsky` page before Post Search asked for that permission is
+  refused, and the page asks to sign in again. A post by someone else shows its author and a liked or saved badge.
+  Topics are clustered over the kinds checked, so liked posts shape them only while they are searched.
 - **Badges and terms.** Each result says which ranking found it (text, SparseUp terms or both; with Hybrid on,
   BM25, SparseUp or both), and shows the SparseUp terms it matched, in italics when they are not query words.
 - **Hybrid.** The checkbox (or `?hybrid=1`) downloads the SparseUp model (151 MB, int8, from
@@ -40,7 +51,7 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   places and events (the eight entity types) show under it, and the ones most mentioned across the results
   appear above the list. Clicking one keeps only the posts that mention it; with no query they are listed by
   date, so oldest first shows when a name first appears.
-- **Parameters.** `q` query · `hybrid=1` · `sort=rel|new|old` (default `rel`, relevance) ·
+- **Parameters.** `q` query · `in=mine,likes,saved` which posts, any of the three (default `mine`) · `hybrid=1` · `sort=rel|new|old` (default `rel`, relevance) ·
   `src=all|bluesky|mastodon|twitter` (default `all`) · `e=<name>` entity filter, repeatable, all must match: a
   name, another spelling of it, or one sense of a name (`haiku#1`, see Entities below) · `from=`/`to=` date
   range, `YYYY` or `YYYY-MM`, inclusive · `data=<url>` a snapshot file to load instead of the published one.
@@ -49,9 +60,16 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
 
 - **Snapshot.** Every day at 06:17 UTC `.github/workflows/refresh-post-search.yml` runs
   `scripts/post-search/build.py`. It lists every post in the account's repository on its Personal Data Server
-  (the server Bluesky stores the account on) and writes `post-search.bin`, about 4 MB, to the branch
+  (the server Bluesky stores the account on), and every post the account has liked, and writes `post-search.bin`,
+  about 7 MB, to the branch
   `bsky-post-search-data`, which the page reads from `raw.githubusercontent.com`. Posts written since the
   snapshot are fetched by the page straight from that server.
+- **Liked posts.** The build lists the account's `app.bsky.feed.like` records and fetches the posts from the
+  public AppView (`app.bsky.feed.getPosts`, 25 at a time) on every run, so a deleted post leaves the snapshot the
+  next day. It leaves out the account's own posts (already there) and posts by authors labelled
+  `!no-unauthenticated`, who asked not to be shown to logged-out viewers. A liked post's vector and tags are kept
+  by cid like the posts', its entity senses are resolved together with the posts', and its topic coordinates are
+  projected into the posts' SVD basis, which they do not change.
 - **Links.** The text that is indexed and encoded has its links normalised; the page shows them as written.
   Hashtag and mention links (the Mastodon archive's `mastodon.social/tags/ChatGPT`, `mastodon.social/@user`)
   become `#ChatGPT` and `@user`; links to the platforms themselves (twitter.com, t.co, x.com, mastodon.social,
@@ -76,7 +94,10 @@ of the post that starts its thread. Live at <https://austegard.com/bsky/post-sea
   scale. Term ids are the model's vocabulary ids after its built-in fold, which maps case and spacing variants
   of a word to one id. `vocab`: each lowercased word to the term ids the posts use, for the labels under each result and for query
   words the tokenizer breaks into pieces.
-  `lsa`: topic coordinates (below). `senses`: each post's entities after the correction described below. Everything is in one file so the
+  `lsa`: topic coordinates (below). `senses`: each post's entities after the correction described below, and in
+  its `liked` list each liked post's. `liked`, `liked_vecs` and `liked_lsa`: the liked posts, most recently liked
+  first, as `posts`, `vecs` and `lsa`; a liked row has the post's full `at://` uri in place of the rkey, its parent
+  as a full uri, and two more fields, `[did, handle, display name]` of the author and the time of the like. Everything is in one file so the
   5-minute cache of `raw.githubusercontent.com` can never hand the page posts from one build and vectors from
   another.
 - **Entities.** The build tags each post not in the previous snapshot with

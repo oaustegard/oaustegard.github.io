@@ -16,8 +16,17 @@ The file is one self-describing blob, so a CDN can never pair parts of two build
     vocab   gzip(JSON {word: [term ids]}) for the ids the documents use (query lookup without the model)
     lsa     gzip(int8 [n x lsa_dims]) topic coordinates per post (lsa_section), x127, rows in post order
     senses  gzip(JSON {"senses": [[key, name, labelIndex, posts, nameKey, how]], "posts": [[sense index]],
-                       "aliases": {alias: nameKey}, "drop": [name or sense keys]})
-            entities after the correction pass in entities.py (one list of sense indexes per post)
+                       "liked": [[sense index]], "aliases": {alias: nameKey}, "drop": [name or sense keys]})
+            entities after the correction pass in entities.py (one list of sense indexes per post, then one per
+            liked post: the senses are resolved over both)
+    liked   gzip(JSON list), one row per post the account has liked, most recently liked first:
+            [uri, createdAt, text, "bluesky", replyParentUriOrNull, facets, embed, cid, entities,
+             [authorDid, authorHandle, authorDisplayName], likedAt]
+            The text comes from the public AppView on every build, so a deleted post drops out the next day.
+            Posts by the account itself (already in posts) and by authors who asked not to be shown to
+            logged-out viewers (the !no-unauthenticated label) are left out.
+    liked_vecs, liked_lsa   as vecs and lsa, for the liked rows (lsa projected into the posts' SVD basis,
+            so the posts' topics stay what they were)
 Also writes SNAP_DIR/entities-review.json: senses that scripts/post-search/entities.json does not settle yet.
 Text indexed and encoded = the post text without the archive prefix, plus image alt text and the
 link card's title and description.
@@ -47,6 +56,7 @@ NER_THRESHOLD = 0.5
 NER_KEY = f"{NER_ID}@{NER_REV}:{','.join(NER_LABELS)}:{NER_THRESHOLD}"
 PREFIX = re.compile(r"^(🐦|🐘) Archive(?: \(reply to (\S+)\))?:\s*")
 UA = {"User-Agent": "austegard.com post-search build"}
+APPVIEW = "https://public.api.bsky.app"
 
 
 def get(url):
@@ -61,17 +71,43 @@ def get(url):
             time.sleep(5 * (attempt + 1))
 
 
-def records(did):
+def pds_of(did):
     doc = get(f"https://plc.directory/{did}")
-    pds = next(s["serviceEndpoint"] for s in doc["service"] if s["id"] == "#atproto_pds")
+    return next(s["serviceEndpoint"] for s in doc["service"] if s["id"] == "#atproto_pds")
+
+
+def records(did, collection="app.bsky.feed.post", pds=None):
+    pds = pds or pds_of(did)
     cur, out = None, []
     while True:
-        url = f"{pds}/xrpc/com.atproto.repo.listRecords?repo={did}&collection=app.bsky.feed.post&limit=100"
+        url = f"{pds}/xrpc/com.atproto.repo.listRecords?repo={did}&collection={collection}&limit=100"
         d = get(url + (f"&cursor={cur}" if cur else ""))
         out += d["records"]
         cur = d.get("cursor")
         if not cur or not d["records"]:
             return out
+
+
+def liked_posts(did):
+    """-> [(like record, post view)], most recently liked first, for the posts the account has liked that the
+    public AppView still serves. Leaves out the account's own posts and authors labelled !no-unauthenticated."""
+    likes = records(did, "app.bsky.feed.like")
+    likes.sort(key=lambda r: rkey(r["uri"]), reverse=True)
+    seen, todo = set(), []
+    for r in likes:
+        uri = r["value"].get("subject", {}).get("uri", "")
+        if "/app.bsky.feed.post/" in uri and not uri.startswith(f"at://{did}/") and uri not in seen:
+            seen.add(uri)
+            todo.append((r, uri))
+    views = {}
+    for j in range(0, len(todo), 25):
+        q = "&".join("uris=" + urllib.request.quote(u, safe="") for _, u in todo[j:j + 25])
+        for pv in get(f"{APPVIEW}/xrpc/app.bsky.feed.getPosts?{q}").get("posts", []):
+            views[pv["uri"]] = pv
+    hidden = lambda pv: any(lab.get("val") == "!no-unauthenticated" for lab in pv.get("author", {}).get("labels") or [])
+    out = [(r, views[u]) for r, u in todo if u in views and not hidden(views[u])]
+    print(f"{len(likes)} likes, {len(todo)} of posts by others, {len(out)} served", flush=True)
+    return out
 
 
 def rkey(uri):
@@ -157,7 +193,7 @@ def index_text(text, extra):
 
 
 def read_snapshot(path):
-    """-> ({cid: (vector or None, entities or None)}, header or {})."""
+    """-> ({cid: (vector or None, entities or None)}, header or {}), for the posts and the liked posts."""
     if not path.exists():
         return {}, {}
     b = path.read_bytes()
@@ -166,18 +202,23 @@ def read_snapshot(path):
     h = json.loads(b[8:8 + hl])
     base = 8 + hl
     sec = lambda name: gzip.decompress(b[base + h["sections"][name][0]: base + h["sections"][name][0] + h["sections"][name][1]])
-    posts = json.loads(sec("posts"))
-    v = sec("vecs")
-    n = len(posts)
-    off = np.frombuffer(v, np.uint32, n + 1)
-    tot = int(off[-1])
-    ids = np.frombuffer(v, np.uint16, tot, 4 * (n + 1))
-    vals = np.frombuffer(v, np.uint8, tot, 4 * (n + 1) + 2 * tot)
-    scale = np.frombuffer(v, np.float32, n, 4 * (n + 1) + 3 * tot)
     same_text = h.get("text_version") == TEXT_VERSION
     same_model, same_ner = same_text and h.get("model_rev") == MODEL_REV, same_text and h.get("ner") == NER_KEY
-    return {p[7]: ((ids[off[i]:off[i + 1]].copy(), vals[off[i]:off[i + 1]].copy(), float(scale[i])) if same_model else None,
-                   p[8] if same_ner and len(p) > 8 else None) for i, p in enumerate(posts)}, h
+    out = {}
+    for rows_name, vecs_name in (("posts", "vecs"), ("liked", "liked_vecs")):
+        if rows_name not in h["sections"]:
+            continue
+        posts = json.loads(sec(rows_name))
+        v = sec(vecs_name)
+        n = len(posts)
+        off = np.frombuffer(v, np.uint32, n + 1)
+        tot = int(off[-1])
+        ids = np.frombuffer(v, np.uint16, tot, 4 * (n + 1))
+        vals = np.frombuffer(v, np.uint8, tot, 4 * (n + 1) + 2 * tot)
+        scale = np.frombuffer(v, np.float32, n, 4 * (n + 1) + 3 * tot)
+        out.update({p[7]: ((ids[off[i]:off[i + 1]].copy(), vals[off[i]:off[i + 1]].copy(), float(scale[i])) if same_model else None,
+                           p[8] if same_ner and len(p) > 8 else None) for i, p in enumerate(posts)})
+    return out, h
 
 
 def tag(rows, texts, todo):
@@ -224,11 +265,12 @@ def vocab_section(rows_vec, hf_dir):
 LSA_DIMS = 100
 
 
-def lsa_section(rows_vec, vocab, n_vocab=50400):
+def lsa_section(rows_vec, vocab, extra_vec=(), n_vocab=50400):
     """Dense topic coordinates per post for the page's clustering: the SparseUp vectors, IDF-weighted (terms in
     fewer than 3 posts and byte-level tokenizer pieces dropped), reduced by truncated SVD to LSA_DIMS and
     L2-normalised, as int8 (x127). k-means on the raw sparse vectors puts most posts in one cluster (short
-    posts share few terms); on these it finds coherent subjects."""
+    posts share few terms); on these it finds coherent subjects. extra_vec (the liked posts) is projected into
+    the same basis without changing it. -> (int8 rows for rows_vec, int8 rows for extra_vec)."""
     from scipy.sparse import csr_matrix
     from sklearn.decomposition import TruncatedSVD
     from sklearn.preprocessing import normalize
@@ -250,15 +292,26 @@ def lsa_section(rows_vec, vocab, n_vocab=50400):
         w = word.get(i, "")
         if idf[i] and (len(w) < 2 or junk.search(w) or w in url_terms):
             idf[i] = 0.0
-    r, c, d = [], [], []
-    for k, (ids_, vals, scale) in enumerate(rows_vec):
-        ids_ = ids_.astype(np.int64)
-        w = vals.astype(np.float64) * scale * idf[ids_]
-        keep = w > 0
-        r.append(np.full(int(keep.sum()), k)); c.append(ids_[keep]); d.append(w[keep])
-    M = normalize(csr_matrix((np.concatenate(d), (np.concatenate(r), np.concatenate(c))), shape=(n, n_vocab)))
-    Z = normalize(TruncatedSVD(LSA_DIMS, random_state=1).fit_transform(M))
-    return np.clip(np.rint(Z * 127), -127, 127).astype(np.int8)
+    def matrix(vecs):
+        r, c, d = [np.zeros(0, np.int64)], [np.zeros(0, np.int64)], [np.zeros(0)]
+        for k, (ids_, vals, scale) in enumerate(vecs):
+            ids_ = ids_.astype(np.int64)
+            w = vals.astype(np.float64) * scale * idf[ids_]
+            keep = w > 0
+            r.append(np.full(int(keep.sum()), k)); c.append(ids_[keep]); d.append(w[keep])
+        return normalize(csr_matrix((np.concatenate(d), (np.concatenate(r), np.concatenate(c))), shape=(len(vecs), n_vocab)))
+    svd = TruncatedSVD(LSA_DIMS, random_state=1)
+    Z = normalize(svd.fit_transform(matrix(rows_vec)))
+    Ze = normalize(svd.transform(matrix(extra_vec))) if len(extra_vec) else np.zeros((0, LSA_DIMS))
+    q = lambda z: np.clip(np.rint(z * 127), -127, 127).astype(np.int8)
+    return q(Z), q(Ze)
+
+
+def pack_vecs(rows_vec):
+    off = np.zeros(len(rows_vec) + 1, np.uint32)
+    off[1:] = np.cumsum([len(x[0]) for x in rows_vec])
+    cat = lambda i, dt: np.concatenate([np.asarray(x[i]) for x in rows_vec] or [np.zeros(0)]).astype(dt).tobytes()
+    return off.tobytes() + cat(0, "<u2") + cat(1, np.uint8) + np.array([x[2] for x in rows_vec], "<f4").tobytes()
 
 
 def quantize(vec):
@@ -282,8 +335,10 @@ def main():
     old, old_header = read_snapshot(snap / "post-search.bin")
 
     t0 = time.time()
-    recs = records(did)
+    pds = pds_of(did)
+    recs = records(did, pds=pds)
     print(f"{len(recs)} records in {time.time() - t0:.0f}s, {len(old)} vectors reusable", flush=True)
+    likes = liked_posts(did)
     src = classify(recs)
     rows, todo, texts, rows_vec = [], [], [], []
     for r in recs:
@@ -294,6 +349,19 @@ def main():
         par = rkey(par) if par and par.startswith(f"at://{did}/") else (par or None)
         prev_vec, prev_ents = old.get(r["cid"], (None, None))
         rows.append([k, v.get("createdAt", ""), v.get("text", ""), src[k], par, facets_of(v), disp, r["cid"], prev_ents])
+        texts.append(index_text(v.get("text", ""), extra))
+        if prev_vec is None:
+            todo.append((len(rows) - 1, texts[-1]))
+        rows_vec.append(prev_vec)
+    n_own = len(rows)
+    # Liked posts follow the account's own, through encoding, tagging and entity resolution; split off below.
+    for like, pv in likes:
+        v, a = pv.get("record", {}), pv.get("author", {})
+        disp, extra = summarize_embed(v.get("embed"))
+        par = v.get("reply", {}).get("parent", {}).get("uri") if v.get("reply") else None
+        prev_vec, prev_ents = old.get(pv["cid"], (None, None))
+        rows.append([pv["uri"], v.get("createdAt", ""), v.get("text", ""), "bluesky", par, facets_of(v), disp, pv["cid"], prev_ents,
+                     [a.get("did", ""), a.get("handle", ""), a.get("displayName", "")], like["value"].get("createdAt", "")])
         texts.append(index_text(v.get("text", ""), extra))
         if prev_vec is None:
             todo.append((len(rows) - 1, texts[-1]))
@@ -324,7 +392,7 @@ def main():
     if ner_todo:
         tag(rows, texts, ner_todo)
 
-    order = sorted(range(len(rows)), key=lambda i: rows[i][1], reverse=True)
+    order = sorted(range(n_own), key=lambda i: rows[i][1], reverse=True) + list(range(n_own, len(rows)))
     rows = [rows[i] for i in order]
     rows_vec = [rows_vec[i] for i in order]
     texts = [texts[i] for i in order]
@@ -348,24 +416,25 @@ def main():
     senses, post_senses, review = E.resolve(rows, rows_vec, texts, vocab, label_vecs, NER_LABELS, overrides)
     split = sum(1 for x in senses if x[0] != x[4])
     print(f"entities: {len(senses)} senses ({split} from split names), {len(review)} to review, {time.time() - t2:.0f}s", flush=True)
-    off = np.zeros(len(rows) + 1, np.uint32)
-    off[1:] = np.cumsum([len(x[0]) for x in rows_vec])
-    vecs = (off.tobytes() + np.concatenate([x[0] for x in rows_vec]).astype("<u2").tobytes()
-            + np.concatenate([x[1] for x in rows_vec]).tobytes()
-            + np.array([x[2] for x in rows_vec], "<f4").tobytes())
-    sections = {"posts": gzip.compress(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0),
-                "vecs": gzip.compress(vecs, 9, mtime=0),
-                "vocab": gzip.compress(json.dumps(vocab, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0),
-                "lsa": gzip.compress(lsa_section(rows_vec, vocab).tobytes(), 9, mtime=0),
-                "senses": gzip.compress(json.dumps({"senses": senses, "posts": post_senses,
-                                                    "aliases": {k: E.ent_key(v.get("name", k)) for k, v in overrides["aliases"].items()},
-                                                    "drop": sorted(overrides["drop"])},
-                                                   ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)}
+    liked, liked_vec, rows, rows_vec = rows[n_own:], rows_vec[n_own:], rows[:n_own], rows_vec[:n_own]
+    lsa, liked_lsa = lsa_section(rows_vec, vocab, liked_vec)
+    js = lambda x: gzip.compress(json.dumps(x, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)
+    sections = {"posts": js(rows),
+                "vecs": gzip.compress(pack_vecs(rows_vec), 9, mtime=0),
+                "vocab": js(vocab),
+                "lsa": gzip.compress(lsa.tobytes(), 9, mtime=0),
+                "senses": js({"senses": senses, "posts": post_senses[:n_own], "liked": post_senses[n_own:],
+                              "aliases": {k: E.ent_key(v.get("name", k)) for k, v in overrides["aliases"].items()},
+                              "drop": sorted(overrides["drop"])}),
+                "liked": js(liked),
+                "liked_vecs": gzip.compress(pack_vecs(liked_vec), 9, mtime=0),
+                "liked_lsa": gzip.compress(liked_lsa.tobytes(), 9, mtime=0)}
     built = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     header = {"did": did, "n": len(rows), "built": built, "topk": TOPK, "model": MODEL_ID, "model_rev": MODEL_REV,
               "ner": NER_KEY, "labels": NER_LABELS, "lsa_dims": LSA_DIMS, "text_version": TEXT_VERSION,
               "label_vecs": {"key": lv_key, "vecs": {lab: [[i, round(w, 5)] for i, w in v.items()] for lab, v in label_vecs.items()}},
-              "max_rkey": max(r[0] for r in rows), "sections": {}}
+              "max_rkey": max(r[0] for r in rows), "n_liked": len(liked),
+              "max_like_rkey": max((rkey(like["uri"]) for like, _ in likes), default=""), "sections": {}}
     o = 0
     for name, b in sections.items():
         header["sections"][name] = [o, len(b)]
@@ -374,9 +443,9 @@ def main():
     (snap / "post-search.bin").write_bytes(b"PSN1" + struct.pack("<I", len(hb)) + hb + b"".join(sections.values()))
     (snap / "entities-review.json").write_text(json.dumps({"built": built, "senses": review}, ensure_ascii=False, indent=1))
     counts = {s: sum(r[3] == s for r in rows) for s in ("bluesky", "mastodon", "twitter")}
-    (snap / "index.json").write_text(json.dumps({"built": built, "n": len(rows), "added": len(todo), "tagged": len(ner_todo), "sources": counts,
+    (snap / "index.json").write_text(json.dumps({"built": built, "n": len(rows), "liked": len(liked), "added": len(todo), "tagged": len(ner_todo), "sources": counts,
                                                  "bytes": (snap / "post-search.bin").stat().st_size}, indent=1))
-    print(f"wrote {len(rows)} posts, {len(todo)} newly encoded, {(snap / 'post-search.bin').stat().st_size / 1e6:.2f} MB, {counts}")
+    print(f"wrote {len(rows)} posts and {len(liked)} liked, {len(todo)} newly encoded, {(snap / 'post-search.bin').stat().st_size / 1e6:.2f} MB, {counts}")
 
 
 if __name__ == "__main__":

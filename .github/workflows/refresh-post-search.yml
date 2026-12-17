@@ -1,5 +1,5 @@
 # Daily refresh of the bsky/post-search snapshot: every post in the austegard.com Bluesky repo with its SparseUp v2
-# document vector (scripts/post-search/build.py). Only posts whose cid is new get encoded, on the runner's CPU,
+# document vector, and every post it has liked (scripts/post-search/build.py). Only posts whose cid is new get encoded, on the runner's CPU,
 # with the model loaded into transformers' built-in ModernBERT class (no remote code).
 # GLiNER (knowledgator/gliner-bi-base-v2.0) tags people, organizations, AI models, software and so on in new posts.
 # The snapshot lives on the orphan branch bsky-post-search-data as one commit, replaced on every run.
@@ -47,7 +47,9 @@ jobs:
           key: sparseup-v2-7165075-gliner-bi-base-3fdae58
 
       - name: Install the encoder runtime
-        run: pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch && pip install --quiet numpy transformers safetensors huggingface_hub gliner==0.2.30 scipy scikit-learn
+        # torch 2.16 removed torch.jit.script, which transformers' DeBERTa (GLiNER's encoder) still calls at import:
+        # the 2026-12-17 run failed on it.
+        run: pip install --quiet --index-url https://download.pytorch.org/whl/cpu "torch<2.16" && pip install --quiet numpy transformers safetensors huggingface_hub gliner==0.2.30 scipy scikit-learn
 
       - name: Fetch posts, encode new ones, write the snapshot
         run: python3 scripts/post-search/build.py snap
