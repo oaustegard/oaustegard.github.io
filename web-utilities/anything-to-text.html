@@ -208,6 +208,9 @@ button.ghost:disabled { color: var(--a2t-faint); border-color: var(--a2t-line); 
 /* settings carried in the address bar: a link with ?mode= opens one engine only */
 #mode-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--a2t-dim); font-size: 12px; margin: 10px 2px 0; }
 #mode-bar button { padding: 5px 11px; font-size: 11px; }
+#engine-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 2px 0; }
+#engine-tabs button { padding: 5px 11px; font-size: 11px; }
+#engine-tabs button[aria-pressed="true"] { color: var(--a2t-accent); border-color: var(--a2t-accent); }
 
 /* two-model comparison: the same text from both models, words they disagree on marked */
 /* the primary model's disagreements are red, the compare model's blue, in the text and on the preview */
@@ -264,6 +267,7 @@ mark.d { background: color-mix(in srgb, var(--a2t-cmp-a) 24%, transparent); colo
          after selection rather than at the picker. -->
     <input id="file" type="file" multiple hidden>
     <p id="route-note"></p>
+    <p id="engine-tabs" hidden aria-label="Show an engine's work"></p>
     <p id="mode-bar" hidden><span id="mode-text"></span> <button id="mode-exit" class="ghost" type="button" title="Take every kind of file again">Use all modes</button></p>
   </div>
 
@@ -795,7 +799,27 @@ mark.d { background: color-mix(in srgb, var(--a2t-cmp-a) 24%, transparent); colo
     const s = sections[pinned];
     pinned = null; allModes = true;
     if (s && !s.hasContent()) s.el.hidden = true;
-    showPin(); sync();
+    showPin(); showTabs(); sync();
+  }
+  /* A drop switches the page to the engines it feeds: the other sections hide and keep their
+     work, and a button per engine with work brings it back. Before 2026-12-18 a drop only
+     revealed its engine, so an m4a dropped after a 131-page PDF opened Transcription below
+     the OCR models and their pages, off screen on a phone. */
+  const tabs = document.getElementById("engine-tabs");
+  function showOnly(names) {
+    for (const [n, s] of Object.entries(sections)) s.el.hidden = !names.includes(n);
+    showTabs();
+  }
+  function showTabs() {
+    const names = Object.keys(sections).filter(n => !sections[n].el.hidden || sections[n].hasContent());
+    tabs.hidden = !names.some(n => sections[n].el.hidden);
+    tabs.replaceChildren(...names.map(n => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "ghost"; b.textContent = MODE_NAMES[n];
+      b.setAttribute("aria-pressed", String(!sections[n].el.hidden));
+      b.addEventListener("click", () => { showOnly([n]); sync(); });
+      return b;
+    }));
   }
   document.getElementById("mode-exit").addEventListener("click", release);
   showPin();
@@ -812,6 +836,8 @@ mark.d { background: color-mix(in srgb, var(--a2t-cmp-a) 24%, transparent); colo
     /* a file of another kind takes the page out of a one-engine link */
     const kinds = { ocr: ocr.length, transcribe: av.length, doc: doc.length };
     if (pinned && Object.keys(kinds).some(k => k !== pinned && kinds[k])) release();
+    const targets = Object.keys(kinds).filter(k => kinds[k]);
+    if (targets.length) showOnly(targets);
     if (ocr.length) window.dispatchEvent(new CustomEvent("intake:ocr", { detail: ocr }));
     if (av.length)  window.dispatchEvent(new CustomEvent("intake:transcribe", { detail: av }));
     if (doc.length) window.dispatchEvent(new CustomEvent("intake:doc", { detail: doc }));
@@ -859,7 +885,7 @@ const PDF_DOC_OPTS = {
 };
 
 
-const BUILD = "2026-12-17-gpumem"; /* keep equal to anything-to-text_build.json */
+const BUILD = "2026-12-18-switch"; /* keep equal to anything-to-text_build.json */
 const relay = (window.Relay || { start() { return this; }, log() {}, warn() {}, error() {} }).start({ page: "anything-to-text", build: BUILD });
 window.a2tRelay = relay; /* the transcriber module below logs through the same relay */
 /* With logging on (?log=1), count the GPU buffers every engine creates and destroys, so the log shows live
