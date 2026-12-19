@@ -1007,22 +1007,27 @@ def readme_candidates(page_path: str) -> list[str]:
 TOOL_KIND_MAP = {"essay": "post"}
 # The experiments repo's site; austegard.com/experiments/ until 2026-12-19, now redirect stubs.
 EXPERIMENTS = "https://experiments.austegard.com/"
-EXPERIMENTS_HOST = urllib.parse.urlsplit(EXPERIMENTS).netloc
+# The 2027 experiments repo (oaustegard/experiment27) serves its own pages, with the same sitemap.xml + pages.json.
+EXPERIMENT_SITES = (EXPERIMENTS, "https://experiment27.austegard.com/")
+EXPERIMENT_HOSTS = {urllib.parse.urlsplit(u).netloc for u in EXPERIMENT_SITES}
 
 
 def experiment_pages(fetcher: Fetcher, stats: dict[str, Any]) -> dict[str, dict]:
     """Pages served at experiments.austegard.com, keyed by canonical URL: the entries of its pages.json
     (title, blurb, experiment, primary) for every URL in its sitemap.xml. Empty, with a note in stats,
     when either file is missing: the rest of the site still indexes."""
-    locs = parse_sitemap(fetcher, EXPERIMENTS + "sitemap.xml")
-    r = fetcher.get(EXPERIMENTS + "pages.json")
-    if locs is None or r is None or r.status != 200 or r.is_html:
-        stats["experiments"] = "sitemap.xml or pages.json unavailable"
-        log("[austegard] experiments sitemap/pages.json unavailable; skipping experiments.austegard.com")
-        return {}
-    meta = {canon_site_url(p["url"]): p for p in json.loads(r.body).get("pages", []) if not p.get("external")}
-    out = {canon_site_url(u): meta.get(canon_site_url(u), {}) for u in locs}
-    stats["experiments"] = len(out)
+    out: dict[str, dict] = {}
+    missing = []
+    for site in EXPERIMENT_SITES:
+        locs = parse_sitemap(fetcher, site + "sitemap.xml")
+        r = fetcher.get(site + "pages.json")
+        if locs is None or r is None or r.status != 200 or r.is_html:
+            missing.append(site)
+            log(f"[austegard] sitemap/pages.json unavailable; skipping {site}")
+            continue
+        meta = {canon_site_url(p["url"]): p for p in json.loads(r.body).get("pages", []) if not p.get("external")}
+        out.update({canon_site_url(u): meta.get(canon_site_url(u), {}) for u in locs})
+    stats["experiments"] = len(out) if not missing else f"{len(out)}; sitemap.xml or pages.json unavailable: {missing}"
     return out
 
 
@@ -1054,7 +1059,7 @@ def crawl_austegard(fetcher: Fetcher, limit: Optional[int]) -> tuple[list[Doc], 
     todo: list[str] = []
     for u in sorted(set(urls)):
         p = urllib.parse.urlsplit(u)
-        if p.netloc not in ("austegard.com", EXPERIMENTS_HOST) or not p.path.endswith((".html", "/")):
+        if p.netloc not in ({"austegard.com"} | EXPERIMENT_HOSTS) or not p.path.endswith((".html", "/")):
             stats["skipped"].append((u, "not html"))
         elif p.path == "/404.html":
             stats["skipped"].append((u, "404 page"))

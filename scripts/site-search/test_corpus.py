@@ -230,7 +230,8 @@ class ExperimentPagesTests(unittest.TestCase):
         self.assertEqual(got[ex + "a/web/"]["title"], "A page")
         self.assertEqual(got[ex + "b/x.html"], {})                     # in the sitemap, not in pages.json
         self.assertNotIn("https://austegard.com/bsky/x/", got)          # external pages are crawled elsewhere
-        self.assertEqual(stats["experiments"], 3)
+        self.assertIn("unavailable", str(stats["experiments"]))       # experiment27 not served by this fake
+        self.assertTrue(str(stats["experiments"]).startswith("3;"))
         stats2: dict = {}
         self.assertEqual(corpus.experiment_pages(self.fetcher({}), stats2), {})   # not deployed yet: skip, no failure
         self.assertIn("unavailable", stats2["experiments"])
