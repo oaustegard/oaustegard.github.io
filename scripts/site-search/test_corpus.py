@@ -201,7 +201,7 @@ class UrlTests(unittest.TestCase):
 
 
 class ExperimentPagesTests(unittest.TestCase):
-    """austegard.com/experiments/ is crawled from its own sitemap.xml, joined to its pages.json."""
+    """experiments.austegard.com is crawled from its own sitemap.xml, joined to its pages.json."""
 
     def fetcher(self, files: dict[str, tuple[str, bytes]]):
         class F:

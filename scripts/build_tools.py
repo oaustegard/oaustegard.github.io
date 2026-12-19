@@ -16,7 +16,7 @@ Discovery, per district directory (see "dirs" in the notes file):
   blurb, optional featured, kind, source, image), or name a JSON file of them in
   "externalFile" ({"pages": [...]}, same fields). The Experiments district reads
   data/experiments.json, which scripts/sync_experiments.py copies from
-  austegard.com/experiments/pages.json; its page is that generated index in the
+  experiments.austegard.com/pages.json; its page is that generated index in the
   oaustegard/experiments repo, so "pageElsewhere": true tells this script not to
   write a district page. No network access at build time.
 

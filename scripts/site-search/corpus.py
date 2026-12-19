@@ -5,8 +5,8 @@ Reads three sources and writes one gzip JSONL of chunks plus a docs.json:
 
   austegard   austegard.com, crawled live from /sitemap.xml, joined to /data/tools.json,
               with the paired <name>_README.md appended to each tool page; plus the pages of
-              austegard.com/experiments/ (the experiments repo's own Pages site), from its
-              /experiments/sitemap.xml joined to /experiments/pages.json, as kind "experiment".
+              experiments.austegard.com (the experiments repo's own site, on Cloudflare Pages), from its
+              /sitemap.xml joined to its /pages.json, as kind "experiment".
   muninn      muninn.austegard.com, crawled live from the /blog/, /perch/, /scratch/ and
               /references/ index pages plus /resume.html.
   repos       markdown files of the public, non-fork oaustegard repos. In CI the list comes
@@ -1005,18 +1005,20 @@ def readme_candidates(page_path: str) -> list[str]:
 
 
 TOOL_KIND_MAP = {"essay": "post"}
-EXPERIMENTS = SITE + "/experiments/"
+# The experiments repo's site; austegard.com/experiments/ until 2026-12-19, now redirect stubs.
+EXPERIMENTS = "https://experiments.austegard.com/"
+EXPERIMENTS_HOST = urllib.parse.urlsplit(EXPERIMENTS).netloc
 
 
 def experiment_pages(fetcher: Fetcher, stats: dict[str, Any]) -> dict[str, dict]:
-    """Pages served at austegard.com/experiments/, keyed by canonical URL: the entries of its pages.json
+    """Pages served at experiments.austegard.com, keyed by canonical URL: the entries of its pages.json
     (title, blurb, experiment, primary) for every URL in its sitemap.xml. Empty, with a note in stats,
     when either file is missing: the rest of the site still indexes."""
     locs = parse_sitemap(fetcher, EXPERIMENTS + "sitemap.xml")
     r = fetcher.get(EXPERIMENTS + "pages.json")
     if locs is None or r is None or r.status != 200 or r.is_html:
         stats["experiments"] = "sitemap.xml or pages.json unavailable"
-        log("[austegard] experiments sitemap/pages.json unavailable; skipping austegard.com/experiments/")
+        log("[austegard] experiments sitemap/pages.json unavailable; skipping experiments.austegard.com")
         return {}
     meta = {canon_site_url(p["url"]): p for p in json.loads(r.body).get("pages", []) if not p.get("external")}
     out = {canon_site_url(u): meta.get(canon_site_url(u), {}) for u in locs}
@@ -1030,7 +1032,7 @@ def crawl_austegard(fetcher: Fetcher, limit: Optional[int]) -> tuple[list[Doc], 
     if urls is None:
         stats["fatal"] = "sitemap unreadable"
         return [], stats
-    # austegard.com/experiments/ is the oaustegard/experiments repo's own Pages site: the user site's sitemap
+    # experiments.austegard.com is the oaustegard/experiments repo's own site: the user site's sitemap
     # does not list it. Its build (_lib/pages_site.py) writes a sitemap and a pages.json of titles and blurbs.
     exp_pages = experiment_pages(fetcher, stats)
     urls = urls + list(exp_pages)
@@ -1052,7 +1054,7 @@ def crawl_austegard(fetcher: Fetcher, limit: Optional[int]) -> tuple[list[Doc], 
     todo: list[str] = []
     for u in sorted(set(urls)):
         p = urllib.parse.urlsplit(u)
-        if p.netloc != "austegard.com" or not p.path.endswith((".html", "/")):
+        if p.netloc not in ("austegard.com", EXPERIMENTS_HOST) or not p.path.endswith((".html", "/")):
             stats["skipped"].append((u, "not html"))
         elif p.path == "/404.html":
             stats["skipped"].append((u, "404 page"))
@@ -1086,8 +1088,9 @@ def crawl_austegard(fetcher: Fetcher, limit: Optional[int]) -> tuple[list[Doc], 
             stats["skipped"].append((u, f"moved to {page.redirect_to}"))
             stats.setdefault("moved", {})[u] = page.redirect_to
             continue
-        key = norm_site_path(p.path)
-        tool = tools.get(key)
+        on_site = p.netloc == "austegard.com"
+        key = norm_site_path(p.path) if on_site else canon_site_url(u)  # tools.json names other hosts by full URL
+        tool = tools.get(key) if on_site else None
         dist = districts.get(key)
         parts = [s for s in p.path.split("/") if s]
         kind, section = "page", (parts[0] if len(parts) > 1 else "site")
@@ -1113,7 +1116,7 @@ def crawl_austegard(fetcher: Fetcher, limit: Optional[int]) -> tuple[list[Doc], 
                 title, title_src = dist["title"], "tools.json"
         elif parts and parts[0] == "blog" and len(parts) > 1:
             kind, section = "post", "blog"
-        elif canon_site_url(u) in exp_pages and len(parts) > 1:
+        elif canon_site_url(u) in exp_pages and parts:
             e = exp_pages[canon_site_url(u)]
             kind, section, blurb = "experiment", "experiments", e.get("blurb") or None
             extra["experiment"] = e.get("experiment", "")
