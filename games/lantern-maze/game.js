@@ -10,8 +10,10 @@
 import { HRC } from "./engine/hrc.js";
 import { MATERIAL, SCENE } from "./engine/raster.js";
 import { PAINT_N, encodeShapes, circle, ring, lamp, wall } from "./engine/scenes.js";
+import { rng, makeMaze } from "./maze.js";
+import * as MON from "./monsters.js";
 
-const BUILD = "2026-12-20-b";   // keep equal to build.json
+const BUILD = "2026-12-21-a";   // keep equal to build.json
 const relay = window.Relay?.start?.({ page: "lantern-maze", build: BUILD }) ?? null;
 const log = (m, a) => { try { relay?.log?.(m, a); } catch {} };
 fetch("build.json", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((b) => {
@@ -24,6 +26,7 @@ const STILL = qs.get("still") === "1";
 const OFFSCREEN = STILL || qs.get("offscreen") === "1";
 const MAX_RAISED = 16;
 const OPEN = qs.get("open") === "1";
+let MONSTERS = qs.get("mode") === "monsters";   // the monsters variant: see README, "Monsters"
 
 // ------------------------------------------------------------------------------------------------ tuning
 
@@ -40,8 +43,9 @@ const T = {
 // ------------------------------------------------------------------------------------------------ shaders
 
 // game uniform, shared by the lift pass and the display. info: torch on, item count, won, -
-// marks: raised lamps (position, colour) from 0, items (position + size + kind, colour) from 2 * MAX_RAISED
-const MAX_ITEMS = 16;
+// marks: raised lamps (position, colour) from 0, items (position + size + kind, colour) from 2 * MAX_RAISED.
+// Item kinds (.w): 0 pickup, 1 exit, 2 monster, 3 hole
+const MAX_ITEMS = 64;   // pickups, the exit, and in monsters mode the monsters and holes
 const GSTRUCT = /* wgsl */ `
 struct G { N: f32, PN: f32, nRaised: f32, H: f32, h: f32, reach: f32, liftK: f32, cell: f32, player: vec4f, info: vec4f }
 const ITEMS = ${2 * MAX_RAISED};
@@ -144,12 +148,35 @@ fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43
   for (var i = 0; i < i32(g.info.y); i++) {
     let it = raised[ITEMS + 2 * i]; let ic = raised[ITEMS + 2 * i + 1].xyz;
     let q = abs(p - it.xy);
+    let kind = i32(it.w + 0.5);
+    let aa = 1.5 / u.res;
+    if (kind == 3) {        // a hole: black, with a faint rim; it shows only where light reaches it
+      let d = length(p - it.xy);
+      let seenHere = smoothstep(0.0, 0.004, lum);
+      let disc = 1.0 - smoothstep(it.z - aa, it.z, d);
+      let rim = (1.0 - smoothstep(0.0, 2.0 * aa, abs(d - it.z))) * 0.35;
+      col = mix(col, vec3f(0.0), disc * seenHere);
+      col += tonemap(vec3f(0.55, 0.5, 0.44) * lum * 2.0 * u.exposure) * rim * seenHere;
+      continue;
+    }
+    if (kind == 2) {        // a monster: a dark rounded body whose two eyes catch the light
+      let r = (p - it.xy) / it.z;
+      let body = 1.0 - smoothstep(1.0 - aa / it.z, 1.0, length(vec2f(r.x, r.y * 1.15)));
+      // two narrow, slanted slits that catch the light; the body itself drinks it
+      let ex = vec2f(abs(r.x) - 0.34, r.y + 0.2 + 0.25 * (abs(r.x) - 0.34));
+      let eye = 1.0 - smoothstep(0.1 - aa / it.z, 0.1, length(vec2f(ex.x * 0.75, ex.y * 2.2)));
+      let seenHere = smoothstep(0.0, 0.004, lum);
+      let edge = smoothstep(0.55, 1.0, length(vec2f(r.x, r.y * 1.15)));
+      col = mix(col, tonemap(ic * lum * (0.04 + 0.1 * edge) * u.exposure), body * seenHere);
+      col = mix(col, tonemap(vec3f(1.0, 0.62, 0.25) * (0.02 + lum) * 6.0 * u.exposure), eye * seenHere);
+      continue;
+    }
     var a = 0.0;
-    if (it.w > 0.5) {   // the exit: a framed square
+    if (kind == 1) {        // the exit: a framed square
       let s = max(q.x, q.y);
-      a = (1.0 - smoothstep(it.z - 1.5 / u.res, it.z, s)) * select(0.45, 1.0, s > 0.72 * it.z);
-    } else {            // a pickup: a small diamond
-      a = 1.0 - smoothstep(it.z - 1.5 / u.res, it.z, q.x + q.y);
+      a = (1.0 - smoothstep(it.z - aa, it.z, s)) * select(0.45, 1.0, s > 0.72 * it.z);
+    } else {                // a pickup: a small diamond
+      a = 1.0 - smoothstep(it.z - aa, it.z, q.x + q.y);
     }
     let v = tonemap(ic * lum * 2.5 * u.exposure);
     col = mix(col, v, a);
@@ -169,79 +196,31 @@ fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43
 }
 `;
 
+// probe: the light at up to MAX_PROBES points (the monsters), read back to the CPU. pos[i].z > 0.5 marks a used
+// slot; out[i].x is the brightest channel of HRC fluence / 2pi plus lift, the same total the lift pass keeps
+const MAX_PROBES = 32;
+const PROBE = GSTRUCT + /* wgsl */ `
+@group(0) @binding(0) var<uniform> g: G;
+@group(0) @binding(1) var<storage, read> grad: array<vec4f>;
+@group(0) @binding(2) var<storage, read> lift: array<vec4f>;
+@group(0) @binding(3) var<storage, read> pos: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> out: array<vec4f>;
+
+@compute @workgroup_size(${MAX_PROBES})
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= ${MAX_PROBES}u) { return; }
+  let q = pos[i];
+  if (q.z < 0.5) { out[i] = vec4f(-1.0, 0.0, 0.0, 0.0); return; }
+  let n = i32(g.N);
+  let c = clamp(vec2i(floor(q.xy * g.N)), vec2i(0), vec2i(n - 1));
+  let k = c.y * n + c.x;
+  let tot = max(grad[k].xyz, vec3f(0.0)) / (2.0 * 3.14159265) + lift[k].xyz;
+  out[i] = vec4f(max(tot.x, max(tot.y, tot.z)), 0.0, 0.0, 1.0);
+}
+`;
+
 // ------------------------------------------------------------------------------------------------ the maze
-
-function rng(seed) {
-  let s = seed >>> 0;
-  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-}
-
-const WT = 2.5 / PAINT_N;   // half a wall's thickness, scene units
-
-// walls[k] bit 1: wall to the east of cell k, bit 2: wall to the south. Start top-left; the exit is the cell
-// farthest from it along the corridors
-function makeMaze(n, seed) {
-  const R = rng(seed);
-  const walls = new Uint8Array(n * n).fill(3), seen = new Uint8Array(n * n);
-  const stack = [[0, 0]]; seen[0] = 1;
-  while (stack.length) {
-    const [x, y] = stack[stack.length - 1];
-    const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => [x + dx, y + dy, dx, dy])
-      .filter(([a, b]) => a >= 0 && b >= 0 && a < n && b < n && !seen[b * n + a]);
-    if (!nb.length) { stack.pop(); continue; }
-    const [a, b, dx, dy] = nb[Math.floor(R() * nb.length)];
-    if (dx === 1) walls[y * n + x] &= ~1; else if (dx === -1) walls[b * n + a] &= ~1;
-    else if (dy === 1) walls[y * n + x] &= ~2; else walls[b * n + a] &= ~2;
-    seen[b * n + a] = 1; stack.push([a, b]);
-  }
-  for (let i = 0; i < Math.round(n * n * 0.06); i++) {   // a few loops, so there is more than one way
-    const x = Math.floor(R() * n), y = Math.floor(R() * n);
-    if (R() < 0.5) { if (x < n - 1) walls[y * n + x] &= ~1; } else if (y < n - 1) walls[y * n + x] &= ~2;
-  }
-  const open = (x, y) => {
-    const k = y * n + x, out = [];
-    if (x < n - 1 && !(walls[k] & 1)) out.push([x + 1, y]);
-    if (x > 0 && !(walls[k - 1] & 1)) out.push([x - 1, y]);
-    if (y < n - 1 && !(walls[k] & 2)) out.push([x, y + 1]);
-    if (y > 0 && !(walls[k - n] & 2)) out.push([x, y - 1]);
-    return out;
-  };
-  const dist = new Int32Array(n * n).fill(-1); dist[0] = 0;
-  const q = [[0, 0]];
-  for (let i = 0; i < q.length; i++) {
-    const [x, y] = q[i];
-    for (const [a, b] of open(x, y)) if (dist[b * n + a] < 0) { dist[b * n + a] = dist[y * n + x] + 1; q.push([a, b]); }
-  }
-  let exit = 0;
-  for (let k = 0; k < n * n; k++) if (dist[k] > dist[exit]) exit = k;
-  const far = dist[exit];
-  const taken = new Set([0, exit]);
-  const pick = (cands) => {
-    const c = cands.filter((k) => !taken.has(k));
-    if (!c.length) return null;
-    const k = c[Math.floor(R() * c.length)]; taken.add(k); return k;
-  };
-  const pickups = [];
-  const pole = pick([...Array(n * n).keys()].filter((k) => dist[k] >= 0.25 * far && dist[k] <= 0.5 * far));
-  if (pole !== null) pickups.push({ kind: "pole", k: pole });
-  const deadEnds = [...Array(n * n).keys()].filter((k) => open(k % n, Math.floor(k / n)).length === 1);
-  for (let i = 0; i < 1 + Math.floor(n / 5); i++) {
-    const k = pick(deadEnds.length > i + 2 ? deadEnds : [...Array(n * n).keys()]);
-    if (k !== null) pickups.push({ kind: "lamp", k });
-  }
-  // wall rectangles in scene units: [x0, y0, x1, y1]
-  const c = 1 / n, t = WT, b = 1.6 * WT, rects = [];
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const w = walls[y * n + x];
-    if (w & 1 && x < n - 1) rects.push([(x + 1) * c - t, y * c - t, (x + 1) * c + t, (y + 1) * c + t]);
-    if (w & 2 && y < n - 1) rects.push([x * c - t, (y + 1) * c - t, (x + 1) * c + t, (y + 1) * c + t]);
-  }
-  if (OPEN) rects.length = 0;   // ?open=1: no inner walls (tuning the torch)
-  rects.push([-1, -1, b, 2], [1 - b, -1, 2, 2], [-1, -1, 2, b], [-1, 1 - b, 2, 2]);
-  const centre = (k) => ({ x: ((k % n) + 0.5) * c, y: (Math.floor(k / n) + 0.5) * c });
-  for (const p of pickups) Object.assign(p, centre(p.k), { got: false });
-  return { n, cell: c, walls, rects, dist, far, start: centre(0), exit: centre(exit), pickups };
-}
 
 function paintWalls(maze, pe, ps) {
   pe.fill(0); ps.fill(0);
@@ -257,6 +236,77 @@ function paintWalls(maze, pe, ps) {
 // ------------------------------------------------------------------------------------------------ state
 
 const LEVELS = [7, 9, 11, 13, 15, 17];
+// rows [x, y, size, kind] drawn after the pickups and the exit: holes (3), then monsters (2), in monsters mode
+let extraItems = [];
+// light readback for the monsters: setProbes() says where to measure, probeLight() returns the last values
+// measured (undefined for a point with no reading yet). gen changes when the points are re-placed, so a
+// readback that was in flight for an older set is dropped
+const probe = { pos: new Float32Array(MAX_PROBES * 4), n: 0, busy: false, light: [], gen: 0 };
+function setProbes(points, fresh = false) {
+  probe.pos.fill(0);
+  probe.n = Math.min(points.length, MAX_PROBES);
+  for (let i = 0; i < probe.n; i++) probe.pos.set([points[i].x, points[i].y, 1, 0], i * 4);
+  if (fresh) { probe.gen++; probe.light = []; }
+}
+const probeLight = () => probe.light;
+// monsters mode: dens, pits (holes = pits + dens), the monsters, lives. grace: seconds after a respawn in which
+// nothing can catch you, so a monster that followed you to the start does not take two lives at once
+const mon = { dens: [], holes: [], monsters: [], lives: 3, over: false, grace: 0, R: Math.random };
+const LIVES = 3;
+
+function monItems() {
+  const c = state.maze.cell;
+  extraItems = MONSTERS ? [
+    ...mon.holes.map((h) => [h.x, h.y, h.r, 3]),
+    ...mon.monsters.map((m) => [m.x, m.y, 0.3 * c, 2]),
+  ] : [];
+}
+
+function placeMonsters(level, seed) {
+  const maze = state.maze, c = maze.cell;
+  if (!MONSTERS) { mon.dens = []; mon.holes = []; mon.monsters = []; setProbes([], true); monItems(); return; }
+  const R = rng((seed ^ 0x5bd1e995) >>> 0);
+  mon.dens = MON.placeDens(maze, level, R);
+  const pits = MON.placePits(maze, R, mon.dens);
+  const centre = (k) => ({ x: ((k % maze.n) + 0.5) * c, y: (Math.floor(k / maze.n) + 0.5) * c });
+  mon.holes = pits.concat(mon.dens.map((k) => ({ k, ...centre(k), r: 0.22 * c })));
+  mon.monsters = MON.makeMonsters(maze, mon.dens);
+  mon.R = rng((seed + 1) >>> 0);
+  mon.lives = LIVES; mon.over = false; mon.grace = 0;
+  setProbes(mon.monsters, true);   // no reading yet: every monster starts frozen
+  monItems();
+  log("monsters", { dens: mon.dens.length, pits: pits.length });
+}
+
+function stepMonsters(dt) {
+  const maze = state.maze, p = state.player, c = maze.cell;
+  const playerK = Math.min(maze.n - 1, Math.floor(p.y / c)) * maze.n + Math.min(maze.n - 1, Math.floor(p.x / c));
+  MON.stepMonsters(mon.monsters, maze, playerK, probeLight(), dt, state.level, mon.R);
+  setProbes(mon.monsters);
+  monItems();
+  mon.grace = Math.max(0, mon.grace - dt);
+  if (mon.grace > 0) return;
+  const game = { player: p, lives: mon.lives };
+  const hit = MON.checkCaught(game, maze, mon.monsters, mon.holes);
+  if (!hit.caught) return;
+  mon.lives = game.lives; mon.grace = 1.5;
+  log("caught", { reason: hit.reason, lives: mon.lives, level: state.level });
+  if (mon.lives <= 0) caught();
+  else flashMsg(hit.reason === "pit" ? "You fell into a hole. Back to the start." : "Something in the dark caught you. Back to the start.");
+  hud();
+}
+
+function caught() {
+  mon.over = true; state.tEnd = performance.now();
+  $("msg").innerHTML = `<b>Caught</b><br>No lives left.<br><button id="again">Try again (Enter)</button>`;
+  $("msg").hidden = false;
+  $("again").onclick = () => startLevel(state.level, state.seed);
+}
+
+function toggleMonsters() {
+  MONSTERS = !MONSTERS;
+  startLevel(state.level, state.seed);
+}
 const state = {
   N: +(qs.get("N") || (/iPhone|iPad|Android/.test(navigator.userAgent) ? 256 : 512)),
   level: Math.max(1, +(qs.get("level") || 1)),
@@ -272,15 +322,18 @@ let device, ctx = null, format, hrc, bufs = {}, pipes = {}, groups = {}, offTex 
 function startLevel(level, seed) {
   state.level = level; state.seed = seed;
   const n = LEVELS[Math.min(level - 1, LEVELS.length - 1)];
-  const maze = state.maze = makeMaze(n, seed);
+  const maze = state.maze = makeMaze(n, seed, OPEN);
   paintWalls(maze, pe, ps); paintDirty = true;
   const c = maze.cell;
   Object.assign(state.player, { x: maze.start.x, y: maze.start.y, aim: 0, r: Math.min(0.012, 0.2 * c) });
   state.lamps = 3; state.poles = 0; state.placed = []; state.won = false; state.dropped = 0;
   state.t0 = performance.now(); state.tEnd = 0; state.resetSeen = true;
   $("msg").hidden = true;
+  placeMonsters(level, seed);
   const url = new URL(location.href); url.searchParams.set("level", level); url.searchParams.set("seed", seed);
+  if (MONSTERS) url.searchParams.set("mode", "monsters"); else url.searchParams.delete("mode");
   history.replaceState(null, "", url);
+  $("monsters").setAttribute("aria-pressed", MONSTERS ? "true" : "false");
   log("level", { level, n, seed, far: maze.far });
   hud();
 }
@@ -355,7 +408,7 @@ function update(dt) {
     if (d > p.r * 0.8) { mx = dx / d; my = dy / d; }
   }
   const len = Math.hypot(mx, my);
-  if (len > 0 && !state.won) {
+  if (len > 0 && !state.won && !mon.over) {
     const v = (T.speed * c * Math.min(dt, 0.05)) / len;
     const steps = Math.max(1, Math.ceil((v * len) / (0.4 * p.r)));
     for (let i = 0; i < steps; i++) { p.x += (mx * v) / steps; p.y += (my * v) / steps; collide(p); }
@@ -367,7 +420,8 @@ function update(dt) {
     if (Math.hypot(dx, dy) > 1e-4) target = Math.atan2(dy, dx);
   } else if (len > 0) target = Math.atan2(my, mx);
   if (target !== null) p.aim += angDiff(target, p.aim) * Math.min(1, dt * 14);
-  if (state.won) return;
+  if (state.won || mon.over) return;
+  if (MONSTERS) stepMonsters(Math.min(dt, 0.05));
   for (const pk of state.maze.pickups) {
     if (pk.got || !near(p, pk, p.r + 0.15 * c)) continue;
     pk.got = true;
@@ -399,9 +453,10 @@ function flashMsg(text) {
 
 function hud() {
   if (!state.maze) return;
-  const t = ((state.won ? state.tEnd : performance.now()) - state.t0) / 1000;
+  const t = ((state.won || mon.over ? state.tEnd : performance.now()) - state.t0) / 1000;
   $("hud").innerHTML = `Maze ${state.level} <span>${state.maze.n}&times;${state.maze.n}</span> · ` +
-    `Lamps <b>${state.lamps}</b> · Poles <b>${state.poles}</b> · ${t.toFixed(0)} s` + (state.flash ? "" : " · <i>torch off</i>");
+    `Lamps <b>${state.lamps}</b> · Poles <b>${state.poles}</b> · ` + (MONSTERS ? `Lives <b>${mon.lives}</b> · ` : "") +
+    `${t.toFixed(0)} s` + (state.flash ? "" : " · <i>torch off</i>");
   $("raise").disabled = state.poles < 1;
 }
 
@@ -424,6 +479,9 @@ async function init() {
   bufs.pe = device.createBuffer({ size: pe.byteLength, usage: S });
   bufs.ps = device.createBuffer({ size: ps.byteLength, usage: S });
   bufs.raised = device.createBuffer({ size: (MAX_RAISED + MAX_ITEMS) * 32, usage: S });
+  bufs.probePos = device.createBuffer({ size: MAX_PROBES * 16, usage: S });
+  bufs.probeOut = device.createBuffer({ size: MAX_PROBES * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+  bufs.probeRead = device.createBuffer({ size: MAX_PROBES * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
   const V = GPUShaderStage.COMPUTE | GPUShaderStage.FRAGMENT;
   const layout = (types) => device.createBindGroupLayout({
     entries: types.map((t, i) => ({ binding: i, visibility: V, buffer: { type: t } })),
@@ -432,10 +490,12 @@ async function init() {
   pipes.sceneL = layout(["uniform", R, R, R, W, W]);
   pipes.liftL = layout(["uniform", R, R, R, W, W]);
   pipes.dispL = layout(["uniform", R, R, R, R, R, R, "uniform", R]);
+  pipes.probeL = layout(["uniform", R, R, R, W]);
   const mod = (code) => device.createShaderModule({ code });
   const cp = (L, code) => device.createComputePipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [L] }), compute: { module: mod(code), entryPoint: "main" } });
   pipes.scene = cp(pipes.sceneL, SCENE);
   pipes.lift = cp(pipes.liftL, LIFT);
+  pipes.probe = cp(pipes.probeL, PROBE);
   const dmod = mod(DISPLAY);
   pipes.disp = {};
   pipes.dispFor = (fmt) => pipes.disp[fmt] ||= device.createRenderPipeline({
@@ -456,6 +516,7 @@ function makeEngine() {
   const bg = (layout, list) => device.createBindGroup({ layout, entries: list.map((b, i) => ({ binding: i, resource: { buffer: b } })) });
   groups.scene = bg(pipes.sceneL, [bufs.uni, bufs.shapes, bufs.pe, bufs.ps, hrc.emis, hrc.trans]);
   groups.lift = bg(pipes.liftL, [bufs.game, bufs.pe, bufs.raised, hrc.grad, bufs.lift, bufs.seen]);
+  groups.probe = bg(pipes.probeL, [bufs.game, hrc.grad, bufs.lift, bufs.probePos, bufs.probeOut]);
   groups.disp = bg(pipes.dispL, [bufs.uni, bufs.shapes, bufs.pe, bufs.ps, hrc.grad, bufs.lift, bufs.seen, bufs.game, bufs.raised]);
   state.resetSeen = true;
   log("engine", { N: state.N, mb: Math.round(hrc.bytes / 2 ** 20) });
@@ -500,9 +561,10 @@ function frame(target) {
   const raised = state.placed.filter((l) => l.raised).slice(0, MAX_RAISED);
   const rb = new Float32Array((MAX_RAISED + MAX_ITEMS) * 8);
   raised.forEach((l, i) => rb.set([l.x, l.y, 0, 0, ...T.poleRGB, 0], i * 8));
-  const items = [{ x: m.exit.x, y: m.exit.y, r: 0.3 * c, exit: 1, rgb: [0.3, 1, 0.5] },
-    ...m.pickups.filter((k) => !k.got).map((k) => ({ x: k.x, y: k.y, r: 0.14 * c, exit: 0, rgb: k.kind === "pole" ? [0.45, 0.75, 1] : [1, 0.7, 0.3] }))].slice(0, MAX_ITEMS);
-  items.forEach((it, i) => rb.set([it.x, it.y, it.r, it.exit, ...it.rgb, 0], (MAX_RAISED + i) * 8));
+  const items = [{ x: m.exit.x, y: m.exit.y, r: 0.3 * c, kind: 1, rgb: [0.3, 1, 0.5] },
+    ...m.pickups.filter((k) => !k.got).map((k) => ({ x: k.x, y: k.y, r: 0.14 * c, kind: 0, rgb: k.kind === "pole" ? [0.45, 0.75, 1] : [1, 0.7, 0.3] })),
+    ...extraItems.map(([x, y, r, kind]) => ({ x, y, r, kind, rgb: kind === 2 ? [0.32, 0.27, 0.24] : [0, 0, 0] }))].slice(0, MAX_ITEMS);
+  items.forEach((it, i) => rb.set([it.x, it.y, it.r, it.kind, ...it.rgb, 0], (MAX_RAISED + i) * 8));
   device.queue.writeBuffer(bufs.raised, 0, rb);
   // wall height H = half a cell, pole height h = four walls, reach 3.4 cells. liftK puts a raised lamp's floor
   // light one cell out at about a floor lamp's
@@ -520,10 +582,26 @@ function frame(target) {
   cpass = enc.beginComputePass();
   cpass.setPipeline(pipes.lift); cpass.setBindGroup(0, groups.lift);
   cpass.dispatchWorkgroups(Math.ceil(state.N / 8), Math.ceil(state.N / 8));
+  const probing = probe.n > 0 && !probe.busy;
+  if (probing) {
+    device.queue.writeBuffer(bufs.probePos, 0, probe.pos);
+    cpass.setPipeline(pipes.probe); cpass.setBindGroup(0, groups.probe);
+    cpass.dispatchWorkgroups(1);
+  }
   cpass.end();
+  if (probing) { enc.copyBufferToBuffer(bufs.probeOut, 0, bufs.probeRead, 0, MAX_PROBES * 16); probe.busy = true; }
   const rp = enc.beginRenderPass({ colorAttachments: [{ view: target.view, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] }] });
   rp.setPipeline(pipes.dispFor(target.fmt)); rp.setBindGroup(0, groups.disp); rp.draw(3); rp.end();
   device.queue.submit([enc.finish()]);
+  if (probing) {
+    // never waited on: the frame goes on, and the next frames use the last values until this one lands
+    const n = probe.n, gen = probe.gen;
+    bufs.probeRead.mapAsync(GPUMapMode.READ).then(() => {
+      const f = new Float32Array(bufs.probeRead.getMappedRange().slice(0));
+      bufs.probeRead.unmap();
+      if (gen === probe.gen) probe.light = Array.from({ length: n }, (_, i) => (f[i * 4 + 3] > 0.5 ? f[i * 4] : undefined));
+    }).catch(() => {}).finally(() => { probe.busy = false; });
+  }
   return device.queue.onSubmittedWorkDone();
 }
 
@@ -579,7 +657,7 @@ function bindInput() {
   });
   const up = (e) => { state.touching = false; if (e.pointerType !== "mouse") state.pointerIn = false; };
   v.addEventListener("pointerup", up); v.addEventListener("pointercancel", up);
-  const GAME = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "KeyW", "KeyA", "KeyS", "KeyD", "KeyR", "KeyF", "Enter"]);
+  const GAME = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "KeyW", "KeyA", "KeyS", "KeyD", "KeyR", "KeyF", "KeyM", "Enter"]);
   addEventListener("keydown", (e) => {
     if (!GAME.has(e.code) || e.metaKey || e.ctrlKey || e.altKey) return;
     e.preventDefault();
@@ -589,11 +667,13 @@ function bindInput() {
     else if (e.code === "KeyR") raise();
     else if (e.code === "KeyF") toggleFlash();
     else if (e.code === "Enter" && state.won) nextLevel();
+    else if (e.code === "Enter" && mon.over) startLevel(state.level, state.seed);
+    else if (e.code === "KeyM") toggleMonsters();
   });
   addEventListener("keyup", (e) => state.keys.delete(e.code));
   addEventListener("blur", () => state.keys.clear());
   const btn = (id, f) => { $(id).onclick = (e) => { f(); e.currentTarget.blur(); }; };
-  btn("drop", dropOrTake); btn("raise", raise); btn("torch", toggleFlash);
+  btn("drop", dropOrTake); btn("raise", raise); btn("torch", toggleFlash); btn("monsters", toggleMonsters);
   btn("restart", () => startLevel(state.level, Math.floor(Math.random() * 1e9)));
 }
 
@@ -611,7 +691,7 @@ window.__game = {
   },
   frame: () => frame(),
   snap: async (px = 512) => (await snapshot(px)).toDataURL("image/png"),
-  drop: dropOrTake, raise, update, startLevel,
+  drop: dropOrTake, raise, update, startLevel, mon, probeLight, toggleMonsters,
 };
 
 bindInput();

@@ -8,6 +8,11 @@ Walk with `W` `A` `S` `D` or the arrows, aim the torch with the mouse; on a phon
 `Space` puts a lamp down or picks one up, `R` hoists a lamp onto a pole, `F` switches the torch off, `Enter` goes on
 to the next, bigger maze.
 
+`M`, the Monsters button or `?mode=monsters` turns on a harder maze. Holes open in the floor, and slow monsters crawl
+out of some of them. A monster moves only while it stands in the dark, so a lamp you leave behind keeps a safe zone,
+and anything behind your torch keeps coming. Falling into a hole or being touched costs one of three lives and sends
+you back to the start; with none left, Try again restarts the same maze.
+
 The light is Orion Reed's Reciprocal Holographic Radiance Cascades, from the WGSL port in
 [Light & Shadow](https://experiments.austegard.com/reciprocal-hrc-wgsl/web/); `engine/` is a copy of that port's
 `hrc.js`, `raster.js` and `scenes.js`. The write-up (how the torch, fog and raised lamps are lit), the headless
