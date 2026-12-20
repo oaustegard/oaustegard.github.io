@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lantern Maze</title>
+<meta name="description" content="Find the way out of a maze in the dark with a torch and three lamps. Light does not bounce, so a corridor you have not looked down stays black; find a pole and hoist a lamp above the walls to see over them.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="austegard.com">
+<meta property="og:title" content="Lantern Maze">
+<meta property="og:description" content="Find the way out of a maze in the dark with a torch and three lamps. Light does not bounce, so a corridor you have not looked down stays black; find a pole and hoist a lamp above the walls to see over them.">
+<meta property="og:url" content="https://austegard.com/games/lantern-maze/">
+<meta property="og:image" content="https://austegard.com/games/lantern-maze/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Lantern Maze: a torch beam, lamps and a raised lamp lighting parts of a dark maze">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://austegard.com/games/lantern-maze/og-image.jpg">
+<meta name="theme-color" content="#070707">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Lantern Maze">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+  :root { color-scheme: dark; --ink: #e9e4da; --dim: #9a958c; --line: #2a2926; --bg: #070707; --accent: #ffc970; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; max-width: 1180px; margin: 0 auto; padding: 16px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  #stage { position: relative; }
+  canvas { width: 100%; aspect-ratio: 1; display: block; border-radius: 6px; background: #000; touch-action: none; cursor: crosshair; }
+  #hud { font-size: 14px; color: var(--dim); margin: 8px 0 6px; font-variant-numeric: tabular-nums; }
+  #hud b { color: var(--accent); font-weight: 600; } #hud span { opacity: 0.7; }
+  #msg { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); background: rgba(10, 10, 9, 0.88); border: 1px solid #3a372f; border-radius: 8px; padding: 14px 18px; text-align: center; }
+  #toast { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(10, 10, 9, 0.85); border-radius: 6px; padding: 6px 12px; font-size: 14px; pointer-events: none; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h1 span { color: var(--accent); }
+  p { margin: 6px 0 10px; color: var(--dim); }
+  .group { border-top: 1px solid var(--line); padding: 10px 0 8px; }
+  .label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); margin-bottom: 6px; }
+  button { font: inherit; font-size: 14px; color: var(--ink); background: #1a1917; border: 1px solid #34322e; border-radius: 5px; padding: 6px 10px; margin: 0 4px 5px 0; cursor: pointer; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  #pad button { min-width: 84px; }
+  kbd { font: 12px ui-monospace, monospace; border: 1px solid #3a372f; border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; color: var(--ink); }
+  ul { margin: 4px 0; padding-left: 18px; color: var(--dim); } li { margin: 2px 0; }
+  #error { background: #3a1410; color: #ffb4a8; padding: 10px; border-radius: 6px; margin-top: 10px; }
+  a { color: var(--accent); }
+  footer { font-size: 13px; color: var(--dim); }
+</style>
+</head>
+<body>
+<main>
+  <div id="stage">
+    <canvas id="view" width="768" height="768" tabindex="0"></canvas>
+    <div id="msg" hidden></div>
+    <div id="toast" hidden></div>
+    <div id="hud"></div>
+    <div id="pad"><button id="drop" title="Space">Lamp</button><button id="raise" title="R" disabled>Raise</button><button id="torch" title="F">Torch</button><button id="restart" title="a new maze at this size">New maze</button></div>
+    <div id="error" hidden></div>
+  </div>
+  <div>
+    <h1>Lantern <span>Maze</span></h1>
+    <p>Find the way out of a maze in the dark. Your torch lights only what it points at, and light does not bounce off the walls: a corridor you have not looked down stays black. The exit is a green square on the floor, and like everything else you see it only once your light reaches it.</p>
+    <div class="group">
+      <div class="label">Play</div>
+      <ul>
+        <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to walk; the torch points at the mouse. On a phone, hold a finger where you want to go, and the torch points there too.</li>
+        <li><kbd>Space</kbd> or the Lamp button puts a lamp down, or picks up the one you stand by. You start with three.</li>
+        <li>Find a <span style="color:#8cc8ff">blue glint</span> to get a pole: <kbd>R</kbd> or Raise hoists the lamp you stand by onto it, or plants a new one, above the walls. From there it lights the wall tops for a few cells around and the floors the walls do not hide. The pole comes back when you pick the lamp up.</li>
+        <li>Amber glints are spare lamps. <kbd>F</kbd> or Torch switches the torch off. Out of the maze, <kbd>Enter</kbd> or Next maze takes you to a bigger one.</li>
+      </ul>
+      <p>The faint grey you leave behind is memory: where light has fallen, you can still make out the floor.</p>
+    </div>
+    <footer class="group">
+      The light is <a href="https://orionreed.github.io/radiance/reciprocal-hrc/">Reciprocal Holographic Radiance Cascades</a> by Orion Reed, from the WGSL port in
+      <a href="https://experiments.austegard.com/reciprocal-hrc-wgsl/web/">Light &amp; Shadow</a>: walls, lamps and the torch's hood are a 2D scene lit on a 512 &times; 512 grid every frame
+      (256 on phones). A lamp on a pole is lit in a separate pass, since it shines from above the plane: a floor point is dark when a wall stands within
+      a quarter of the way from it to the pole. Needs WebGPU: a recent Chrome or Edge, or Safari 26 and later.
+      <a href="https://github.com/oaustegard/oaustegard.github.io/tree/main/games/lantern-maze">Code</a> and
+      <a href="https://github.com/oaustegard/experiments/tree/main/lantern-maze">write-up</a>. <a href="/games/">More games</a>.
+    </footer>
+  </div>
+</main>
+<script src="https://experiments.austegard.com/gpu-bridge/web/relay.js" onerror="void 0"></script>
+<script type="module" src="game.js"></script>
+</body>
+</html>
