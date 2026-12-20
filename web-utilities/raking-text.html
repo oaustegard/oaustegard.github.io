@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="ai-disclosure" content="ai-assisted">
+  <title>Raking Light Text: a bookmarklet that lights a page's type</title>
+  <meta name="description" content="A bookmarklet that treats any web page's text as raised type and lights it from above: shadows swing around your pointer, the edges facing the light catch its colour. Install it here, and try it on a page of test type.">
+  <!-- logs to the GPU bridge on Oskar's devices only, with ?log=1 (experiments/gpu-bridge/web/relay.js) -->
+  <script src="https://experiments.austegard.com/gpu-bridge/web/relay.js" onerror="void 0"></script>
+  <style>
+    :root { --paper: #f4efe4; --ink: #231f1a; --dim: #6d6559; --accent: #b4532a; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 18px/1.6 Georgia, "Iowan Old Style", serif; }
+    main { max-width: 820px; margin: 0 auto; padding: 48px 24px 80px; }
+    .kicker { font: 600 12px/1 system-ui, sans-serif; letter-spacing: 0.18em; text-transform: uppercase; color: var(--accent); }
+    h1 { font-size: clamp(48px, 9vw, 92px); line-height: 0.98; margin: 10px 0 18px; letter-spacing: -0.02em; }
+    .lede { font-size: 21px; color: #3b352d; }
+    .install { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 28px 0 10px; padding: 18px; background: #fffaf0; border: 1px solid #e3d8c3; border-radius: 10px; }
+    .bm { font: 600 16px/1 system-ui, sans-serif; color: #fff; background: var(--accent); padding: 12px 18px; border-radius: 8px; text-decoration: none; cursor: grab; box-shadow: 0 2px 0 #7d3418; }
+    .bm[aria-disabled="true"] { opacity: 0.5; pointer-events: none; }
+    button { font: 600 15px/1 system-ui, sans-serif; color: var(--ink); background: #fff; border: 1px solid #cdbfa6; padding: 11px 16px; border-radius: 8px; cursor: pointer; }
+    button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+    .presets { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 0; }
+    .presets button { font-size: 13px; padding: 7px 11px; }
+    .note { font: 14px/1.5 system-ui, sans-serif; color: var(--dim); }
+    h2 { font-size: 40px; line-height: 1.1; margin: 64px 0 12px; }
+    h3 { font: 700 22px/1.3 system-ui, sans-serif; margin: 32px 0 6px; }
+    .poster { font: 900 clamp(64px, 14vw, 150px)/0.9 "Arial Black", "Helvetica Neue", sans-serif; letter-spacing: -0.04em; margin: 40px 0 8px; color: #2d2a26; }
+    .poster span { color: var(--accent); }
+    .label { font: 600 11px/1.4 ui-monospace, Menlo, monospace; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+    blockquote { margin: 28px 0; padding: 0 0 0 20px; border-left: 3px solid var(--accent); font-style: italic; font-size: 24px; color: #3b352d; }
+    table { border-collapse: collapse; width: 100%; font: 15px/1.4 system-ui, sans-serif; margin: 16px 0; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #ddd1bb; }
+    th { font-weight: 700; }
+    .dark { background: #1d1b19; color: #efe6d6; margin: 56px -24px; padding: 32px 24px; border-radius: 4px; }
+    .dark h3 { color: #ffcf7a; margin-top: 0; }
+    .tilt { display: inline-block; transform: rotate(-6deg); font: 800 34px/1 system-ui, sans-serif; color: #2b6b5a; margin: 18px 0; }
+    .tags span { display: inline-block; font: 600 13px/1 system-ui, sans-serif; background: #e8dcc6; padding: 6px 10px; border-radius: 99px; margin: 0 6px 6px 0; }
+    code { font: 15px ui-monospace, Menlo, monospace; background: #ebe2d1; padding: 1px 5px; border-radius: 4px; }
+    footer { margin-top: 60px; font: 14px/1.5 system-ui, sans-serif; color: var(--dim); }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+<main>
+  <div class="kicker">Bookmarklet</div>
+  <h1>Raking Light Text</h1>
+  <p class="lede">Treats the text on any page as raised type and lights it from above. Shadows swing around your pointer, longer for bigger type and for text further from the light, and the edge of each letter facing the light catches its colour.</p>
+
+  <div class="install">
+    <a class="bm" id="bm" href="#" aria-disabled="true" title="Drag me to your bookmarks bar">Raking Light Text</a>
+    <span class="note" id="bm-note">Loading the bookmarklet…</span>
+    <button type="button" id="try" aria-pressed="false">Try it on this page</button>
+  </div>
+  <div class="presets" aria-label="Effect strength">
+    <button type="button" data-effect="0.8">Gentle</button>
+    <button type="button" data-effect="1.6">Default</button>
+    <button type="button" data-effect="3">Theatrical</button>
+    <button type="button" data-height="220">Low light</button>
+    <button type="button" data-height="900">High light</button>
+  </div>
+  <p class="note">Drag the orange button to your bookmarks bar, then click it on any page. On a phone, use <b>Try it on this page</b> and drag a finger to move the light. Keys while it runs: <b>P</b> pins a light where you are (up to four, each a new colour), <b>C</b> clears them, <b>[</b> <b>]</b> set the effect, <b>+</b> <b>−</b> the light height, <b>Esc</b> turns it off and restores the page exactly. The panel in the corner has the same controls.</p>
+
+  <div class="poster">LOW <span>SUN</span></div>
+  <div class="label">Display type · 150 px · stands tallest</div>
+
+  <h2>How tall is a letter?</h2>
+  <p>Each element that holds text becomes a slab whose height grows a little faster than its font size, so a heading stands well clear of the page while body text sits low enough to stay easy to read. A light at height H above the page shifts the shadow of a slab of height h by d × h / (H − h), where d is the distance from the point under the light. Shadows that fall further are softer, as they are under a real lamp of some size.</p>
+  <p>Nothing about the page's layout changes. Every effect is a CSS <code>text-shadow</code> on the text that is already there, plus two layers over the page: one darkens it away from the lights, the other adds a faint glow of each light's colour.</p>
+
+  <h3>Mixed sizes in one line</h3>
+  <p>Small print, <span style="font-size:28px">medium</span>, <span style="font-size:44px">large</span> and <span style="font-size:64px;font-weight:700">huge</span> type on one line each cast their own length of shadow.</p>
+
+  <blockquote>“Light from a low angle shows the relief of a surface: every bump casts a shadow, and the side facing the lamp catches it.”</blockquote>
+
+  <h3>A table</h3>
+  <table>
+    <thead><tr><th>Light height</th><th>Shadow of 16 px text, 400 px away</th><th>Shadow of 64 px text</th></tr></thead>
+    <tbody>
+      <tr><td>220 px (low)</td><td>long and soft</td><td>very long</td></tr>
+      <tr><td>480 px (default)</td><td>a few pixels</td><td>about one letter</td></tr>
+      <tr><td>900 px (high)</td><td>barely there</td><td>a short offset</td></tr>
+    </tbody>
+  </table>
+
+  <div class="tags"><span>tags</span><span>pills</span><span>badges</span><span>buttons have text too</span></div>
+
+  <div class="tilt">Rotated text works</div>
+
+  <section class="dark">
+    <h3>Light on dark</h3>
+    <p>On a dark background a dark shadow has little to darken, so what you see is the coloured edge where each letter faces the light. Pin a blue and a pink light (P twice, moving between) and watch the edges change colour as you move.</p>
+  </section>
+
+  <h2>A long paragraph</h2>
+  <p>Every line of a paragraph shares one shadow direction, worked out from the paragraph's centre, because the bookmarklet sets one shadow per element rather than per line or word. Move the light to the paragraph's far end and the lines nearest you lean the same way as the ones furthest away; on most pages this reads well, and splitting text into one element per line would cost a lot on a long page. Links like <a href="https://github.com/oaustegard/bookmarklets/blob/main/raking_text.js">the source</a>, <em>emphasis</em> and <strong>bold</strong> are separate elements, so they get their own.</p>
+
+  <footer>
+    Source: <a href="https://github.com/oaustegard/bookmarklets/blob/main/raking_text.js">raking_text.js</a> and its <a href="https://github.com/oaustegard/bookmarklets/blob/main/raking_text_README.md">README</a> ·
+    also in the <a href="/web-utilities/bookmarklet-installer.html?bookmarklet=raking_text.js">Bookmarklet Installer</a> ·
+    a GPU take on the same idea for SVG: <a href="/fun-and-games/raking-light.html">Raking Light</a>
+  </footer>
+</main>
+
+<script type="module">
+  const BUILD = "2026-12-20-a";
+  const relay = window.Relay?.start?.({ page: "raking-text", build: BUILD }) ?? null;
+  const log = (m, a) => { try { relay?.log?.(m, a); } catch {} };
+  const SRC = "https://raw.githubusercontent.com/oaustegard/bookmarklets/main/raking_text.js";
+  const bm = document.getElementById("bm"), note = document.getElementById("bm-note"), tryBtn = document.getElementById("try");
+  let code = null;
+
+  const running = () => !!window.__rakingText;
+  const sync = () => tryBtn.setAttribute("aria-pressed", String(running()));
+  function run() {
+    if (!code) return;
+    new Function(code)();   /* the same code the bookmark runs; it toggles itself off when already on */
+    sync();
+    log(running() ? "started" : "stopped");
+  }
+
+  try {
+    const res = await fetch(SRC, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    code = (await res.text()).replace(/^\s*javascript:/, "");
+    let body = code;
+    try {
+      await new Promise((ok, fail) => {   /* terser's +esm build does not parse; its UMD bundle sets window.Terser */
+        const s = document.createElement("script");
+        s.src = "https://cdn.jsdelivr.net/npm/terser@5/dist/bundle.min.js";
+        s.onload = ok; s.onerror = fail; document.head.appendChild(s);
+      });
+      body = (await window.Terser.minify(code)).code || code;
+    } catch (e) { log("terser unavailable, using source as is", { error: String(e) }); }
+    bm.href = "javascript:" + encodeURIComponent(body).replace(/'/g, "%27");
+    bm.removeAttribute("aria-disabled");
+    note.textContent = "Drag this to your bookmarks bar.";
+    log("bookmarklet ready", { bytes: bm.href.length });
+  } catch (err) {
+    note.innerHTML = 'Could not load the bookmarklet here; install it from the <a href="/web-utilities/bookmarklet-installer.html?bookmarklet=raking_text.js">Bookmarklet Installer</a>.';
+    log("load failed", { error: String(err) });
+  }
+
+  bm.addEventListener("click", (e) => { e.preventDefault(); run(); });   /* clicking the link here just runs it */
+  tryBtn.addEventListener("click", run);
+  addEventListener("keydown", (e) => { if (e.key === "Escape") setTimeout(sync, 0); });
+  document.querySelectorAll(".presets button").forEach((b) => b.addEventListener("click", () => {
+    if (!running()) run();
+    if (b.dataset.effect) window.__rakingText.effect = +b.dataset.effect;
+    if (b.dataset.height) window.__rakingText.height = +b.dataset.height;
+  }));
+  new MutationObserver(sync).observe(document.body, { childList: true });
+</script>
+</body>
+</html>
