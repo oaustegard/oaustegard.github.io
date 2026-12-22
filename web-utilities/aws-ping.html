@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="ai-disclosure" content="ai-assisted">
     <title>AWS Global Infrastructure Map</title>
     <script src="https://d3js.org/d3.v7.min.js"></script>
@@ -36,11 +38,11 @@
         
         .map-container {
             position: relative;
-            height: 550px;
             background: linear-gradient(to bottom, #e8f4f8 0%, #b8dce8 100%);
             overflow: hidden;
-            text-align: center
+            text-align: center;
         }
+        .map-container svg { display: block; width: 100%; max-width: 1200px; height: auto; margin: 0 auto; }
         
         .country {
             fill: #e8f4f8;
@@ -67,6 +69,7 @@
             transition: all 0.3s ease;
         }
         
+        .datacenter { vector-effect: non-scaling-stroke; }
         .datacenter:hover {
             stroke-width: 4;
         }
@@ -131,7 +134,7 @@
         .stats {
             padding: 20px;
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
             gap: 20px;
             background-color: #f8f9fa;
         }
@@ -251,6 +254,19 @@
             font-size: 11px;
             color: #666;
         }
+
+        @media (max-width: 700px) {
+            .header { padding: 14px; }
+            .header h1 { font-size: 22px; }
+            .header p { font-size: 14px; }
+            .controls { padding: 12px; line-height: 2.2; }
+            .legend { position: static; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; padding: 8px; border-radius: 0; box-shadow: none; }
+            .legend h4 { width: 100%; margin: 0; }
+            .stats { padding: 12px; gap: 10px; }
+            .stat-number { font-size: 22px; }
+            .region-list { columns: 1; padding: 12px; }
+            .region-item { padding: 8px; cursor: pointer; }
+        }
     </style>
 <meta property="og:image" content="https://austegard.com/images/og/web-utilities-aws-ping.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -291,7 +307,7 @@
     
     <div class="stats">
         <div class="stat-card">
-            <div class="stat-number" id="total-regions">32</div>
+            <div class="stat-number" id="total-regions">-</div>
             <div class="stat-label">Total Regions</div>
         </div>
         <div class="stat-card">
@@ -311,7 +327,7 @@
     <div class="region-list" id="region-list"></div>
     
     <div class="footer">
-        Data captured 05/29/2025 from <a href="https://www.cloudping.co/api/latencies?percentile=p_50&timeframe=1Y" target="_blank">cloudping.co</a> (1-year p50 latencies)
+        Median latencies over one year from <a href="https://www.cloudping.co/" target="_blank" rel="noopener">cloudping.co</a><span id="captured"></span>
     </div>
     
     <div class="tooltip" id="tooltip"></div>
@@ -323,7 +339,7 @@
             { code: "ap-southeast-5", city: "Kuala Lumpur", country: "Malaysia", lat: 3.1390, lng: 101.6869 },
             { code: "ap-southeast-3", city: "Jakarta", country: "Indonesia", lat: -6.2088, lng: 106.8456 },
             { code: "ap-southeast-7", city: "Bangkok", country: "Thailand", lat: 13.7563, lng: 100.5018 },
-            { code: "ca-central-1", city: "Toronto", country: "Canada", lat: 43.6532, lng: -79.3832 },
+            { code: "ca-central-1", city: "Montréal", country: "Canada", lat: 45.5019, lng: -73.5674 },
             { code: "il-central-1", city: "Tel Aviv", country: "Israel", lat: 32.0853, lng: 34.7818 },
             { code: "ap-southeast-1", city: "Singapore", country: "Singapore", lat: 1.3521, lng: 103.8198 },
             { code: "ap-east-1", city: "Hong Kong", country: "Hong Kong", lat: 22.3193, lng: 114.1694 },
@@ -349,7 +365,10 @@
             { code: "eu-west-3", city: "Paris", country: "France", lat: 48.8566, lng: 2.3522 },
             { code: "us-east-2", city: "Columbus", country: "United States", lat: 39.9612, lng: -82.9988 },
             { code: "me-south-1", city: "Manama", country: "Bahrain", lat: 26.2285, lng: 50.5860 },
-            { code: "ap-southeast-4", city: "Melbourne", country: "Australia", lat: -37.8136, lng: 144.9631 }
+            { code: "ap-southeast-4", city: "Melbourne", country: "Australia", lat: -37.8136, lng: 144.9631 },
+            { code: "ap-southeast-6", city: "Auckland", country: "New Zealand", lat: -36.8509, lng: 174.7645 },
+            { code: "ap-east-2", city: "Taipei", country: "Taiwan", lat: 25.0330, lng: 121.5654 },
+            { code: "eusc-de-east-1", city: "Brandenburg", country: "Germany (European Sovereign Cloud)", lat: 52.4125, lng: 12.5316 }
         ];
 
         let latencyData = {};
@@ -364,14 +383,17 @@
             try {
                 const response = await fetch('aws-ping-p50-1y.json');
                 latencyData = await response.json();
-                console.log('Loaded latency data:', latencyData);
+                document.getElementById('total-regions').textContent = datacenters.length;
+                document.getElementById('captured').textContent = ', captured ' + new Date(latencyData.metadata.captured + 'T12:00').toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
             } catch (error) {
                 console.error('Error loading latency data:', error);
             }
 
             svg = d3.select(".map-container").append("svg")
-                .attr("width", width)
-                .attr("height", height);
+                .attr("viewBox", `0 30 ${width} ${height - 60}`)
+                .on("click", selectNearest);
+            fitDots();
+            window.addEventListener('resize', fitDots);
 
             projection = d3.geoNaturalEarth1()
                 .scale(180)
@@ -423,18 +445,32 @@
                 .attr("class", "datacenter default")
                 .attr("cx", d => projection([d.lng, d.lat])[0])
                 .attr("cy", d => projection([d.lng, d.lat])[1])
-                .attr("r", 6)
-                .on("click", function(event, d) {
-                    selectRegion(d.code);
-                })
+                .attr("r", dotRadius)
                 .on("mouseover", function(event, d) {
-                    d3.select(this).attr("r", 8);
+                    d3.select(this).attr("r", dotRadius * 1.35);
                     showTooltip(event, d);
                 })
                 .on("mouseout", function() {
-                    d3.select(this).attr("r", 6);
+                    d3.select(this).attr("r", dotRadius);
                     tooltip.classed("show", false);
                 });
+        }
+
+        // The map shrinks to fit the screen, so its dots grow to stay about 3.5 px or more in radius
+        let dotRadius = 6;
+        function fitDots() {
+            const scale = svg.node().getBoundingClientRect().width / width || 1;
+            dotRadius = Math.max(6, 3.5 / scale);
+            svg.selectAll(".datacenter").attr("r", dotRadius);
+        }
+
+        // A tap picks the closest region within 24 px, so close neighbors can be hit with a finger
+        function selectNearest(event) {
+            const scale = svg.node().getBoundingClientRect().width / width || 1;
+            const [x, y] = d3.pointer(event, svg.node());
+            const away = d => { const p = projection([d.lng, d.lat]); return Math.hypot(p[0] - x, p[1] - y); };
+            const nearest = d3.least(datacenters, away);
+            if (away(nearest) * scale <= 24) selectRegion(nearest.code);
         }
 
         function selectRegion(regionCode) {
@@ -489,7 +525,7 @@
             
             tooltip.html(content)
                 .classed("show", true)
-                .style("left", (event.pageX + 10) + "px")
+                .style("left", Math.min(event.pageX + 10, document.documentElement.clientWidth - 215) + "px")
                 .style("top", (event.pageY - 10) + "px");
         }
 

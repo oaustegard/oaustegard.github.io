@@ -204,6 +204,11 @@ def load_notes():
     return data
 
 
+def is_redirect(file):
+    """A page left behind to send old links on (as in the blog, those are not listed)."""
+    return re.search(r'http-equiv=["\']refresh', file.read_text(encoding="utf-8", errors="replace")[:2000], re.I) is not None
+
+
 def discover(district):
     """Tool pages of one district, unsorted: dicts with path, file, name, stem, is_dir, root_dir."""
     found = []
@@ -212,7 +217,7 @@ def discover(district):
         if not base.is_dir():
             continue
         for f in sorted(base.glob("*.html")):
-            if f.name == "index.html":
+            if f.name == "index.html" or is_redirect(f):
                 continue
             found.append({"path": "/%s/%s" % (d, f.name), "file": f, "name": f.name,
                           "stem": f.stem, "is_dir": False, "root_dir": base, "dir": d})

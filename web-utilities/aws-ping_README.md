@@ -6,11 +6,11 @@ An interactive map to visualize latency between AWS regions.
 
 ## Overview
 
-This tool provides a world map displaying all AWS regions. Users can click on any region to see the P50 latency to all other regions over the last year. The data is visualized with a color-coded system, making it easy to identify low, medium, and high latency connections.
+This tool provides a world map of 35 AWS regions. Users can click on any region to see the P50 latency to all other regions over the last year. The data is visualized with a color-coded system, making it easy to identify low, medium, and high latency connections.
 
 ## Features
 
--   **Interactive World Map**: Displays all AWS regions on a clickable map.
+-   **Interactive World Map**: Shows the regions on a clickable map. A click or tap picks the closest region within 24 pixels.
 -   **Latency Visualization**: Color-codes regions based on latency from the selected region (<100ms, 100-180ms, >180ms).
 -   **Detailed Information**: Hovering over a region shows its name, location, and latency from the selected region.
 -   **Region List**: A sortable list of all regions, which updates to show latency from the selected region.
@@ -26,7 +26,7 @@ This tool provides a world map displaying all AWS regions. Users can click on an
 ## Technical Details
 
 -   **Framework**: Built with vanilla JavaScript and D3.js for data visualization.
--   **Data Source**: Uses a snapshot of P50 latency data from [cloudping.co](https://www.cloudping.co/api/latencies?percentile=p_50&timeframe=1Y).
+-   **Data Source**: Uses a snapshot of P50 latency data from [cloudping.co](https://www.cloudping.co/api/latencies?percentile=p_50&timeframe=1Y), saved in `aws-ping-p50-1y.json` with its capture date, which the page shows. A browser cannot read the source directly, because it sends no CORS header.
 -   **Mapping**: The world map is rendered using TopoJSON and d3-geo-projection.
 
 ## Credits

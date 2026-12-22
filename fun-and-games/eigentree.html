@@ -2,12 +2,13 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="ai-disclosure" content="ai-assisted">
     <title>Spectral Tree</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/11.8.0/math.js"></script>
     <style>
         body { margin: 0; background-color: #000; color: #eee; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; overflow: hidden; }
-        canvas { display: block; cursor: crosshair; }
+        canvas { display: block; width: 100vw; height: 100dvh; cursor: crosshair; touch-action: none; }
         #ui {
             position: absolute; top: 20px; left: 20px; background: rgba(0, 0, 0, 0.6);
             padding: 20px; border-radius: 12px; border: 1px solid #444; width: 280px;
@@ -38,6 +39,18 @@
         #info-panel .eigenvalue { color: #ff8; font-weight: bold; }
         #info-panel .matrix-info { color: #aaf; }
         #info-panel hr { border-color: #444; margin: 10px 0; }
+        #ui summary { cursor: pointer; font-size: 1.2rem; font-weight: 300; color: #fff; }
+        #ui details[open] summary { margin-bottom: 15px; }
+
+        /* On a small screen the controls start closed and the branch details take the lower half */
+        @media (max-width: 700px), (max-height: 520px) {
+            #ui { top: calc(10px + env(safe-area-inset-top)); left: calc(10px + env(safe-area-inset-left)); padding: 12px 14px; max-width: calc(100vw - 48px); max-height: calc(100dvh - 60px); overflow-y: auto; }
+            #ui details:not([open]) { width: max-content; }
+            #ui:has(details:not([open])) { width: auto; }
+            #info-panel { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); max-width: none; max-height: 45dvh; overflow-y: auto; padding: 14px; }
+            #info-panel .close-btn { top: 0; right: 0; padding: 10px 14px; font-size: 1.5rem; }
+            input[type=range] { height: 28px; }
+        }
     </style>
 <meta property="og:image" content="https://austegard.com/images/og/fun-and-games-eigentree.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -45,7 +58,8 @@
 <body>
 
 <div id="ui">
-    <h1>Spectral Tree</h1>
+  <details id="ui-box" open>
+    <summary>Spectral Tree</summary>
 
     <div class="control-group">
         <label id="label-n">Branches: 400</label>
@@ -69,6 +83,7 @@
         <span style="color: #888;">Click on a star to see the math!<br>
         Drag to rotate the tree in 3D.</span>
     </div>
+  </details>
 </div>
 
 <div id="info-panel">
@@ -102,6 +117,7 @@
 
     // Mouse drag state
     let isDragging = false;
+    let dragDistance = 0;
     let lastMouseX = 0;
     let lastMouseY = 0;
 
@@ -114,10 +130,16 @@
     let B_diag_stored = null;
     let selectedBranch = null;
 
+    // Drawing and hit tests use CSS pixels (W by H); the canvas itself has up to two device pixels for each
+    let W = 0, H = 0;
     function resize() {
-        canvas.width = window.innerWidth;
-        canvas.height = window.innerHeight;
+        W = canvas.clientWidth; H = canvas.clientHeight;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
+    if (matchMedia('(max-width: 700px), (max-height: 520px)').matches) document.getElementById('ui-box').open = false;
     window.addEventListener('resize', resize);
     resize();
 
@@ -260,14 +282,14 @@
 
         ctx.globalCompositeOperation = 'source-over';
         ctx.fillStyle = 'black';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillRect(0, 0, W, H);
 
         ctx.globalCompositeOperation = 'lighter';
 
-        const centerX = canvas.width / 2;
-        const bottomY = canvas.height * 0.9;
-        const scale = canvas.height * 0.75;
-        const widthScale = canvas.width * 0.45;
+        const centerX = W / 2;
+        const bottomY = H * 0.9;
+        const scale = H * 0.75;
+        const widthScale = W * 0.45;
         const maxWidth = treeWidthFactor;
 
         // Draw all branches
@@ -346,8 +368,8 @@
 
         // Signature (clickable)
         ctx.globalCompositeOperation = 'source-over';
-        const sigX = canvas.width - 250;
-        const sigY = canvas.height - 20;
+        const sigX = W - 250;
+        const sigY = H - 20;
 
         // Check if mouse is hovering over signature
         const mouseX = lastMouseX || 0;
@@ -355,7 +377,7 @@
         const rect = canvas.getBoundingClientRect();
         const canvasMouseX = mouseX - rect.left;
         const canvasMouseY = mouseY - rect.top;
-        const isHoveringSignature = canvasMouseX >= sigX && canvasMouseX <= canvas.width - 10 &&
+        const isHoveringSignature = canvasMouseX >= sigX && canvasMouseX <= W - 10 &&
                                    canvasMouseY >= sigY - 15 && canvasMouseY <= sigY + 5;
 
         if (isHoveringSignature && !isDragging) {
@@ -376,7 +398,7 @@
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(sigX, sigY + 2);
-            ctx.lineTo(canvas.width - 10, sigY + 2);
+            ctx.lineTo(W - 10, sigY + 2);
             ctx.stroke();
         }
 
@@ -391,23 +413,28 @@
     }
 
     // --- INTERACTIVITY: Click and Drag ---
-    canvas.addEventListener('mousedown', handleMouseDown);
-    canvas.addEventListener('mousemove', handleMouseMove);
-    canvas.addEventListener('mouseup', handleMouseUp);
-    canvas.addEventListener('mouseleave', handleMouseUp);
-    canvas.addEventListener('click', handleCanvasClick);
+    // Pointer events cover mouse, pen and touch
+    canvas.addEventListener('pointerdown', handleMouseDown);
+    canvas.addEventListener('pointermove', handleMouseMove);
+    canvas.addEventListener('pointerup', handleMouseUp);
+    canvas.addEventListener('pointercancel', handleMouseUp);
 
     function handleMouseDown(event) {
+        if (!event.isPrimary) return;
         isDragging = true;
+        dragDistance = 0;
+        canvas.setPointerCapture(event.pointerId);
         lastMouseX = event.clientX;
         lastMouseY = event.clientY;
         canvas.style.cursor = 'grabbing';
     }
 
     function handleMouseMove(event) {
+        if (!event.isPrimary) return;
         if (isDragging) {
             const deltaX = event.clientX - lastMouseX;
             const deltaY = event.clientY - lastMouseY;
+            dragDistance += Math.hypot(deltaX, deltaY);
 
             // Horizontal drag rotates around Y-axis (left/right spin)
             manualRotationY += deltaX * 0.01;
@@ -424,31 +451,33 @@
         lastMouseY = event.clientY;
     }
 
-    function handleMouseUp() {
+    function handleMouseUp(event) {
+        if (!isDragging || !event.isPrimary) return;
         isDragging = false;
+        // A press that barely moved is a click; a drag selects nothing
+        if (event.type === 'pointerup' && dragDistance <= 8) handleCanvasClick(event);
         canvas.style.cursor = 'crosshair';
     }
 
     function handleCanvasClick(event) {
         if (!activeTrajectories) return;
 
-        // Don't register clicks during drag
         const rect = canvas.getBoundingClientRect();
         const clickX = event.clientX - rect.left;
         const clickY = event.clientY - rect.top;
 
         // Check if clicking on attribution link
-        const sigX = canvas.width - 250;
-        const sigY = canvas.height - 20;
-        if (clickX >= sigX && clickX <= canvas.width - 10 && clickY >= sigY - 15 && clickY <= sigY + 5) {
+        const sigX = W - 250;
+        const sigY = H - 20;
+        if (clickX >= sigX && clickX <= W - 10 && clickY >= sigY - 15 && clickY <= sigY + 5) {
             window.open('https://bsky.app/profile/sconradi.bsky.social/post/3mave3hi6t227', '_blank');
             return;
         }
 
-        const centerX = canvas.width / 2;
-        const bottomY = canvas.height * 0.9;
-        const scale = canvas.height * 0.75;
-        const widthScale = canvas.width * 0.45;
+        const centerX = W / 2;
+        const bottomY = H * 0.9;
+        const scale = H * 0.75;
+        const widthScale = W * 0.45;
 
         let nearestBranch = null;
         let nearestDist = Infinity;

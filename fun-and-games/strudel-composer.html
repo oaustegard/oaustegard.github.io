@@ -2,12 +2,238 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="refresh" content="0;url=https://claude.ai/public/artifacts/8901ab14-7b94-4024-96a3-dd4474f2154e">
-<title>Strudel Composer — Redirecting</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ai-disclosure" content="ai-assisted">
+<title>Strudel Composer</title>
+<meta name="description" content="Eight short pieces of Strudel live code to play and change, and a prompt that has Claude write a new one">
 <meta property="og:image" content="https://austegard.com/images/og/fun-and-games-strudel-composer.jpg">
 <meta name="twitter:card" content="summary_large_image">
+<style>
+  :root{--bg:#08080d;--surface:#111118;--surface2:#191922;--border:#26263a;--text:#c8c8d8;--text-dim:#6a6a80;--text-bright:#e8e8f0;--accent:#c084d8;--accent-dim:rgba(192,132,216,.12);--teal:#6ecfcf;--green:#8cc084;--green-dim:rgba(140,192,132,.1);--red:#cf6e6e}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:'DM Sans',sans-serif;min-height:100vh}
+  .container{max-width:780px;margin:0 auto;padding:24px 20px 40px}
+  header{margin-bottom:24px}
+  .title-row{display:flex;align-items:baseline;gap:10px;margin-bottom:4px}
+  h1{font-family:'JetBrains Mono',monospace;font-size:20px;font-weight:600;color:var(--accent)}
+  .subtitle{font-size:13px;color:var(--text-dim);font-style:italic}
+  .tagline{font-size:14px;color:var(--text-dim);line-height:1.5}
+  .tagline a{color:var(--teal);text-decoration:none}
+  .section-label{font-size:11px;text-transform:uppercase;letter-spacing:1.5px;color:var(--text-dim);margin-bottom:10px}
+  .examples{margin-bottom:20px}
+  .example-chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{font-size:13px;padding:7px 14px;background:var(--surface);border:1px solid var(--border);border-radius:20px;color:var(--text);cursor:pointer;transition:all .2s}
+  .chip:hover{border-color:var(--accent);background:var(--accent-dim);color:var(--text-bright)}
+  .input-section{margin-bottom:16px}
+  .input-wrapper{position:relative}
+  .prompt-area{width:100%;min-height:64px;max-height:160px;background:var(--surface);border:1px solid var(--border);border-radius:10px;color:var(--text-bright);font-family:'DM Sans',sans-serif;font-size:15px;padding:14px 16px 42px;resize:vertical;outline:none;line-height:1.5}
+  .prompt-area:focus{border-color:var(--accent)}
+  .prompt-area::placeholder{color:var(--text-dim)}
+  .input-actions{position:absolute;bottom:8px;right:10px;display:flex;gap:8px;align-items:center}
+  .hint-text{font-size:11px;color:var(--text-dim);font-family:'JetBrains Mono',monospace}
+  button{font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:600;padding:8px 18px;border:1px solid var(--border);border-radius:7px;cursor:pointer;transition:all .15s;background:var(--surface);color:var(--text)}
+  button:hover:not(:disabled){border-color:#3a3a54;background:var(--surface2)}
+  button:disabled{opacity:.35;cursor:not-allowed}
+  .btn-generate{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+  .btn-generate:hover:not(:disabled){background:#cfa0de}
+  .btn-play{background:var(--green);color:var(--bg);border-color:var(--green);font-size:14px;padding:10px 24px}
+  .btn-play:hover:not(:disabled){background:#9cd094}
+  .btn-stop{background:var(--red);color:var(--bg);border-color:var(--red)}
+  .btn-stop:hover:not(:disabled){background:#df8e8e}
+  .btn-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}
+  .status{font-family:'JetBrains Mono',monospace;font-size:12px;padding:10px 14px;border-radius:7px;margin-bottom:14px;display:none;border-left:3px solid;line-height:1.5}
+  .status.visible{display:block}
+  .status.generating{background:var(--accent-dim);border-color:var(--accent);color:var(--accent)}
+  .status.success{background:var(--green-dim);border-color:var(--green);color:var(--green)}
+  .status.error{background:rgba(207,110,110,.08);border-color:var(--red);color:var(--red)}
+  .status.playing{background:rgba(110,207,207,.1);border-color:var(--teal);color:var(--teal)}
+  @keyframes dots{0%,20%{content:'.'}40%{content:'..'}60%,100%{content:'...'}}
+  .status.generating::after{animation:dots 1.5s infinite steps(1);content:'...'}
+  .code-section{display:none;margin-bottom:14px}
+  .code-section.visible{display:block}
+  .code-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+  .code-editor{width:100%;min-height:100px;background:var(--surface);border:1px solid var(--border);border-radius:10px;color:var(--teal);font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.6;padding:14px 16px;resize:vertical;outline:none;tab-size:2;white-space:pre;overflow-wrap:normal;overflow-x:auto}
+  .code-editor:focus{border-color:var(--teal)}
+  .how-section{margin-top:24px;padding-top:18px;border-top:1px solid var(--border)}
+  .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px}
+  .step{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px}
+  .step-num{font-family:'JetBrains Mono',monospace;font-size:16px;font-weight:600;color:var(--accent);margin-bottom:2px}
+  .step-text{font-size:13px;color:var(--text-dim);line-height:1.4}
+  .step-text strong{color:var(--text)}
+  @media(max-width:600px){.container{padding:16px 12px}h1{font-size:17px}.steps{grid-template-columns:1fr 1fr}}
+  .chip{font-family:inherit;font-weight:400}
+  .chip[aria-pressed=true]{border-color:var(--accent);background:var(--accent-dim);color:var(--text-bright)}
+  .code-section{display:block}
+  .code-editor{min-height:190px;field-sizing:content;max-height:60vh}
+  .btn-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .prompt-area{padding-bottom:14px}
+  section{margin-bottom:26px}
+  .note{font-size:13px;color:var(--text-dim);line-height:1.5;margin-top:10px}
+  .note a{color:var(--teal)}
+  .status{margin-top:12px}
+  .prompt-area{min-height:88px}
+  .link-btn{color:var(--teal);border-color:var(--teal);background:transparent}
+  .chip:focus-visible,button:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+</style>
 </head>
-<body style="background:#08080d;color:#6a6a80;font-family:monospace;padding:40px">
-<p>Redirecting to <a href="https://claude.ai/public/artifacts/8901ab14-7b94-4024-96a3-dd4474f2154e" style="color:#c084d8">Strudel Composer</a>...</p>
+<body>
+<div class="container">
+  <header>
+    <div class="title-row"><h1>strudel composer</h1></div>
+    <p class="tagline">Music written as <a href="https://strudel.cc" target="_blank" rel="noopener">Strudel</a> code. Play one of these, change the code while it runs, or have Claude write something new.</p>
+  </header>
+  <section>
+    <div class="section-label">Examples</div>
+    <div class="example-chips" id="chips"></div>
+  </section>
+  <section class="code-section">
+    <div class="code-header"><label class="section-label" for="code">Code</label><button id="copy" style="padding:4px 12px;font-size:11px">Copy</button></div>
+    <textarea class="code-editor" id="code" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+    <div class="btn-row">
+      <button class="btn-play" id="play">Play</button>
+      <button class="btn-stop" id="stop" disabled>Stop</button>
+      <button class="link-btn" id="open">Open in strudel.cc</button>
+    </div>
+    <div class="status" id="status" role="status"></div>
+  </section>
+  <section>
+    <label class="section-label" for="prompt">Something new</label>
+    <textarea class="prompt-area" id="prompt" placeholder="Describe the genre, tempo, mood, instruments and effects" style="margin-top:10px"></textarea>
+    <div class="btn-row" style="margin-top:10px"><button class="btn-generate" id="ask">Ask Claude</button></div>
+    <p class="note">This opens a Claude chat with your description and a guide to Strudel. Paste the code it writes into the box above and press Play. The <a href="https://claude.ai/public/artifacts/8901ab14-7b94-4024-96a3-dd4474f2154e" target="_blank" rel="noopener">original version on claude.ai</a> writes and plays in one place. Both need a Claude account.</p>
+  </section>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@strudel/web@1.2.6/dist/index.js"></script>
+<script type="module">
+// A module, because loading Strudel defines hundreds of global functions, and one named choose() once replaced this page's own
+const EXAMPLES = [
+ {
+  "name": "Minimal techno",
+  "ask": "Minimal techno, 130 bpm, club kick on fours, hi-hat patterns, sawtooth bass with a slow filter sweep",
+  "code": "setcpm(130/4)\n$: s(\"clubkick*4\").gain(0.65)\n$: s(\"hh*8\").gain(\"0.18 0.32\").pan(sine.range(0.3, 0.7).slow(4))\n$: s(\"~ cp\").room(0.3).gain(0.36)\n$: note(\"c2 c2 [~ c2] eb2\").s(\"sawtooth\").lpf(sine.range(200, 1800).slow(16)).decay(0.15).sustain(0.2).gain(0.36)"
+ },
+ {
+  "name": "Ambient drone",
+  "ask": "Ambient drone, 60 bpm, wind and space textures, long-attack sine pads, heavy reverb and delay",
+  "code": "setcpm(60/4)\n$: note(\"<[c3,g3,e4] [a2,e3,c4] [f2,c3,a3] [g2,d3,b3]>\").s(\"sine\").attack(1.5).release(2.5).room(0.9).roomsize(6).gain(0.3)\n$: s(\"wind\").slow(2).gain(0.35).room(0.8)\n$: s(\"space:3\").slow(4).speed(0.6).delay(0.7).delayfeedback(0.6).gain(0.3)\n$: n(\"0 ~ 4 ~ 7 ~ 2 ~\").scale(\"C5:major\").s(\"triangle\").sometimes(rev).delay(0.6).room(0.8).gain(0.12)"
+ },
+ {
+  "name": "Boom-bap",
+  "ask": "Boom-bap hip hop, 90 bpm, jazzy casio chords with room, pluck melody, bd and sd groove",
+  "code": "setcpm(90/4)\n$: s(\"bd ~ [~ bd] ~, ~ sd ~ sd\").gain(0.52)\n$: s(\"hh*8\").gain(\"0.23 0.12\").late(\"[0 0.02]*4\")\n$: note(\"<[c3,eb3,g3,bb3] [f3,ab3,c4,eb4]>\").s(\"triangle\").lpf(900).attack(0.02).release(0.4).room(0.5).gain(0.2)\n$: s(\"casio\").note(\"<c4 [eb4 g4] ~ [f4 eb4]>\").room(0.4).gain(0.23)\n$: note(\"c2 ~ [~ eb2] f2\").s(\"sine\").gain(0.35)"
+ },
+ {
+  "name": "Drum & bass",
+  "ask": "170 bpm drum and bass, fast bd/sd breakbeat, supersaw bass with filter modulation, crisp hi-hats",
+  "code": "setcpm(170/4)\n$: s(\"bd ~ [~ bd] ~, ~ sd ~ sd:1\").gain(0.68)\n$: s(\"hh*16\").gain(\"[0.25 0.14 0.2 0.14]*4\")\n$: note(\"<c2 c2 ab1 bb1>\").struct(\"x ~ x [~ x]\").s(\"supersaw\").lpf(sine.range(300, 2200).fast(2)).release(0.1).gain(0.29)\n$: note(\"<[c4,eb4,g4] [ab3,c4,eb4]>/2\").s(\"sawtooth\").lpf(700).attack(0.4).room(0.6).gain(0.12)"
+ },
+ {
+  "name": "World fusion",
+  "ask": "World fusion, 110 bpm, tabla percussion, east samples, sine bass with delay, bird textures",
+  "code": "setcpm(110/4)\n$: s(\"tabla:0 tabla:3 [tabla:5 tabla:7] tabla:2\").sometimesBy(0.3, ply(2)).gain(0.8)\n$: s(\"east:1(3,8)\").room(0.4).gain(0.5)\n$: note(\"d2 ~ [a2 d2] ~\").s(\"sine\").delay(0.4).gain(0.6)\n$: n(\"<[0 2 3 5] [7 5 3 2]>\").scale(\"D4:hijaz\").s(\"triangle\").room(0.6).delay(0.3).gain(0.3)\n$: s(\"birds:2\").slow(4).gain(0.2)"
+ },
+ {
+  "name": "Glitchy IDM",
+  "ask": "Glitchy IDM, 135 bpm, electro1 and click percussion, bitcrushed noise, random drops",
+  "code": "setcpm(135/4)\n$: s(\"electro1:0 [electro1:3 ~] electro1:5? [~ electro1:8]\").gain(0.8)\n$: s(\"click*16?\").gain(rand.range(0.2, 0.6)).pan(rand)\n$: s(\"pink(5,16)\").crush(4).decay(0.05).sustain(0).gain(0.25)\n$: n(irand(8).segment(8)).scale(\"A2:minor:pentatonic\").s(\"square\").lpf(1200).decay(0.08).sustain(0).every(4, rev).gain(0.3)"
+ },
+ {
+  "name": "Acid house",
+  "ask": "Acid house, 125 bpm, bd on fours, 808 offbeat hats, square bass with a fast filter envelope",
+  "code": "setcpm(125/4)\n$: s(\"bd*4\").gain(0.68)\n$: s(\"[~ 808oh]*4\").gain(0.29)\n$: s(\"~ cp\").gain(0.32)\n$: note(\"a1 a2 a1 [c2 a1] g1 a1 [a2 a1] e2\").s(\"square\").lpf(sine.range(300, 1600).slow(8)).lpq(12).lpenv(3).lpdecay(0.12).decay(0.15).sustain(0.1).gain(0.29)"
+ },
+ {
+  "name": "Dark minimal",
+  "ask": "Dark minimal, 100 bpm, insect and industrial textures, deep sine bass, stab hits, heavy room",
+  "code": "setcpm(100/4)\n$: s(\"bd ~ ~ [~ bd]\").lpf(900).gain(0.65)\n$: s(\"insect:1\").slow(2).room(0.7).gain(0.25)\n$: s(\"industrial:4(3,8,2)\").room(0.6).gain(0.25)\n$: note(\"<f1 f1 db1 eb1>\").s(\"sine\").attack(0.05).release(0.6).gain(0.58)\n$: s(\"~ ~ stab:3 ~\").room(0.9).delay(0.4).gain(0.22)"
+ }
+];
+const GUIDE = `You are a Strudel live-coding music expert. Translate English music descriptions into working Strudel code.
+
+MINI-NOTATION (inside double-quoted strings):
+space=sequence | []=sub-sequence | <>=one-per-cycle | *N=speed | /N=slow | ~=rest | ,=stack | (k,n)=Euclidean | :N=sample variant | @N=weight | ?=random drop
+
+SAMPLE BANKS (from dirt-samples; use only these):
+Drums: bd(2) sd(2) hh(2) cp cr clubkick 909 cb lt mt ht
+808: 808oh 808hc
+Percussion: tabla click drum tok stab
+Electronic: electro1 gabba house tech industrial future
+Melodic: casio jazz bass bass3 pluck sid
+Texture: metal east space wind crow insect noise
+Other: feel flick mouth
+Number after name = variants via :N (e.g. bd:1). No number = 1 sample only.
+
+SYNTHS: s("sine") s("sawtooth") s("square") s("triangle") s("supersaw")
+NOISE: s("white") s("pink") s("brown")
+
+NOTES: note("c4 e4 g4") | n("0 2 4").scale("C:minor")
+TEMPO: setcpm(bpm/4) — always set this first
+
+EFFECTS: .room(0.7) .roomsize(3) .delay(0.5) .delaytime("1/4") .delayfeedback(0.6) .lpf(2000) .hpf(400) .gain(0.8) .pan(0.5) .distort(0.3) .crush(4) .vowel("a e i") .attack(0.01) .decay(0.1) .sustain(0.5) .release(0.3)
+
+TRANSFORMS: .fast(2) .slow(2) .rev() .jux(rev) .every(4,fast(2)) .sometimes(rev) .off(1/8,add(note(7))) .ply(2) .chop(8)
+
+SIGNALS: sine.range(200,2000).slow(8) | perlin.range(0.2,0.8) | irand(8)
+
+PARALLEL PATTERNS, one line each: $: s("bd*4")  and  $: note("c2 f2").s("sawtooth").lpf(800)
+
+RULES:
+1. Answer with one code block of valid Strudel code and nothing else.
+2. Start with setcpm(bpm/4).
+3. Start each layer with $: on its own line.
+4. Use ONLY the sample banks listed above. Do NOT use .bank() — it won't work.
+5. Use signals for organic modulation of filters and effects.
+6. Keep balanced gain levels and consistent keys across patterns.`;
+const $ = (id) => document.getElementById(id), code = $("code");
+let ready = null, playing = false, repl = null;
+const ST = window.strudel;
+
+function say(text, type) { $("status").textContent = text; $("status").className = text ? "status visible " + type : "status"; }
+
+// The engine and the list of samples load on the first press of Play, because browsers allow sound only after one
+function load() {
+  return ready ??= (async () => {
+    if (!ST) throw new Error("the Strudel player did not load");
+    repl = await ST.initStrudel({ prebake: () => ST.samples("github:tidalcycles/dirt-samples") });
+    await ST.getAudioContext().resume();
+  })().catch((e) => { ready = null; throw e; });
+}
+
+async function play() {
+  const text = code.value.trim(); if (!text) return;
+  say("Loading sounds", "generating");
+  try {
+    await load();
+    await repl.evaluate(text);
+    const mistake = repl.state?.evalError; if (mistake) throw mistake;
+    playing = true; $("stop").disabled = false; $("play").textContent = "Update";
+    say("Playing. Press Update, or Ctrl+Enter, to hear your changes.", "playing");
+  } catch (e) { say("It could not play: " + e.message, "error"); }
+}
+
+function stop() { repl?.stop(); playing = false; $("stop").disabled = true; $("play").textContent = "Play"; say(""); }
+
+function choose(i) {
+  code.value = EXAMPLES[i].code; $("prompt").placeholder = "For example: " + EXAMPLES[i].ask;
+  document.querySelectorAll(".chip").forEach((c, k) => c.setAttribute("aria-pressed", k === i));
+  if (playing) play();
+}
+
+EXAMPLES.forEach((x, i) => { const b = document.createElement("button"); b.className = "chip"; b.textContent = x.name; b.title = x.ask; b.onclick = () => choose(i); $("chips").append(b); });
+choose(0);
+$("play").onclick = play; $("stop").onclick = stop;
+$("copy").onclick = async () => { try { await navigator.clipboard.writeText(code.value); $("copy").textContent = "Copied"; } catch (e) { code.select(); $("copy").textContent = "Press Ctrl+C"; } setTimeout(() => { $("copy").textContent = "Copy"; }, 1500); };
+$("open").onclick = () => window.open("https://strudel.cc/#" + encodeURIComponent(btoa(unescape(encodeURIComponent(code.value)))), "_blank", "noopener");
+$("ask").onclick = () => {
+  const wish = $("prompt").value.trim(); if (!wish) { $("prompt").focus(); return; }
+  window.open("https://claude.ai/new?q=" + encodeURIComponent(GUIDE + "\n\nMUSIC TO WRITE: " + wish), "_blank", "noopener");
+};
+code.addEventListener("input", () => document.querySelectorAll(".chip").forEach((c) => c.setAttribute("aria-pressed", false)));
+document.addEventListener("keydown", (e) => {
+  if (!e.ctrlKey && !e.metaKey) return;
+  if (e.key === ".") { e.preventDefault(); stop(); }
+  if (e.key === "Enter") { e.preventDefault(); if (document.activeElement === $("prompt")) $("ask").click(); else play(); }
+});
+</script>
 </body>
 </html>
