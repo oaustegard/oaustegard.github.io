@@ -33,7 +33,7 @@ void main(){ vec3 p = position; float k = floor(col.w + .5); vec3 nn = nrm;
   if (k == 10. || k == 11.) { float s = sin(uTime * 6.5 + ID * 40.) * (k == 10. ? .32 : -.32); float dz = p.z - .88; p.x += -dz * sin(s) * step(p.z, .88); }
   if (k == 12. && (uWet < .5 || fract(ID * 7.3) > .7)) p = vec3(0);
   if (k == 13.) p.z += abs(p.y) * sin(uTime * (7. + 3. * fract(ID * 5.)) + ID * 30.) * .55;
-  mat4 mm = ${inst ? "modelMatrix * instanceMatrix" : "modelMatrix"}; vec4 w = mm * vec4(p, 1.); vR = w.xyz - cameraPosition; vN = mat3(mm) * nn; vec3 c = pow(col.rgb / 255., vec3(2.2)); vec3 t = ${inst ? "tint.rgb" : "uTint.rgb"}; vC = (k == 2. || k == 6. || k == 12.) ? c * t : c; vK = k; vL = position; vId = ${inst ? "tint.w" : "uTint.w"}; gl_Position = project(vR); }`;
+  mat4 mm = ${inst ? "modelMatrix * instanceMatrix" : "modelMatrix"}; vec4 w = mm * vec4(p, 1.);${inst ? " if (piste(mm[3].xy).y > .9) w = mm[3];" : ""} vR = w.xyz - cameraPosition; vN = mat3(mm) * nn; vec3 c = pow(col.rgb / 255., vec3(2.2)); vec3 t = ${inst ? "tint.rgb" : "uTint.rgb"}; vC = (k == 2. || k == 6. || k == 12.) ? c * t : c; vK = k; vL = position; vId = ${inst ? "tint.w" : "uTint.w"}; gl_Position = project(vR); }`;
 const FS = /* glsl */`
 in vec3 vR, vN, vC, vL; flat in float vK, vId;
 // Masonry, slate, copper, leaded glass and the rest, patterned in the plane of the wall or down the slope of the roof.
@@ -64,8 +64,9 @@ void main(){ vec3 w = vR + cameraPosition; clipLow(w.z); vec3 N = normalize(vN),
   if (k == 1.) { a = vC * .35; gl = 1.; vec2 q = floor(vL.xz * vec2(.7, .5)); em = vec3(1., .74, .42) * uNight * .22 * step(.3, hash(q + vId)); }
   else if (k == 3.) em = vC * (.12 + 2.2 * uNight); else if (k == 4.) { vec2 q = floor(vec2(vL.x, vL.z) * vec2(.36, .345)); float h = hash(q + vId * 7. + step(0., vL.y) * 31.); gl = .8; a *= .5; em = vec3(1., .72, .4) * uNight * .5 * step(.45, h) * (.4 + .6 * hash(q + 3.)); }
   else if (k == 14.) { em = vC * vec3(1., .82, .58) * (.5 + .7 * smoothstep(.45, .9, fract(vL.x / 12.))) * mix(.25, 1., 1. - uNight); a *= .1; } else if (k == 5. || k == 6.) gl = .6; else if (k == 7.) em = vec3(1., .03, .01) * (.05 + .9 * uNight); else if (k == 8.) em = vec3(1., .93, .8) * (.35 + 2.6 * uNight); 
-  vec3 c = lit(a, N, w, V, .82 + .18 * N.z, gl, 1.) + em; outC = finish(c, vR); }`;
-const DV = (inst) => /* glsl */`in vec3 position; ${inst ? "in mat4 instanceMatrix;" : ""} void main(){ gl_Position = project((modelMatrix * ${inst ? "instanceMatrix *" : ""} vec4(position, 1.)).xyz - cameraPosition); }`;
+  if (vId > 98.5) noSnow = 1.; vec3 c = lit(a, N, w, V, .82 + .18 * N.z, gl, 1.) + em; outC = finish(c, vR); }`;
+// Lamps, benches and the like are left out where a ski run crosses them.
+const DV = (inst) => /* glsl */`in vec3 position; ${inst ? "in mat4 instanceMatrix;" : ""} void main(){ mat4 mm = modelMatrix${inst ? " * instanceMatrix" : ""}; vec4 w = mm * vec4(position, 1.);${inst ? " if (piste(mm[3].xy).y > .9) w = mm[3];" : ""} gl_Position = project(w.xyz - cameraPosition); }`;
 export const propMat = (tint = [1, 1, 1], id = 0) => mat(VS(false), FS, { uTint: { value: new T.Vector4(...tint, id) } }, { side: T.DoubleSide });
 export const instMat = mat(VS(true), FS, { uTint: { value: new T.Vector4(1, 1, 1, 0) } }, { side: T.DoubleSide }), propDepth = depthMat(DV(false)), instDepth = depthMat(DV(true));
 // Thin rigging and cables: one-pixel lines whose opacity falls with distance.

@@ -16,7 +16,7 @@ const GFS = /* glsl */`
 in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uWild; uniform vec4 uPort[6], uMidB, uHole, uHill, uFarB; uniform float uPortW[6]; uniform sampler2D uGP;
 vec3 img(sampler2D t, vec2 u){ vec3 c = texture(t, u).rgb; return c * c * .25; }
 void main(){
-  vec3 w = vR + cameraPosition; clipLow(w.z); vec3 N = normalize(vN), V = -normalize(vR); float d = length(vR), ao = 1., gl = 0.;
+  vec3 w = vR + cameraPosition; clipLow(w.z); if (uPisteB.z > 0. && piste(w.xy).x > .5) discard; vec3 N = normalize(vN), V = -normalize(vR); float d = length(vR), ao = 1., gl = 0.;
   if (uLevel > 1.5 && all(greaterThan(w.xy, uHole.xy)) && all(lessThan(w.xy, uHole.zw))) discard;
   if (uLevel < .5) for (int i = 0; i < 6; i++) { vec2 r = w.xy - uPort[i].xy, e = vec2(cos(uPort[i].w), sin(uPort[i].w)); float al = dot(r, e), ac = max(abs(dot(r, vec2(-e.y, e.x))) - uPortW[i], 0.), up = w.z - uPort[i].z - al * .36 * sign(cos(uPort[i].w)); if (al > -3. && al < 14. && abs(ac) < 2.68 && up > -1.2 && length(vec2(ac, max(up - 1.7, 0.))) < 2.85) discard; }
   vec2 fu = vec2(w.x - uFarB.x, uFarB.y - w.y) / uFarB.zw, mu = vec2(w.x - uMidB.x, uMidB.y - w.y) / uMidB.zw, cu = coreUV(w.xy);
@@ -68,6 +68,9 @@ void main(){
   outC = finish(c, vR); }`;
 const DVS = /* glsl */`in vec3 position; void main(){ gl_Position = project((modelMatrix * vec4(position, 1.)).xyz - cameraPosition); }`;
 export const plainDepth = depthMat(DVS);
+// The ground casts no shadow where a ski run is cut into it.
+export const groundDepth = depthMat(`in vec3 position; out vec2 vP; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vP = w.xy; gl_Position = project(w.xyz - cameraPosition); }`, {}, "in vec2 vP; void main(){ if (uPisteB.z > 0. && piste(vP).x > .5) discard; }");
+export const grounds = [];      // the detailed ground of the two squares as drawn: vertices, triangles, place, scale and outline of each tile
 
 // The ground's material. Level 0 and 1 are detailed ground, 2 the coarse hills; `box` is what tex.mid covers, `more` replaces uniforms.
 export const groundMat = (tex, level, box, more = {}) => mat(GVS, GFS, { uGA: { value: tex.ga }, uMid: { value: tex.mid }, uFar: { value: tex.far }, uLevel: { value: level }, uWild: { value: 1 }, uHole: { value: new T.Vector4(0, 0, 0, 0) }, uMidB: { value: new T.Vector4(box[0], box[3], box[2] - box[0], box[3] - box[1]) }, uGP: { value: tex.mid }, uHill: { value: new T.Vector4(0, 0, 0, 0) }, uPort: { value: NOPORT }, uPortW: { value: [0, 0, 0, 0, 0, 0] }, ...more });
@@ -81,7 +84,8 @@ export function terrain(D, tex, ports, track, box, own = {}, hill) {
   for (const [l, ox, oy, oz, s, v0, vc, i0, ic, z0, z1] of D.meta.tiles) {
     const p = new Int16Array(vc * 4), n = new Int8Array(vc * 4); for (let i = 0; i < vc; i++) { p[i * 4] = P[v0 + i]; p[i * 4 + 1] = P[v0 + nv + i]; p[i * 4 + 2] = cut(P[v0 + i] * s + ox, P[v0 + nv + i] * s + oy, P[v0 + 2 * nv + i] * s + oz, l, P[v0 + 2 * nv + i], s, oz); n[i * 4] = D.n[v0 + i]; n[i * 4 + 1] = D.n[v0 + nv + i]; }
     const g = new T.BufferGeometry(); g.setAttribute("position", attr(p, 4)); g.setAttribute("nrm", attr(n, 4, true)); const ix = cumsum(I.slice(i0, i0 + ic)); g.setIndex(attr(vc < 65536 ? new Uint16Array(ix) : new Uint32Array(ix), 1)); let r = 0; for (let i = 0; i < vc; i++) r = Math.max(r, Math.hypot(p[i * 4], p[i * 4 + 1], p[i * 4 + 2])); g.boundingSphere = new T.Sphere(new T.Vector3(), r);
-    const m = fixed(new T.Mesh(g, mats[l]), [ox, oy, oz], s); scene.add(cast(m, plainDepth));
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < vc; i++) { x0 = Math.min(x0, p[i * 4]); x1 = Math.max(x1, p[i * 4]); y0 = Math.min(y0, p[i * 4 + 1]); y1 = Math.max(y1, p[i * 4 + 1]); } grounds.push({ p, ix: g.index.array, x: ox, y: oy, z: oz, s, box: [x0 * s + ox, y0 * s + oy, x1 * s + ox, y1 * s + oy] });
+    const m = fixed(new T.Mesh(g, mats[l]), [ox, oy, oz], s); scene.add(cast(m, groundDepth));
   }
   quays(D.coast, own);
 }

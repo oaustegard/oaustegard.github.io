@@ -20,7 +20,8 @@ The folder `region/` has the rest of the land on the page, as far north as Mongs
 square: ground, roofs, trees, lakes, bridges, street lamps and boats. `wide.bin.gz` has the hills beyond them, `homes.bin.gz` the houses
 as seen from far away, `roads.bin.gz` the main roads, and `index.json` the list of squares and the place names.
 `rail.bin.gz` has the railway and light rail tracks from OpenStreetMap, with the wagons, containers and coaches that the survey shows on them.
-`trips.bin.gz` has the roads and stops of four bus trips from Entur, laid on the roads of OpenStreetMap at the heights of the survey. Terrain, roofs and
+`trips.bin.gz` has the roads and stops of four bus trips from Entur, laid on the roads of OpenStreetMap at the heights of the survey.
+`runs.json` has the routes of the three ski runs, worked out from the survey and from the buildings, water and railway of OpenStreetMap. Terrain, roofs and
 trees are from Kartverket; footprints, roads, water, lamps and place names are from OpenStreetMap; ground colours and tree types are
 from Copernicus Sentinel. The files in `region/` have the same licences as the files above. In `region/`, too, the colours of some houses
 near the centre of Bergen were sampled from "View of Bergen from Fløyen".

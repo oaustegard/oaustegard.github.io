@@ -17,7 +17,7 @@ export function prop(b, tint, id, shadow = true) { const m = new T.Mesh(b.geo(),
 // ---- trees ----------------------------------------------------------------------------------------------------------
 const TVS = (dep) => /* glsl */`
 in vec3 position; in vec3 nrm; in vec2 uv; in vec4 tA; in vec3 tB; out vec3 vR; out vec3 vN; out vec4 vT; out vec2 vU;
-void main(){ float h = tA.w, r = tB.x, s = tB.z; float a = s * 6.283, c = cos(a), q = sin(a); vec3 p = position; bool trunk = uv.x < -.5; if (uv.x < -1.5) { p.xy *= r; p.z *= h; p += nrm * (-uv.x - 2.) * h; } else if (trunk) { p.xy *= h * .028; p.z *= h * .5; } else { p.xy *= r; p.z = p.z * h; }
+void main(){ float h = tA.w, r = tB.x, s = tB.z; float a = s * 6.283, c = cos(a), q = sin(a); vec3 p = position; bool trunk = uv.x < -.5; if (piste(tA.xy).x > -.4 * r) h = r = 0.; if (uv.x < -1.5) { p.xy *= r; p.z *= h; p += nrm * (-uv.x - 2.) * h; } else if (trunk) { p.xy *= h * .028; p.z *= h * .5; } else { p.xy *= r; p.z = p.z * h; }
   if (tB.y > 1.5 && tB.y < 2.5 && !trunk && h < 8.) { float k = mix(2.1, 1., clamp((h - 2.) / 6., 0., 1.)); p.z = h * max(1. - (1. - p.z / h) * k, .04 + .1 * p.z / h); }
   p.xy = mat2(c, q, -q, c) * p.xy; float sway = sin(uTime * 1.1 + s * 20. + p.x) * .012 * h * position.z * position.z; p.x += sway; vN = normalize(vec3(mat2(c, q, -q, c) * nrm.xy, nrm.z)); vec3 w = p + tA.xyz; vR = w - cameraPosition; vU = uv; vT = vec4(position.z, tB.y + (h < 8.5 && tA.z < 60. ? .2 : 0.), s, trunk ? 1. : 0.); gl_Position = project(vR); }`;
 // The kind in tB.y: 0 broadleaved, 1 spruce, 2 pine, 3 juniper. Broadleaved crowns follow the season: fresh green and some blossom, summer green, a hue of its own for each tree in autumn, and in winter bare twigs.
