@@ -180,34 +180,50 @@ footer{color:var(--dim); font-size:13px}
     </section>
     <section class="card">
       <h2>How the station decides</h2>
-      <p>No model picks anything here. Every four bars a small program writes the next phrase as Strudel code, and <a href="https://strudel.cc" target="_blank" rel="noopener">Strudel</a> plays it with real drum-machine and piano samples. The rules:</p>
+      <p>No model picks anything here. Every four bars a small program writes the next phrase as Strudel code, and <a href="https://strudel.cc" target="_blank" rel="noopener">Strudel</a> plays it with sampled drum machines, a sampled piano and instruments computed for this page. The rules:</p>
       <ul class="rules">
         <li><b>Arc.</b> Sections follow a weighted chain: intro → groove → lift → build → drop → breakdown. Each section runs 8 to 32 bars, a build always resolves into a drop, and energy tilts the choice of what comes next. Even a breakdown keeps a pad, a held bass, a sparse melody and light percussion.</li>
-        <li><b>Harmony.</b> The mood picks a mode (dark: aeolian or phrygian; deep: dorian; bright: ionian, mixolydian or lydian). Chords are the mode's own triads, chained with functional-harmony weights (V goes home, vi moves to IV or ii). A phrase leading into a drop ends on a dominant. Progressions repeat for a few phrases before changing.</li>
+        <li><b>Harmony.</b> The mood picks a mode (dark: aeolian or phrygian; deep: dorian; bright: ionian, mixolydian or lydian). Each mode has a short list of four-chord loops, and of two-chord vamps for techno, ambient, dub and sleep; the station picks one. A phrase leading into a drop ends on the dominant, or on the chord a step below home. Progressions repeat for a few phrases before changing.</li>
         <li><b>Voicing.</b> Each chord takes the inversion that moves the fewest semitones from the last one.</li>
         <li><b>Bass.</b> Style and energy pick a rhythm; the notes are the chord's root, fifth, octave, and a step toward the next root at the end of the bar.</li>
         <li><b>Melody.</b> The station keeps two tunes, each a two-bar motif: a hook and a contrasting line. The hook plays in grooves and drops and comes back plain every other phrase; in between it is ornamented, restated a third higher, or answered by the other line. Lifts carry the contrasting line and breakdowns strip the hook to its main notes. Tunes move mostly by step and turn back after a leap. Each bar of the tune is shifted along the scale to wherever its notes on the beat land on chord tones, and a phrase ends on a held chord tone. After a while the contrasting line becomes the new hook.</li>
         <li><b>Drums.</b> Layers enter with energy: kick, then backbeat, then hats on the offbeat. Straight eighths arrive at energy 3 and sixteenths only at the peak. The last bar before a bigger section gets a roll or a tom fill. More cowbell is on request.</li>
-        <li><b>Sleep.</b> The Sleep station has no drums and never builds or drops: slow pads, a sine drone, sparse piano and soft rain at 60 BPM. It starts a 45-minute timer that calms the energy in the last stretch, fades out over the final minutes, and switches off.</li>
+        <li><b>Instruments.</b> The electric piano, vibraphone, organ, plucked bass, strings, choir and bells were computed from formulas, along with four rooms, the rain and the record crackle. The bells use the overtones of the tuned fir in <a href="eigentree-2026.html">Eigentree 2026</a>. Each tune gets its own pick of instruments.</li>
+        <li><b>Mix.</b> Every part has its own channel and level. The kick pushes the bass and chords down for a moment in house, techno, lo-fi and synthwave. House, lo-fi and dub play the off sixteenths late. A light compressor and a limiter keep the peaks from clipping.</li>
+        <li><b>Sleep.</b> The Sleep station has no drums and never builds or drops: a slow choir, a low drone, sparse bells and rain at 60 BPM. It starts a 45-minute timer that calms the energy in the last stretch, fades out over the final minutes, and switches off.</li>
       </ul>
     </section>
   </div>
-  <footer>Built on <a href="https://strudel.cc" target="_blank" rel="noopener">Strudel</a> 1.2.6 (AGPL-3.0), loaded from jsDelivr. Drum samples: <a href="https://github.com/ritchse/tidal-drum-machines" target="_blank" rel="noopener">tidal-drum-machines</a>; piano: <a href="https://github.com/felixroos/dough-samples" target="_blank" rel="noopener">dough-samples</a>. Sounds load from GitHub the first time you press POWER.</footer>
+  <footer>Built on <a href="https://strudel.cc" target="_blank" rel="noopener">Strudel</a> 1.2.6 (AGPL-3.0), loaded from jsDelivr. Drum samples: <a href="https://github.com/ritchse/tidal-drum-machines" target="_blank" rel="noopener">tidal-drum-machines</a>; piano: <a href="https://github.com/felixroos/dough-samples" target="_blank" rel="noopener">dough-samples</a>. The other instruments are <a href="https://github.com/oaustegard/oaustegard.github.io/tree/main/fun-and-games/strudel-fm" target="_blank" rel="noopener">synthesized here</a>. Drum and piano sounds load from GitHub the first time you press POWER.</footer>
 </div>
 
+<script src="/experiments/gpu-bridge/web/relay.js"></script>
+<script>
+const BUILD = window.BUILD = "202612220431";   // keep equal to strudel-fm.build.json
+window.relay = (window.Relay || { start() { return this; }, log() {}, warn() {}, error() {} }).start({ page: "strudel-fm", build: BUILD });
+fetch("strudel-fm.build.json", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(b => { if (b && b.build !== BUILD) window.relay.warn("stale page", { running: BUILD, current: b.build }); }).catch(() => {});
+document.addEventListener("strudel.log", e => { const m = e.detail.message; if (/still loading|could not|error/i.test(m)) window.relay.warn("strudel", { m }); });
+</script>
 <script>
 window.SharedWorker = undefined; // Strudel falls back to its timer clock; a cross-origin SharedWorker would throw
-// superdough keeps its output node private, so anything connecting to the speakers goes through this gain instead (volume + sleep fade)
-(() => { const connect = AudioNode.prototype.connect, masters = new WeakMap();
+try { navigator.audioSession.type = "playback"; } catch (e){} // iPhone: play even when the ringer switch is off (must be set before the audio starts)
+// superdough keeps its output node private, so whatever connects to the speakers goes through this bus instead:
+// rumble filter > trim per station > glue compressor > less mud, more air > limiter > soft ceiling > volume and sleep fade
+(() => { const connect = AudioNode.prototype.connect, buses = new WeakMap();
+  function busFor(ctx){
+    let B = buses.get(ctx); if (B) return B;
+    const node = (make, set) => { const n = ctx[make](); for (const [k, v] of Object.entries(set)) if (n[k] instanceof AudioParam) n[k].value = v; else n[k] = v; return n; };
+    const x = new Float32Array(2049).map((_, i) => { const v = i / 1024 - 1, a = Math.abs(v); return Math.sign(v) * (a < .8 ? a : .8 + .17 * Math.tanh((a - .8) / .17)); }); // straight up to .8, never past .97
+    const chain = [ node("createBiquadFilter", { type:"highpass", frequency:28, Q:.7 }), node("createGain", {}),
+      node("createDynamicsCompressor", { threshold:-15, knee:12, ratio:1.8, attack:.03, release:.22 }), node("createBiquadFilter", { type:"peaking", frequency:290, Q:.8, gain:-2 }), node("createBiquadFilter", { type:"highshelf", frequency:3000, gain:2.5 }),
+      node("createDynamicsCompressor", { threshold:-4, knee:2, ratio:16, attack:.002, release:.1 }), node("createWaveShaper", { curve:x, oversample:"2x" }), node("createGain", {}) ];
+    chain.reduce((a, b) => { connect.call(a, b); return b; }); const last = chain[chain.length - 1], meter = node("createAnalyser", { fftSize:4096, smoothingTimeConstant:.5 });
+    connect.call(chain[6], meter); connect.call(last, ctx.destination);
+    buses.set(ctx, B = { input:chain[0], trim:chain[1].gain, volume:last, meter }); return B;
+  }
   AudioNode.prototype.connect = function (dest, ...rest){
-    if (typeof AudioDestinationNode !== "undefined" && dest instanceof AudioDestinationNode && !this.__fmMaster){
-      let g = masters.get(dest.context);
-      if (!g){ g = dest.context.createGain(); g.__fmMaster = true; connect.call(g, dest); masters.set(dest.context, g); (window.__fmCtxs = window.__fmCtxs || []).push(dest.context); }
-      return connect.call(this, g, ...rest);
-    }
-    return connect.call(this, dest, ...rest);
-  };
-  window.__fmMasterFor = ctx => masters.get(ctx); })();
+    return connect.call(this, typeof AudioDestinationNode !== "undefined" && dest instanceof AudioDestinationNode ? busFor(dest.context).input : dest, ...rest); };
+  window.__fmBus = busFor; })();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/@strudel/web@1.2.6/dist/index.js"></script>
 <script>
@@ -215,6 +231,17 @@ window.SharedWorker = undefined; // Strudel falls back to its timer clock; a cro
 "use strict";
 const ST = window.strudel;
 ST.miniAllStrings(); // parse "bd*4" as mini-notation from the start, not only once POWER has started the engine
+// Strudel's echo repeats a mono copy unchanged. This one bounces left and right, and each repeat loses some treble and bass, like tape.
+AudioContext.prototype.createFeedbackDelay = function (wet, time, feedback){
+  const ac = this, input = ac.createGain(), out = ac.createGain(), both = nodes => ({ get value(){ return nodes[0].value; }, setValueAtTime(v, t){ nodes.forEach(n => n.setValueAtTime(v, t)); } });
+  input.channelCount = 1; input.channelCountMode = "explicit"; out.gain.value = wet;
+  const side = pan => { const d = ac.createDelay(3), lp = ac.createBiquadFilter(), hp = ac.createBiquadFilter(), fb = ac.createGain(), p = ac.createStereoPanner();
+    d.delayTime.value = time; lp.type = "lowpass"; lp.frequency.value = 3400; lp.Q.value = .5; hp.type = "highpass"; hp.frequency.value = 220; hp.Q.value = .5; fb.gain.value = feedback; p.pan.value = pan;
+    d.connect(lp).connect(hp).connect(fb); hp.connect(p).connect(out); return { d, fb }; };
+  const L = side(-.75), R = side(.75); input.connect(L.d); L.fb.connect(R.d); R.fb.connect(L.d);
+  input.delayTime = both([L.d.delayTime, R.d.delayTime]); input.feedback = both([L.fb.gain, R.fb.gain]); input.start = () => {}; input.connect = dest => out.connect(dest);
+  return input;
+};
 const $ = id => document.getElementById(id);
 
 // ================================================================ seeded randomness
@@ -246,39 +273,34 @@ function chordOn(key, d, seventh){
   const flats = key.flats;
   return { d, root, iv, sym: pcLabel(root, flats) + (q === "dim" && seventh ? "m" : q) + sev, dim: q === "dim", flats };
 }
-// functional-harmony transition weights between scale degrees (0 = tonic)
-const NEXT = {
-  0:{ 3:.25, 5:.25, 4:.2, 6:.15, 1:.1, 2:.05 }, 1:{ 4:.5, 6:.15, 3:.15, 0:.2 }, 2:{ 5:.45, 3:.35, 0:.2 },
-  3:{ 4:.3, 0:.25, 1:.15, 6:.15, 5:.15 }, 4:{ 0:.55, 5:.3, 3:.15 }, 5:{ 3:.35, 1:.2, 4:.2, 6:.15, 0:.1 }, 6:{ 0:.45, 2:.25, 5:.2, 3:.1 } };
-function progression(key, cadence){
-  const start = { 3:1, 5:1, 6:.6 }; for (const k of Object.keys(start)) if (chordOn(key, +k).dim) start[k] *= .05;
-  const out = []; let d = chance(.6) ? 0 : +wpick(start);
-  for (let i = 0; i < 4; i++){
-    out.push(d);
-    const w = { ...NEXT[d] };
-    for (const k of Object.keys(w)) if (chordOn(key, +k).dim) w[k] *= .15;
-    if (i === 2 && cadence) { w[4] = (w[4] || 0) + 1.2; w[6] = (w[6] || 0) + .5; }
-    d = +wpick(w);
-  }
+// progressions that work as four-bar loops, as scale degrees (0 = tonic); a slow station takes two chords, two bars each
+const LOOPS = {
+  aeolian:[[0,5,2,6],[0,3,5,6],[0,6,5,6],[5,6,0,0],[0,5,3,6],[0,2,6,3],[3,0,5,6]], dorian:[[0,3,0,3],[0,6,3,0],[0,2,6,3],[0,1,2,3],[1,0,1,2],[0,4,3,3]],
+  phrygian:[[0,1,0,1],[0,1,2,1],[0,5,1,0],[0,3,1,0],[0,0,1,6]], ionian:[[0,4,5,3],[3,4,2,5],[1,4,0,5],[0,5,3,4],[3,0,4,5],[0,2,3,4]],
+  mixolydian:[[0,6,3,0],[0,4,3,0],[0,3,6,3],[0,1,3,0]], lydian:[[0,1,0,1],[0,1,5,1],[5,1,0,0],[0,2,1,1]] };
+const VAMPS = { aeolian:[[0,5],[0,3],[0,6],[5,6],[0,0]], dorian:[[0,3],[0,1],[0,6],[0,2]], phrygian:[[0,1],[0,6],[0,0]], ionian:[[0,3],[0,5],[0,1],[3,0]], mixolydian:[[0,6],[0,3]], lydian:[[0,1],[0,5],[5,1]] };
+function progression(key, cadence, slow){
+  const out = slow ? pick(VAMPS[key.mode]).flatMap(d => [d, d]) : pick(LOOPS[key.mode]).slice();
+  if (cadence){ const d = chance(.6) ? 4 : 6; if (!chordOn(key, d).dim) out[3] = d; if (slow) out[2] = out[3]; } // lean on the dominant, or the step below the tonic, into a drop
   return out;
 }
 
 // ================================================================ styles
 const STYLES = {
-  house:     { name:"House", freq:88.9, bpm:122, bank:"RolandTR909", mood:"deep", sevenths:true, harmony:1,
-               desc:"four on the floor, piano and organ stabs" },
-  techno:    { name:"Techno", freq:92.3, bpm:128, bank:"RolandTR909", mood:"dark", sevenths:false, harmony:1,
+  house:     { name:"House", freq:88.9, bpm:122, trim:0.62, bank:"RolandTR909", mood:"deep", sevenths:true, harmony:1,
+               desc:"four on the floor, piano and organ stabs, strings" },
+  techno:    { name:"Techno", freq:92.3, bpm:128, trim:0.62, bank:"RolandTR909", mood:"dark", sevenths:true, harmony:2,
                desc:"driving kick, rolling bass, hypnotic motifs" },
-  lofi:      { name:"Lo-fi", freq:95.7, bpm:84, bank:"RolandTR808", mood:"deep", sevenths:true, harmony:1,
-               desc:"lazy boom-bap, dusty seventh chords, crackle" },
-  ambient:   { name:"Ambient", freq:99.5, bpm:74, bank:"RolandTR808", mood:"bright", sevenths:true, harmony:2,
-               desc:"pads, bells, space, long echoes" },
-  synthwave: { name:"Synthwave", freq:103.1, bpm:104, bank:"LinnDrum", mood:"dark", sevenths:false, harmony:1,
+  lofi:      { name:"Lo-fi", freq:95.7, bpm:84, trim:0.72, bank:"EmuSP12", mood:"deep", sevenths:true, harmony:1,
+               desc:"lazy boom-bap, electric piano, a worn record" },
+  ambient:   { name:"Ambient", freq:99.5, bpm:74, trim:0.75, bank:"RolandTR808", mood:"bright", sevenths:true, harmony:2,
+               desc:"choir pads, the bells of a tuned tree, long echoes" },
+  synthwave: { name:"Synthwave", freq:103.1, bpm:104, trim:0.66, bank:"LinnDrum", mood:"dark", sevenths:false, harmony:1,
                desc:"eighties drum machine, octave bass, big saws" },
-  dub:       { name:"Dub", freq:106.7, bpm:76, bank:"RolandTR808", mood:"dark", sevenths:false, harmony:2,
+  dub:       { name:"Dub", freq:106.7, bpm:76, trim:0.68, bank:"RolandTR808", mood:"dark", sevenths:false, harmony:2,
                desc:"one drop, deep bass, skank and echo" },
-  sleep:     { name:"Sleep", freq:108.1, bpm:60, bank:"RolandTR808", mood:"bright", sevenths:true, harmony:2,
-               desc:"no drums: slow pads, a sine drone, sparse piano and soft rain; starts a 45-minute sleep timer" } };
+  sleep:     { name:"Sleep", freq:108.1, bpm:60, trim:0.6, bank:"RolandTR808", mood:"bright", sevenths:true, harmony:2,
+               desc:"no drums: a slow choir, a low drone, sparse bells and rain; starts a 45-minute sleep timer" } };
 const STYLE_IDS = Object.keys(STYLES);
 
 // ================================================================ sections
@@ -310,7 +332,7 @@ function drumLine(steps, sound){ // 16 booleans -> compact mini-notation, one gr
 const grid = str => str.replace(/\s/g, "").split("").map(c => c !== ".");
 const range16 = f => Array.from({ length:16 }, (_, i) => f(i));
 function placeNear(pc, target){ let m = target - 6 + mod12(pc - (target - 6)); return m; } // pitch of pc closest to target
-function voiceLead(pcs, prev, center, ninth){
+function voiceLead(pcs, prev, center, ninth, lush){
   // candidates: close position in every inversion, plus drop-2 spreads; for seventh chords also the rootless shell (3 5 7 9)
   const forms = [];
   for (let inv = 0; inv < pcs.length; inv++) forms.push(pcs.slice(inv).concat(pcs.slice(0, inv)));
@@ -324,9 +346,35 @@ function voiceLead(pcs, prev, center, ninth){
   }
   // no semitone or minor-ninth rubs inside the voicing, and no major seventh below middle C
   const rough = v => { let r = 0; for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++){ const d = Math.abs(v[j] - v[i]); if (d === 1 || d === 13) r += 100; else if (d === 11 && Math.min(v[i], v[j]) < 60) r += 4; } return r; };
-  const cost = v => rough(v) + (prev ? v.reduce((a, m, i) => a + Math.abs(m - (prev[i] ?? prev[prev.length - 1])), 0) + Math.abs(v[0] - center) * .3 : Math.abs(v[0] - center));
+  const nine = v => lush && ninth !== undefined && v.some(m => mod12(m) === ninth) && !v.some(m => mod12(m) === pcs[0]) ? -5 : 0; // the bass has the root, so the chord can trade it for the ninth
+  const cost = v => nine(v) + rough(v) + (prev ? v.reduce((a, m, i) => a + Math.abs(m - (prev[i] ?? prev[prev.length - 1])), 0) + Math.abs(v[0] - center) * .3 : Math.abs(v[0] - center));
   return cands.sort((a, b) => cost(a) - cost(b))[0];
 }
+
+// ================================================================ the desk
+// every layer has its own orbit, so its echo and room are its own; the numbers are fader levels, set by measuring each layer alone
+const ORBIT = { drums:1, bass:2, chords:3, lead:4, texture:5 };
+const MIX = {
+  house:{ drums:0.59, bass:1.8, chords:0.64, lead:0.94, texture:1 },
+  techno:{ drums:0.53, bass:2.9, chords:0.5, lead:1.4, texture:1 },
+  lofi:{ drums:0.77, bass:0.67, chords:1.1, lead:0.69, texture:1.2 },
+  ambient:{ drums:0.53, bass:0.8, chords:0.46, lead:1.3, texture:4.9 },
+  synthwave:{ drums:0.98, bass:1.9, chords:0.6, lead:1.1, texture:1.7 },
+  dub:{ drums:0.89, bass:0.49, chords:0.43, lead:1.7, texture:1 },
+  sleep:{ drums:1, bass:0.8, chords:0.47, lead:0.63, texture:0.32 } };
+// the rooms are recordings (impulse responses) made with the instruments: [name, seconds]
+const ROOM = { drums:{ house:["room", .6], techno:["plate", 1.2], lofi:["room", .6], ambient:["hall", 4], synthwave:["plate", .32], dub:["spring", 2.4], sleep:["room", .6] }, // synthwave cuts the plate short: a gated snare
+  chords:{ house:["hall", 4], techno:["hall", 4], lofi:["plate", 2.2], ambient:["hall", 4], synthwave:["hall", 4], dub:["spring", 2.4], sleep:["hall", 4] } };
+const SWING = { house:.12, techno:0, lofi:.24, ambient:0, synthwave:0, dub:.16, sleep:0 }; // how late the off sixteenths fall, as a share of a sixteenth
+function desk(ctx, layer, code){
+  if (!code) return null;
+  const st = ctx.style, sw = SWING[st], r = layer === "drums" ? ROOM.drums[st] : ROOM.chords[st];
+  return code + (sw && layer !== "texture" ? `.swingBy(${sw}, 8)` : "") + `.orbit(${ORBIT[layer]})` + (code.includes(".room(") ? `.ir("fm_${r[0]}").roomsize(${r[1]})` : "") + (MIX[st][layer] !== 1 ? `.postgain(${MIX[st][layer]})` : "");
+}
+// which instruments the station has out; it changes some of them when the tune changes
+let kit = null;
+function kitFor(ctx){ if (!kit || kit.style !== ctx.style || (kit.tune !== theme && theme) ) kit = { style:ctx.style, tune:theme, bass:rnd(), chords:rnd(), lead:rnd() }; return kit; }
+const from = (list, r) => list[Math.floor(r * list.length)];
 
 // ================================================================ layer writers (return Strudel code or null)
 function writeDrums(ctx){
@@ -350,8 +398,8 @@ function writeDrums(ctx){
     if (ctx.section === "breakdown") { K(""); SN(""); }
   } else if (style === "ambient"){
     if (e >= 2) K("x...............");
-    if (e >= 3) SN("........x.......");
-    H(e >= 3 ? "x...x...x...x..." : "x.......x.......");
+    if (e >= 2) SN(barInPhrase % 2 ? "........x......." : "");
+    H(e >= 3 ? "x...x...x...x..." : e >= 2 ? "..x.......x....." : "");
   } else if (style === "synthwave"){
     if (e >= 1) K(e >= 3 ? "x...x...x...x..." : "x.......x.......");
     if (e >= 2) SN("....x.......x...");
@@ -377,24 +425,33 @@ function writeDrums(ctx){
   if (barInPhrase === 3 && !fill) hat = hat.map((x, i) => x && i < 12);   // a gap before the next phrase
   else if (e >= 2 && chance(.35)) hat = hat.map((x, i) => x && !(i === 14 && chance(.5)));
   const lines = [];
-  const bk = `.bank("${bank}")`;
-  const add = (steps, snd, extra) => { if (steps.some(Boolean)) lines.push(`s("${drumLine(steps, snd)}")${bk}${extra || ""}`); };
+  const S = DRUMS[style];
+  const add = (steps, part, extra) => { if (steps.some(Boolean) && S[part]) lines.push(`s("${drumLine(steps, S[part][0])}").bank("${S[part][1]}")${S[part][2]}${extra || ""}`); };
   let snare = grid(P.snare || "................");
   if (fill === "roll"){ snare = range16(i => i >= 8 || i % 2 === 0); }
-  add(grid(P.kick || "................"), "bd", "");
-  if (fill === "roll") lines.push(`s("${drumLine(snare, "sd")}")${bk}.gain(saw.range(.35,1))`);
-  else add(snare, style === "house" || style === "techno" ? "cp" : style === "dub" ? "rim" : "sd", style === "dub" ? ".delay(.4).delayfeedback(.45)" : "");
+  add(grid(P.kick || "................"), "kick", S.duck);   // the kick pushes the other layers down for a moment, so it has room
+  if (fill === "roll") lines.push(`s("${drumLine(snare, "sd:4")}").bank("${bank === "RolandTR909" ? bank : "LinnDrum"}").gain(saw.range(.16,.6)).room(.2)`);
+  else add(snare, "snare");
+  if (S.ghost && e >= 2 && !fill && ctx.section !== "breakdown") add(grid(pick([".......x.x......", ".......x........", ".........x.....x", "...............x"])), "ghost");
   const hits = hat.filter(Boolean).length;
-  add(hat, "hh", hits > 8 ? `.gain("[.34 .2]*8")` : hits >= 6 ? `.gain("[.32 .19]*4")` : `.gain(${style === "ambient" ? .22 : .3})`);
-  add(grid(P.open || "................"), "oh", ".gain(.32)");
-  if (P.perc) add(grid(P.perc), "rd", ".gain(.25)");
-  if (fill === "toms") lines.push(`s("~ ~ ~ [ht mt lt lt]")${bk}.gain(.8)`);
-  if (first && e >= 4) lines.push(`s("cr")${bk}.gain(.45)`);
-  if (station.cowbell) lines.push(`s("${["", "cb*4", "cb*8", "[cb cb] [cb cb cb] [cb cb] [cb cb cb]"][station.cowbell]}").bank("RolandTR808").gain(.4)`);
+  add(hat, "hat", hits > 8 ? `.velocity("[1 .5 .8 .55]*4")` : hits >= 6 ? `.velocity("[1 .62]*4")` : "");
+  add(grid(P.open || "................"), "open");
+  if (S.shaker && e >= 3 && ctx.section !== "breakdown") add(range16(() => true), "shaker", `.velocity("[.55 .3 1 .45]*4")`);
+  if (P.perc) add(grid(P.perc), "ride", `.velocity("[1 .6]*4")`);
+  if (fill === "toms") lines.push(`s("~ ~ ~ [ht mt lt lt]").bank("${bank}").gain(.6).pan("[.3 .45 .6 .7]*4").room(.25)`);
+  if (first && e >= 3) lines.push(`s("cr").bank("${bank}").gain(.34).pan(.6).room(.4)`);
+  if (station.cowbell) lines.push(`s("${["", "cb*4", "cb*8", "[cb cb] [cb cb cb] [cb cb] [cb cb cb]"][station.cowbell]}").bank("RolandTR808").gain(.4).pan(.42)`);
   if (!lines.length) return null;
-  const glue = style === "lofi" ? `.lpf(3200).room(.15)` : style === "ambient" ? `.room(.5).lpf(4000)` : style === "synthwave" ? `.room(.25)` : ``;
-  return lines.length === 1 ? lines[0] + glue : `stack(\n    ${lines.join(",\n    ")}\n  )${glue}`;
+  return lines.length === 1 ? lines[0] : `stack(\n    ${lines.join(",\n    ")}\n  )`;
 }
+// [sample, bank, treatment]. The numbers pick a take: 909 kick 3 and 808 kick 3 are the long, deep ones.
+const DRUMS = {
+  house:{ kick:["bd:3","RolandTR909",".gain(.95).hpf(38)"], duck:`.duckorbit("2:3:4").duckattack(.17).duckdepth(".7:.45:.15")`, snare:["cp","RolandTR909",".gain(.66).pan(.47).room(.3)"], hat:["hh","RolandTR909",".gain(.6).pan(.6)"], open:["oh:3","RolandTR909",".gain(.6).pan(.42).clip(1.6).release(.05)"], shaker:["sh","RolandTR808",".gain(.24).pan(.3)"], ride:["rd","RolandTR909",".gain(.24).pan(.66)"] },
+  techno:{ kick:["bd:3","RolandTR909",".gain(.95).shape(.25).hpf(38)"], duck:`.duckorbit("2:3:4:5").duckattack(.2).duckdepth(".7:.4:.2:.4")`, snare:["cp:3","RolandTR909",".gain(.55).room(.4)"], hat:["hh:1","RolandTR909",".gain(.46).pan(.57)"], open:["oh:2","RolandTR909",".gain(.5).pan(.44).clip(1.6).release(.05)"], shaker:["sh","RolandTR808",".gain(.24).pan(.28)"] },
+  lofi:{ kick:["bd","EmuSP12",".gain(.9).lpf(3500)"], duck:`.duckorbit("3").duckattack(.16).duckdepth(".12")`, snare:["sd:4","EmuSP12",".gain(.42).hpf(90).lpf(6000).nudge(.012).room(.25)"], ghost:["sd:12","EmuSP12",".gain(.13).pan(.55)"], hat:["hh","EmuSP12",".gain(.2).lpf(7000).pan(.6).nudge(rand.range(0,.012))"], open:["hh:1","EmuSP12",".gain(.17).lpf(6500).pan(.6)"] },
+  ambient:{ kick:["bd:3","RolandTR808",".gain(.6).lpf(900).room(.25)"], duck:"", snare:["rim","RolandTR808",".gain(.16).pan(.35).room(.9)"], hat:["sh","RolandTR808",".gain(.09).pan(sine.range(.25,.75).slow(3)).room(.6)"] },
+  synthwave:{ kick:["bd","LinnDrum",".gain(.95).hpf(38)"], duck:`.duckorbit("2:3:4").duckattack(.19).duckdepth(".6:.5:.15")`, snare:["sd","LinnDrum",".gain(.8).room(.7)"], hat:["hh","LinnDrum",".gain(.2).hpf(500).pan(.6)"], open:["oh","LinnDrum",".gain(.2).hpf(500).pan(.42).clip(2).release(.05)"] },
+  dub:{ kick:["bd:8","RolandTR808",".gain(.8).hpf(42)"], duck:"", snare:["rim","EmuSP12",".gain(.42).pan(.44).room(.5).delay(.35).delayfeedback(.5)"], ghost:["rim:1","EmuSP12",".gain(.12).pan(.6).room(.4).delay(.4)"], hat:["hh","EmuSP12",".gain(.26).pan(.62)"], open:["hh:1","EmuSP12",".gain(.26).pan(.62)"], shaker:["sh","RolandTR808",".gain(.17).pan(.3)"] } };
 
 const BASS_RHYTHM = {
   house:     ["R.......R.......", "..R...R...R...R.", "..R.O.R...R.O.RA", "R.RO..R.R.RO..RA"],
@@ -413,26 +470,32 @@ function writeBass(ctx){
   let r = (ctx.section === "breakdown" && style !== "sleep" ? "R_______F_______" : BASS_RHYTHM[style][tier]).split("");
   const rootM = placeNear(chord.root, 36);  // around C2
   const nextRoot = next ? placeNear(next.root, 36) : rootM;
+  const hold = { house:2, lofi:4, dub:3 }[style] || 1; // plucked strings ring on into the gaps
+  let ring = 0;
   const toks = r.map((c, i) => {
-    if (c === "." ) return "~"; if (c === "_") return "_";
+    if (c === "." ) return ring-- > 0 ? "_" : "~"; if (c === "_") return "_";
+    ring = hold - 1;
     let m = rootM;
     if (c === "O") m = rootM + 12; else if (c === "F") m = rootM + chord.iv[2]; else if (c === "T") m = rootM + chord.iv[1];
     else if (c === "S") m = rootM + (chord.iv[3] ?? chordOn(ctx.key, chord.d, true).iv[3]); // the seventh the key provides
     else if (c === "A") m = nextRoot === rootM ? rootM + chord.iv[2] : stepToward(nextRoot, nextRoot > rootM ? -1 : 1, ctx.key); // the scale step next to where the bass is going
     return nm(m, flats);
   });
-  const snd = { house:`s("sawtooth").lpf(${600 + e * 180}).lpq(4).decay(.18).sustain(.3).gain(.8)`, techno:`s("sawtooth").lpf(${e >= 3 ? "sine.range(300,1400).slow(4)" : 500}).lpq(${e >= 4 ? 14 : 6}).decay(.12).sustain(.2).gain(.8)`,
-    lofi:`s("triangle").lpf(900).decay(.4).sustain(.4).gain(.9)`, ambient:`s("sine").attack(.4).release(1.2).gain(1)`, synthwave:`s("sawtooth").lpf(${700 + e * 250}).decay(.12).sustain(.5).gain(.75)`,
-    dub:`s("sine").decay(.5).sustain(.5).gain(1.1)`, sleep:`s("sine").attack(1).release(2.5).lpf(300).gain(.5)` }[style];
-  return `note("${toks.join(" ")}").${snd}`;
+  const k = kitFor(ctx).bass, notes = `note("${toks.join(" ")}")`;
+  const snd = { house:from([`s("fm_organ").lpf(${520 + e * 130}).release(.05).gain(.42)`, `s("sawtooth").ftype("24db").lpf(${200 + e * 60}).lpenv(2.3).lpdecay(.14).decay(.25).sustain(.6).release(.05).gain(.5)`], k),
+    techno:`s("sawtooth").ftype("ladder").lpf(${e >= 3 ? "sine.range(180,620).slow(8)" : 220}).lpq(${e >= 4 ? 9 : 5}).lpenv(2.4).lpdecay(.11).decay(.16).sustain(.35).release(.03).gain(.5)`,
+    lofi:`s("fm_bass").lpf(1100).release(.08).velocity(rand.range(.82,1)).gain(.9)`, ambient:`s("triangle").lpf(320).attack(.5).release(1.4).gain(.5)`,
+    synthwave:`s("sawtooth").ftype("24db").lpf(${260 + e * 90}).lpenv(2.6).lpdecay(.13).lpq(2).decay(.2).sustain(.6).release(.04).velocity("[1 .72]*8").gain(.5)`,
+    dub:`s("fm_bass").hpf(45).lpf(${e >= 3 ? 900 : 700}).release(.1).gain(1)`, sleep:`s("triangle").attack(1).release(2.5).lpf(260).gain(.3)` }[style];
+  return `${notes}.${snd}`;
 }
 
 // comping rhythms per style and energy; "x" hits, "_" holds. One per phrase, with a sibling in the fourth bar.
 const COMP = {
   house:     { 1:["x_______________","x_______x_______"], 2:["x.....x.........","..x...x...x.....","x..x..x.........","....x.......x...","x.......x.x....."],
-               3:["..x...x...x..x..","x..x..x...x..x..","..x.x...x...x.x.",".x..x..x.x..x...","x.x...x.x.x...x."], 4:["..x...x...x...x.","x..x..x.x..x..x.","x.x..x.x..x..x.x"] },
+               3:["..x...x...x..x..","x..x..x...x..x..","..x.x...x...x.x.",".x..x..x.x..x...","x.x...x.x.x...x."], 4:["..x...x...x...x.","x..x..x...x..x..","..x..x..x..x..x."] },
   techno:    { 1:["x_______________","x_______x_______"], 2:["x_______________","..x.....x.....x.","...x......x.....","x......x........"],
-               3:["..x.....x.....x.","x..x..x..x..x...","..x...x..x..x...","...x..x....x..x."], 4:["x..x..x..x..x..x","..x...x...x...x.","x.x..x..x.x..x.."] },
+               3:["..x.....x.....x.","x..x..x..x..x...","..x...x..x..x...","...x..x....x..x."], 4:["x..x..x...x..x..","..x...x...x...x.","..x..x....x..x.."] },
   lofi:      { 1:["x_______......x.","x_______________"], 2:["x_______......x.","x.....x...x.....","x_____....x_____"],
                3:["x.....x...x.....","x..x....x..x....","..x...x.....x..."], 4:["x.....x...x.....","x..x....x..x....","..x...x.....x..."] },
   ambient:   { 1:["x_______________","x_______x_______"], 2:["x_______________","x_______x_______"], 3:["x_______x_______","x_______________"], 4:["x_______x_______"] },
@@ -451,20 +514,29 @@ function writeChords(ctx){
   const { style, e, chord, flats } = ctx;
   if (e <= 0) return null;
   const pcs = chord.iv.map(i => mod12(chord.root + i));
-  const v = voiceLead(pcs, ctx.prevVoicing, style === "dub" ? 62 : 57, mod12(ctx.key.tonic + MODES[ctx.key.mode][(chord.d + 1) % 7]));
+  const v = voiceLead(pcs, ctx.prevVoicing, style === "dub" ? 62 : 57, mod12(ctx.key.tonic + MODES[ctx.key.mode][(chord.d + 1) % 7]), STYLES[style].sevenths);
   ctx.voicing = v;
   const c = "[" + v.map(m => nm(m, flats)).join(",") + "]";
   const r = (pat) => pat.split("").map(ch => ch === "x" ? c : ch === "_" ? "_" : "~").join(" ");
   const pat = compFor(ctx), held = pat.includes("_");
-  const n = `note("${r(pat)}")`;
+  const n = `note("${r(pat)}")`, bed = `note("${c}")`, k = kitFor(ctx).chords, feel = ".velocity(rand.range(.82,1))"; // bed: the same chord held for the whole bar
+  const both = (a, b) => `stack(\n    ${a},\n    ${b}\n  )`;
   switch (style){
-    case "house":     return n + (held ? `.s("sawtooth").lpf(1300).attack(.3).release(1).gain(.42).room(.5)` : `.s("piano").gain(${e >= 3 ? .7 : .62}).room(.25)`);
-    case "techno":    return n + (held ? `.s("supersaw").lpf(1000).attack(.6).release(1).gain(.38).room(.6)` : `.s("sawtooth").lpf(1200).decay(.15).sustain(0).delay(.5).delayfeedback(.55).room(.4).gain(.45)`);
-    case "lofi":      return n + `.s("piano").lpf(2400).gain(.62).room(.35)`;
-    case "ambient":   return n + `.s("supersaw").lpf(sine.range(500,1800).slow(8)).attack(1.2).release(2).gain(.28).room(.9).size(.9)`;
-    case "synthwave": return n + (held ? `.s("supersaw").lpf(${e >= 3 ? 2400 : 1600}).attack(${e >= 3 ? .02 : .3}).release(.6).gain(.3).room(.45)` : `.s("supersaw").lpf(2600).decay(.18).sustain(.2).gain(.3).room(.35)`);
-    case "sleep":     return n + `.s("triangle").lpf(1000).attack(2).release(3.5).gain(.32).room(.9).size(.9)`;
-    case "dub":       return n + `.s("square").hpf(600).decay(.08).sustain(0).gain(.35).delay(.5).delayfeedback(.55)`;
+    case "house": { const strings = `s("fm_strings").lpf(${1800 + e * 700}).hpf(220).attack(.25).release(.5).gain(${held ? .45 : .17}).room(.35)`;
+      if (held) return both(`${bed}.${strings}`, `${n}.s("fm_ep").release(.4).gain(.42).room(.2)`);
+      const stab = `${n}.` + from([`s("piano").clip(1.7).release(.12).hpf(160)${feel}.gain(.91).room(.22)`, `s("fm_organ").clip(1.3).release(.05).lpf(3800).hpf(160)${feel}.gain(.6).room(.22)`, `s("fm_ep").clip(2).release(.15).hpf(140)${feel}.gain(.53).room(.25)`], k);
+      return e >= 3 ? both(stab, `${bed}.${strings}`) : stab; }
+    case "techno": { const pad = `${bed}.s("fm_strings").lpf(sine.range(700,2600).slow(16)).hpf(200).attack(.4).release(.6).gain(.34).room(.5)`;
+      const stab = `${n}.s("supersaw").unison(5).detune(.12).spread(.7).ftype("24db").lpf(${380 + e * 110}).lpenv(2.3).lpdecay(.16).hpf(240).decay(.28).sustain(0).gain(.55).delay(.42).delayfeedback(.55).room(.3)`;
+      return held ? pad : e >= 3 ? both(stab, pad) : stab; }
+    case "lofi":      return n + from([`.s("piano").clip(${held ? 1 : 2.6}).release(.35).lpf(2300).hpf(100).vib(.6).vibmod(.07)${feel}.gain(.82).room(.25)`, `.s("fm_ep").clip(${held ? 1 : 2.6}).release(.3).lpf(2500).hpf(100).vib(.6).vibmod(.07).tremolo(3.2).tremolodepth(.2)${feel}.gain(.52).room(.22)`], k);
+    case "ambient":   return both(`${n}.s("fm_choir").attack(1).release(2.2).lpf(sine.range(1100,3200).slow(8)).hpf(140).gain(.46).room(.5)`, `${n}.s("supersaw").unison(7).detune(.14).spread(1).lpf(sine.range(600,1900).slow(12)).hpf(200).attack(1.6).release(2).gain(.34).room(.5)`);
+    case "synthwave": { const saws = `.s("supersaw").unison(7).detune(.2).spread(.9).hpf(240)`;
+      return held ? both(`${n}${saws}.lpf(${1000 + e * 350}).lpenv(1).lpdecay(.6).attack(${e >= 3 ? .02 : .2}).release(.4).gain(.42).room(.28)`, `${bed}.s("fm_strings").lpf(3200).hpf(320).attack(.3).release(.6).gain(.18).room(.4)`)
+        : both(`${n}${saws}.ftype("24db").lpf(900).lpenv(1.9).lpdecay(.16).decay(.22).sustain(.25).release(.08).gain(.42).room(.22)`, `${bed}.s("fm_strings").lpf(3000).hpf(320).attack(.3).release(.6).gain(.2).room(.4)`); }
+    case "sleep":     return n + `.s("fm_choir").attack(1.8).release(2.4).lpf(1200).gain(.55).room(.6)`;
+    case "dub": { const chop = `${n}.` + from([`s("fm_organ").gain(.97).clip(1).release(.03).lpf(2600)`, `s("fm_ep").gain(.7).clip(1).release(.05)`], k) + `.hpf(420)${feel}.delay(${ctx.barInPhrase % 2 ? `"[.2 .2 .2 .85]"` : ".22"}).delayfeedback(.6).room(.25)`;
+      return e >= 3 ? both(chop, `note("${"x.xx".repeat(4).split("").map((ch, i) => i % 4 === 0 ? "~" : ch === "x" ? c : "~").join(" ")}").s("fm_organ").clip(.7).lpf(700).gain(.3)`) : chop; } // the organ bubble
   }
 }
 
@@ -594,26 +666,35 @@ function writeLead(ctx){
   ph.lastD = notes[notes.length - 1].D;
   const toks = Array(16).fill("~");
   for (const n of notes){ toks[n.pos] = nm(pitch(n.D), flats); for (let k = n.pos + 1; k < Math.min(16, n.pos + n.dur); k++) toks[k] = "_"; }
-  const snd = { house:`s("triangle").decay(.25).sustain(.4).delay(.3).delayfeedback(.35).room(.3).gain(.5)`, techno:`s("square").lpf(1800).lpq(6).decay(.15).sustain(.25).delay(.45).gain(.33)`,
-    lofi:`s("piano").gain(.55).lpf(3000).room(.4)`, ambient:`s("sine").attack(.05).decay(.8).sustain(.15).delay(.6).delayfeedback(.6).room(.8).gain(.45)`,
-    synthwave:`s("supersaw").lpf(3200).attack(.02).release(.3).gain(.28).room(.35).delay(.25)`, dub:`s("triangle").attack(.03).release(.25).gain(.45).room(.3).delay(.35)`,
-    sleep:`s("piano").gain(.32).lpf(1800).room(.85).size(.9).delay(.25).delayfeedback(.35)` }[style];
+  const k = kitFor(ctx).lead, feel = ".velocity(rand.range(.76,1))", wet = `.delay(.32).delayfeedback(.42)`;
+  const bell = g => `s("fm_tree")${feel}.gain(${g})`, bars = g => `s("fm_vibes")${feel}.gain(${g})`; // every choice below was measured and set to one loudness
+  const snd = { house:from([`${bell(.43)}${wet}.room(.25)`, `${bars(.38)}${wet}.room(.22)`, `s("piano").clip(1.5).release(.25).hpf(200)${feel}.gain(.77)${wet}.room(.25)`], k),
+    techno:from([`${bell(.19)}.lpf(3800).delay(.45).delayfeedback(.6).room(.3)`, `s("sawtooth").ftype("ladder").lpf(sine.range(300,900).slow(16)).lpq(4).lpenv(1.8).lpdecay(.12).decay(.18).sustain(.15).release(.05)${feel}.gain(.48).delay(.42).delayfeedback(.55).room(.2)`], k),
+    lofi:from([`s("piano").clip(1.6).release(.5).lpf(2500)${feel}.gain(1.55).room(.3).delay(.12).delayfeedback(.3)`, `${bars(1)}.release(.6).lpf(2600).tremolo(4.6).tremolodepth(.3).room(.3)`, `${bell(.8)}.release(.6).lpf(2500).room(.3).delay(.12).delayfeedback(.3)`], k),
+    ambient:from([`${bell(.6)}.lpf(2400).attack(.012).room(.6).delay(.45).delayfeedback(.62)`, `${bars(.7)}.tremolo(3).tremolodepth(.35).room(.6).delay(.45).delayfeedback(.62)`], k),
+    synthwave:`s("supersaw").unison(3).detune(.1).spread(.5).lpf(1900).lpenv(.8).lpdecay(.3).attack(.015).release(.22).vib(5.2).vibmod(.1)${feel}.gain(.5).room(.28).delay(.3).delayfeedback(.42)`,
+    dub:from([`s("pulse").pw(.3).lpf(1500).attack(.03).release(.15).vib(4.8).vibmod(.14)${feel}.gain(.3).room(.3).delay(.4).delayfeedback(.55)`, `${bars(.26)}.release(.4).lpf(2600).room(.35).delay(.4).delayfeedback(.55)`], k),
+    sleep:from([`${bell(.8)}.lpf(1700).attack(.02).room(.7).delay(.3).delayfeedback(.45)`, `s("piano").lpf(1500).attack(.01).release(2.5).gain(1.2).room(.7).delay(.25).delayfeedback(.4)`], k) }[style];
   return `note("${toks.join(" ")}").${snd}`;
 }
 function writeArp(ctx){
   const { chord, flats, barInPhrase, style } = ctx;
   const base = placeNear(chord.root, 60), notes = chord.iv.slice(0, 3).map(i => nm(base + i, flats)).concat([nm(base + 12, flats)]);
-  const cut = 700 + barInPhrase * 700;
-  return `note("[${notes.join(" ")}]*4").s("${style === "lofi" ? "piano" : "square"}").lpf(${cut}).decay(.1).sustain(0).gain(.32).delay(.25)`;
+  const cut = 500 + barInPhrase * 450;
+  const snd = style === "lofi" ? `s("fm_ep").clip(1.5).release(.1).lpf(${cut + 900}).gain(.5)` : style === "dub" ? `s("fm_organ").clip(1).lpf(${cut + 500}).gain(.4)` : `s("supersaw").unison(3).detune(.1).spread(.8).ftype("24db").lpf(${cut}).lpenv(1.6).lpdecay(.1).decay(.13).sustain(.1).release(.04).gain(.45)`;
+  return `note("[${notes.join(" ")}]*4").${snd}.velocity("[1 .6 .8 .6]*4").delay(.28).delayfeedback(.4).room(.2)`;
 }
 function writeTexture(ctx){
   const { style, section, barInPhrase, e } = ctx;
-  if (section === "build" && barInPhrase >= 2) return `s("white*16").hpf(saw.range(${barInPhrase === 2 ? "400,3000" : "3000,9000"})).decay(.1).sustain(0).gain(saw.range(.05,.28))`;
-  if (style === "sleep") return `s("pink").lpf(650).attack(2).release(2).gain(.05)`;
-  if (style === "lofi") return `s("white*16").degradeBy(.65).hpf(4500).decay(.02).sustain(0).gain(.12)`;
-  if (section === "breakdown") return `s("pink").lpf(sine.range(400,1400).slow(4)).attack(1).release(1.5).gain(.07).room(.6)`;
-  if (style === "ambient") return `s("pink").lpf(sine.range(300,1200).slow(4)).attack(1.5).release(2).gain(.1)`;
-  if (style === "dub" && barInPhrase === 3 && chance(.4)){ const r = placeNear(ctx.chord.root, 81), f = r + ctx.chord.iv[2], n = x => nm(x, ctx.flats); return `note("${pick([`${n(r)} ${n(f)}`, `${n(f)} ${n(r)}`, `${n(r)} ${n(r + 12)}`])}").s("sine").attack(.2).release(.3).gain(.22).delay(.6).delayfeedback(.6)`; }
+  const air = (lo, hi, g) => `s("pink").lpf(sine.range(${lo},${hi}).slow(4)).attack(.8).release(1.2).pan(sine.range(.25,.75).slow(5)).gain(${g})`;
+  if (style === "sleep") return `s("fm_rain").begin(rand.range(0,.5)).attack(.6).release(.7).lpf(2800).gain(.5)`;
+  if (style === "lofi") return `s("fm_vinyl").begin(rand.range(0,.45)).attack(.05).release(.06).gain(.5)`;
+  if (section === "build" && barInPhrase >= 2) return `s("white").attack(${(240 / station.bpm).toFixed(2)}).release(.02).hpf(${barInPhrase === 2 ? "saw.range(500,2500)" : "saw.range(2500,7000)"}).gain(${barInPhrase === 2 ? .1 : .22})`;
+  if (section === "breakdown") return air(400, 1400, .1);
+  if (style === "ambient") return air(350, 1500, .12);
+  if (style === "synthwave" && e >= 3){ const b = placeNear(ctx.chord.root, 72), t = ctx.chord.iv, x = [0, t[1], t[2], 12, t[2], t[1], t[2], 12].map(i => nm(b + i, ctx.flats)).join(" "); // an arpeggio high above the chords
+    return `note("[${x}]*2").s("sawtooth").ftype("24db").lpf(sine.range(700,2200).slow(8)).lpenv(1.5).lpdecay(.1).decay(.14).sustain(0).pan("[.25 .75]*8").velocity("[1 .6 .75 .6]*4").gain(.3)`; }
+  if (style === "dub" && barInPhrase === 3 && chance(.4)){ const r = placeNear(ctx.chord.root, 81), f = r + ctx.chord.iv[2], n = x => nm(x, ctx.flats); return `note("${pick([`${n(r)} ${n(f)}`, `${n(f)} ${n(r)}`, `${n(r)} ${n(r + 12)}`])}").s("sine").vib(6).vibmod(.5).attack(.1).release(.3).gain(.22).delay(.6).delayfeedback(.65)`; } // a siren
   return null;
 }
 
@@ -679,7 +760,7 @@ function planPhrase(start, continuing){
   const e = clamp(SECTIONS[section] + station.energy, 1, station.style === "sleep" ? 2 : 4);
   const same = prev && prev.section === section;
   const reuse = prev && prev.progKey === keyLabel(station.key) && chance(same ? .85 : .35);
-  const prog = reuse ? prev.prog : progression(station.key, section === "build");
+  const prog = reuse ? prev.prog : progression(station.key, section === "build", STYLES[station.style].harmony === 2);
   const ph = { start, section, left, e, prog, progKey:keyLabel(station.key), key:station.key, style:station.style,
     n: same ? prev.n + 1 : 0 };
   lastPhrase = ph; phrases.push(ph); if (phrases.length > 40) phrases.shift();
@@ -700,12 +781,14 @@ function writePhrase(ph){
     const upcoming = i === 3 ? peekNextEnergy(ph) : ph.e;
     const fill = i === 3 && upcoming > ph.e ? (ph.style === "techno" || ph.style === "house" ? "roll" : "toms") : (i === 3 && chance(.2) && ph.e >= 2 ? "toms" : null);
     const ctx = { style:ph.style, e:ph.e, section:ph.section, chord, next, key:ph.key, flats:ph.key.flats, bank:st.bank, barInPhrase:i, phrase:ph, fill,
-      first: i === 0 && ph.section === "drop", prevVoicing };
+      first: i === 0 && ph.n === 0 && (ph.section === "drop" || ph.section === "lift"), prevVoicing };
     const parts = { drums:writeDrums(ctx), bass:writeBass(ctx), chords:writeChords(ctx), lead:writeLead(ctx), texture:writeTexture(ctx) };
+    for (const L of LAYERS) parts[L] = desk(ctx, L, parts[L]);
     prevVoicing = ctx.voicing || prevVoicing;
     const pats = {};
     for (const L of LAYERS) if (parts[L]){ try { pats[L] = compile(parts[L]); } catch (err){ console.warn(L, parts[L], err); delete parts[L]; } }
     bars.set(b, { b, parts, pats, chord, ph, bpm:station.bpm, info:{ section:ph.section, style:ph.style, key:keyLabel(ph.key), chord:chord.sym, e:ph.e } });
+    if (repl) preload(bars.get(b)).catch(() => {});
   }
 }
 function peekNextEnergy(ph){ // guess whether the next phrase will rise: cues or the arc's likeliest move
@@ -748,8 +831,29 @@ function barPattern(c){
   return ST.stack(...LAYERS.filter(L => bar.pats[L]).map(L => bar.pats[L]));
 }
 function lastWrittenBefore(c){ let best = null; for (const k of bars.keys()) if (k <= c && (best === null || k > best)) best = k; return best; }
-const master = new ST.Pattern(state => barPattern(Math.floor(state.span.begin.valueOf())).query(state)).splitQueries().analyze(1);
+const master = new ST.Pattern(state => barPattern(Math.floor(state.span.begin.valueOf())).query(state)).splitQueries();
 
+const bus = () => window.__fmBus(ST.getAudioContext());
+let binsF = null, binsT = null;
+function spectrum(){ const m = bus().meter; binsF = binsF || new Float32Array(m.frequencyBinCount); m.getFloatFrequencyData(binsF); return binsF; }
+function waveform(){ const m = bus().meter; binsT = binsT || new Float32Array(m.fftSize); m.getFloatTimeDomainData(binsT); return binsT; }
+// Strudel fetches a sample when its first note is due and skips that note. Bars are written ahead, so fetch what they need now.
+function sampleOf(name, v){ const snd = name && ST.getSound(name), list = snd && snd.data && snd.data.samples; return list ? (Array.isArray(list) && !v ? { url:list[0], label:name } : ST.getSampleInfo(v, list)) : null; }
+function preload(bar){
+  const jobs = [];
+  for (const L of LAYERS) if (bar.pats[L]) for (const h of bar.pats[L].queryArc(bar.b, bar.b + 1)){
+    const v = h.value; for (const i of [sampleOf(v.bank ? `${v.bank}_${v.s}` : v.s, v), sampleOf(v.ir)]) if (i) jobs.push(ST.loadBuffer(i.url, ST.getAudioContext(), i.label).catch(() => {})); }
+  return Promise.all(jobs);
+}
+
+// Strudel's clock drops 50 ms windows of notes when the page is blocked for more than about .1 s, as a phone is on a station
+// change. This one moves at most .15 s per step and catches up in several steps, and notes are handed over LEAD seconds early.
+const LEAD = .3; let ticking = false, clockAt = 0;
+const audioNow = () => ST.getAudioContext().currentTime;
+const steadyClock = {
+  getTime(){ const t = audioNow(); if (!ticking) return t; return clockAt = t < clockAt || t - clockAt > 1 ? t : Math.min(t, clockAt + .15); },
+  setInterval:(f, ms) => window.setInterval(() => { ticking = true; try { for (let i = 0; i < 8; i++){ f(); if (audioNow() - clockAt < .01) break; } } finally { ticking = false; } }, ms) };
+function heardCycle(){ return Math.max(0, nowCycle() - LEAD * station.bpm / 240); } // what is sounding now
 function nowCycle(){ try { return repl ? repl.scheduler.now() : 0; } catch (e){ return 0; } }
 function ensureAhead(){
   const c = Math.floor(nowCycle());
@@ -768,38 +872,44 @@ function rewriteFromNextBar(){
 }
 
 // ================================================================ transport
+let starting = false;
 async function power(){
+  if (starting) return;
   if (running){ running = false; try { ST.hush(); } catch (e){} clearInterval(timer); sleepEnd = null; windingDown = false; fade = 1; applyGain();
     $("power").setAttribute("aria-pressed", "false"); $("led").classList.remove("on"); $("l-next").textContent = "Off air. Press POWER to tune in."; return; }
-  $("power").setAttribute("aria-pressed", "true"); status("Loading Strudel and the sample banks from GitHub…");
+  starting = true; $("power").setAttribute("aria-pressed", "true"); status("Loading Strudel, the drums and the instruments…");
   const slow = setTimeout(() => { if (!repl) status("Still starting: the audio engine or the sample banks are slow to load. It will begin once they arrive."); }, 12000);
   try {
     if (!repl){
       const ds = "https://raw.githubusercontent.com/felixroos/dough-samples/main/";
       // sample banks register as they arrive; a slow network must not hold POWER hostage
-      repl = await ST.initStrudel({ prebake: () => Promise.race([Promise.all([ST.samples(ds + "tidal-drum-machines.json"), ST.samples(ds + "piano.json")]), new Promise(r => setTimeout(r, 15000))]) });
+      repl = await ST.initStrudel({ ...steadyClock, prebake: () => Promise.race([Promise.all([ST.samples(ds + "tidal-drum-machines.json"), ST.samples(ds + "piano.json"), ST.samples(new URL("strudel-fm/strudel.json", location.href).href, new URL("strudel-fm/", location.href).href)]), new Promise(r => setTimeout(r, 15000))]) });
       await ST.getAudioContext().resume();
+      repl.scheduler.latency = LEAD;
     }
-  } catch (e){ clearTimeout(slow); status("Could not start Strudel: " + e.message, true); $("power").setAttribute("aria-pressed", "false"); return; }
-  clearTimeout(slow);
-  running = true; bars.clear(); phrases = []; lastPhrase = null; prevVoicing = null;
+  } catch (e){ clearTimeout(slow); starting = false; status("Could not start Strudel: " + e.message, true); $("power").setAttribute("aria-pressed", "false"); return; }
+  bars.clear(); phrases = []; lastPhrase = null; prevVoicing = null;
   repl.setCps(station.bpm / 240);
+  for (const b of [0, 4]) writePhrase(planPhrase(b)); // the clock starts at bar 0: write two phrases and fetch their sounds before it runs
+  await Promise.race([Promise.all([...bars.values()].map(preload)), new Promise(r => setTimeout(r, 8000))]);
+  // open the five buses with their rooms while nothing is due: setting up a long reverb blocks the page for a moment
+  const open = L => { const rm = L === "bass" ? null : ROOM[L === "drums" ? L : "chords"][station.style]; return ST.superdough({ s:"sine", note:60, gain:0, orbit:ORBIT[L], ...(rm ? { room:.01, ir:"fm_" + rm[0], roomsize:rm[1] } : {}) }, ST.getAudioContext().currentTime + .5, .01).catch(() => {}); };
+  await Promise.race([Promise.all(LAYERS.map(open)), new Promise(r => setTimeout(r, 2000))]);
+  clearTimeout(slow); starting = false; running = true; shownBar = -1; bus().trim.value = STYLES[station.style].trim;
   master.play();
-  await new Promise(r => setTimeout(r, 60)); // let the scheduler start, then write from its current cycle
-  ensureAhead();
   $("led").classList.add("on"); status(""); applyGain(); startSleep();
-  clearInterval(timer); timer = setInterval(tick, 200); tick();
+  clearInterval(timer); timer = setInterval(tick, 200);
 }
 let shownBar = -1;
 function tick(){
   if (!running) return;
   sleepTick(); if (!running) return;
   ensureAhead();
-  const c = Math.floor(nowCycle()), bar = bars.get(c) || bars.get(lastWrittenBefore(c));
+  const c = Math.floor(heardCycle()), bar = bars.get(c) || bars.get(lastWrittenBefore(c));
   if (bar && c !== shownBar){ shownBar = c; showBar(bar, c); }
 }
 function showBar(bar, c){
-  const st = STYLES[bar.info.style];
+  const st = STYLES[bar.info.style]; bus().trim.setTargetAtTime(st.trim, ST.getAudioContext().currentTime, .1);
   $("l-station").textContent = st.freq.toFixed(1) + " " + st.name; $("l-key").textContent = bar.info.key; $("l-bpm").textContent = station.bpm + " BPM";
   $("l-sec").textContent = bar.info.section + " " + "▮".repeat(bar.info.e) + "▯".repeat(4 - bar.info.e); $("l-chord").textContent = bar.info.chord; $("l-bar").textContent = (c - (phrases[0]?.start ?? 0) + 1) + " · " + (bar.b - bar.ph.start + 1) + "/4";
   const code = barCode(bar);
@@ -810,12 +920,12 @@ function showBar(bar, c){
   updateNext();
 }
 function barCode(bar){
-  const lines = [`// ${STYLES[bar.info.style].name} · ${bar.info.key} · ${bar.info.chord} · ${bar.info.section}`, `setcpm(${bar.bpm}/4)`, ""];
+  const lines = [`// ${STYLES[bar.info.style].name} · ${bar.info.key} · ${bar.info.chord} · ${bar.info.section}`, `setcpm(${bar.bpm}/4)`, `samples('https://austegard.com/fun-and-games/strudel-fm/strudel.json')`, ""];
   for (const L of LAYERS) if (bar.parts[L]) lines.push(`$${L}: ${bar.parts[L]}`);
   return lines.join("\n");
 }
 function updateNext(){
-  const c = Math.floor(nowCycle()); const cur = bars.get(c);
+  const c = Math.floor(heardCycle()); const cur = bars.get(c);
   const nxt = phrases.find(p => p.start > c);
   const txt = nxt ? `phrase at bar ${nxt.start - (phrases[0]?.start ?? 0) + 1}: ${nxt.section} in ${keyLabel(nxt.key)}, ${nxt.prog.map(d => chordOn(nxt.key, d, STYLES[nxt.style].sevenths).sym).join(" ")}` : "writing…";
   $("l-next").textContent = sleepLabel() + (station.pending.length ? "cued: " + station.pending.join(", ") + " · " : "") + txt;
@@ -826,7 +936,7 @@ function status(t, err){ const s = $("status"); s.textContent = t; s.style.color
 let volume = .8, fade = 1, sleepEnd = null, windingDown = false;
 try { const v = parseFloat(localStorage.getItem("strudel-fm-volume")); if (v >= 0 && v <= 1) volume = v; } catch (e){}
 function applyGain(){
-  const g = window.__fmMasterFor && repl ? window.__fmMasterFor(ST.getAudioContext()) : null; if (!g) return;
+  const g = repl ? bus().volume : null; if (!g) return;
   const t = g.context.currentTime; g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(volume * volume * fade, t, .08);
 }
 function startSleep(){ sleepEnd = running && station.sleepMin ? Date.now() + station.sleepMin * 60000 : null; windingDown = false; fade = 1; applyGain(); }
@@ -900,7 +1010,7 @@ function drawDial(){
     g.fillStyle = on && running ? "#ffe2b0" : running ? "#b97a2a" : "#6b4617"; g.fillText(st.name.toUpperCase(), X, 62);
     if (on && running){ g.shadowColor = "#ffb347"; g.shadowBlur = 12; g.fillText(st.name.toUpperCase(), X, 62); g.shadowBlur = 0; } });
   // spectrum strip along the bottom of the window
-  if (running){ let d = null; try { d = ST.getAnalyzerData("frequency", 1); } catch (e){}
+  if (running){ let d = null; try { d = spectrum(); } catch (e){}
     if (d && d.length){ const n = 64, bw = (W - 48) / n; g.fillStyle = "rgba(255,179,71,.55)";
       for (let i = 0; i < n; i++){ const k = Math.floor(Math.pow(i / n, 1.7) * d.length * .7), v = clamp((d[k] + 100) / 70, 0, 1); const h = v * 38; g.fillRect(24 + i * bw + 1, H - 6 - h, bw - 2, h); } } }
   needle += (STYLES[station.style].freq - needle) * .08;
@@ -909,7 +1019,7 @@ function drawDial(){
 function drawMeter(){
   const cv = $("meter"), g = cv.getContext("2d"), [W, H] = fit(cv); g.setTransform(DPR(), 0, 0, DPR(), 0, 0);
   g.clearRect(0, 0, W, H);
-  let rms = 0; if (running){ try { const d = ST.getAnalyzerData("time", 1); let s = 0; for (let i = 0; i < d.length; i++) s += d[i] * d[i]; rms = Math.sqrt(s / (d.length || 1)); } catch (e){} }
+  let rms = 0; if (running){ try { const d = waveform(); let s = 0; for (let i = 0; i < d.length; i++) s += d[i] * d[i]; rms = Math.sqrt(s / (d.length || 1)); } catch (e){} }
   level += (Math.min(1, rms * 3.2 * volume * volume * fade) - level) * .25; peakHold = Math.max(level, peakHold - .006);
   const cx = W / 2, cy = H * .98, R = Math.min(W * .5, H * .86);
   g.strokeStyle = "#2b2926"; g.fillStyle = "#2b2926"; g.lineWidth = 1; g.font = "9px 'IBM Plex Mono', monospace"; g.textAlign = "center";
@@ -924,7 +1034,7 @@ function drawScore(){
   const cv = $("score"), g = cv.getContext("2d"), [W, H] = fit(cv); g.setTransform(DPR(), 0, 0, DPR(), 0, 0);
   g.fillStyle = "#0d0906"; g.fillRect(0, 0, W, H);
   if (!running) return;
-  const pos = nowCycle(), px = W / 4.5, playX = W / 3, top = 26, laneH = (H - top - 6) / LAYERS.length;
+  const pos = heardCycle(), px = W / 4.5, playX = W / 3, top = 26, laneH = (H - top - 6) / LAYERS.length;
   const X = c => playX + (c - pos) * px;
   for (let c = Math.floor(pos) - 1; c <= Math.floor(pos) + 4; c++){
     const bar = bars.get(c); const x0 = X(c);
@@ -952,7 +1062,7 @@ function frame(){ drawDial(); drawMeter(); drawScore(); requestAnimationFrame(fr
 paintControls(); requestAnimationFrame(frame);
 { const st = STYLES[station.style]; $("l-station").textContent = st.freq.toFixed(1) + " " + st.name; $("l-bpm").textContent = station.bpm + " BPM";
   $("l-key").textContent = station.key ? keyLabel(station.key) : "–"; }
-window.__fm = { sleep:{ set end(v){ sleepEnd = v; }, get end(){ return sleepEnd; }, get fade(){ return fade; } }, station, bars, get phrases(){ return phrases; }, compile, chordOn, progression, voiceLead, writePhrase, planPhrase, STYLES, newKey, get repl(){ return repl; } };
+window.__fm = { MIX, preload, sleep:{ set end(v){ sleepEnd = v; }, get end(){ return sleepEnd; }, get fade(){ return fade; } }, station, bars, get phrases(){ return phrases; }, compile, chordOn, progression, voiceLead, writePhrase, planPhrase, STYLES, newKey, get repl(){ return repl; } };
 })();
 </script>
 </body>
