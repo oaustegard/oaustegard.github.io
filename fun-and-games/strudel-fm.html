@@ -183,10 +183,10 @@ footer{color:var(--dim); font-size:13px}
       <p>Every four bars a small program writes the next phrase as code for <a href="https://strudel.cc" target="_blank" rel="noopener">Strudel</a>, a music programming language, and Strudel plays it in your browser. The program makes random choices within these rules:</p>
       <ul class="rules">
         <li><b>Arc.</b> Sections follow a weighted chain: intro → groove → lift → build → drop → breakdown. Each section runs 8 to 32 bars, and a build always resolves into a drop. Energy goes from 1 (intro and breakdown) through 2 (groove) and 3 (lift and build) to 4 (drop). Chill lowers it by one and Hype raises it by one.</li>
-        <li><b>Harmony.</b> The mood picks a mode (dark: aeolian or phrygian; deep: dorian; bright: ionian, mixolydian or lydian). Each mode has a short list of four-chord loops. Techno, ambient, dub and sleep change chords more slowly and use pairs of chords. The station picks one from the list. A phrase leading into a drop ends on the dominant, or on the chord a step below the tonic. Progressions repeat for a few phrases before changing.</li>
+        <li><b>Harmony.</b> The mood picks a mode (dark: aeolian or phrygian; deep: dorian; bright: ionian, mixolydian or lydian). Each mode has a short list of four-chord loops. Techno, ambient, dub and sleep change chords more slowly and alternate between two. Every tune is written over one of these sets. A phrase leading into a drop ends on the dominant, or on the chord a step below the tonic. </li>
         <li><b>Voicing.</b> Each chord is arranged to move as few semitones as possible from the last one, without two notes a semitone apart.</li>
         <li><b>Bass.</b> Style and energy pick a rhythm. The notes come from the chord, with a step toward the next chord's root at the end of the bar.</li>
-        <li><b>Melody.</b> The station keeps two tunes of two bars each, a hook and a contrasting line. The hook plays in grooves and drops, sometimes ornamented or a third higher. Lifts play the contrasting line, and breakdowns strip the hook to its main notes. Tunes move mostly by step, and each bar is shifted along the scale so that its notes on the beat fit the chord. After a while the contrasting line becomes the new hook.</li>
+        <li><b>Melody.</b> A tune is eight bars, written over its chords: a four-bar question and a four-bar answer. A short motif opens it and usually returns at another height, the highest note comes in the third bar of the question or the answer, and the answer usually ends on the first note of the scale. The program tries many lines. It scores them by how well they fit the chords and the motif, and by how folk songs move, counted in 2,300 songs from the Essen collection. The station keeps two tunes. Grooves and drops play the hook, sometimes with passing notes or a second voice, breakdowns thin it to its main notes, and lifts play the other tune. After a while the other tune becomes the hook.</li>
         <li><b>Drums.</b> Layers enter with energy: kick, then backbeat, then hats on the offbeat. Straight eighths arrive at energy 3 and sixteenths only at the peak. The last bar before a bigger section gets a roll or a tom fill.</li>
         <li><b>Instruments.</b> The drum machines and the piano are recordings. The electric piano, vibraphone, organ, plucked bass, strings, choir, bells, rain, record crackle and reverbs are sound files computed in advance from formulas. The bells have the overtones of the simulated spruce in <a href="eigentree-2026.html">Eigentree 2026</a>, whose branches are tuned to a scale. Each new tune gets a different pick of instruments.</li>
         <li><b>Mix.</b> In house, techno and synthwave each kick turns the bass and chords down for a moment; in lo-fi it does this to the chords. House, lo-fi and dub have swing.</li>
@@ -199,7 +199,7 @@ footer{color:var(--dim); font-size:13px}
 
 <script src="/experiments/gpu-bridge/web/relay.js"></script>
 <script>
-const BUILD = window.BUILD = "202612220439";   // keep equal to strudel-fm.build.json
+const BUILD = window.BUILD = "202612220500";   // keep equal to strudel-fm.build.json
 window.relay = (window.Relay || { start() { return this; }, log() {}, warn() {}, error() {} }).start({ page: "strudel-fm", build: BUILD });
 fetch("strudel-fm.build.json", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(b => { if (b && b.build !== BUILD) window.relay.warn("stale page", { running: BUILD, current: b.build }); }).catch(() => {});
 document.addEventListener("strudel.log", e => { const m = e.detail.message; if (/still loading|could not|error/i.test(m)) window.relay.warn("strudel", { m }); });
@@ -279,11 +279,9 @@ const LOOPS = {
   phrygian:[[0,1,0,1],[0,1,2,1],[0,5,1,0],[0,3,1,0],[0,0,1,6]], ionian:[[0,4,5,3],[3,4,2,5],[1,4,0,5],[0,5,3,4],[3,0,4,5],[0,2,3,4]],
   mixolydian:[[0,6,3,0],[0,4,3,0],[0,3,6,3],[0,1,3,0]], lydian:[[0,1,0,1],[0,1,5,1],[5,1,0,0],[0,2,1,1]] };
 const VAMPS = { aeolian:[[0,5],[0,3],[0,6],[5,6],[0,0]], dorian:[[0,3],[0,1],[0,6],[0,2]], phrygian:[[0,1],[0,6],[0,0]], ionian:[[0,3],[0,5],[0,1],[3,0]], mixolydian:[[0,6],[0,3]], lydian:[[0,1],[0,5],[5,1]] };
-function progression(key, cadence, slow){
-  const out = slow ? pick(VAMPS[key.mode]).flatMap(d => [d, d]) : pick(LOOPS[key.mode]).slice();
-  if (cadence){ const d = chance(.6) ? 4 : 6; if (!chordOn(key, d).dim) out[3] = d; if (slow) out[2] = out[3]; } // lean on the dominant, or the step below the tonic, into a drop
-  return out;
-}
+function progression(key, slow){ return slow ? pick(VAMPS[key.mode]).flatMap(d => [d, d]) : pick(LOOPS[key.mode]).slice(); }
+function cadence(key, prog, slow){ // lean on the dominant, or the step below the tonic, into a drop
+  const out = prog.slice(), d = chance(.6) ? 4 : 6; if (!chordOn(key, d).dim) out[3] = d; if (slow) out[2] = out[3]; return out; }
 
 // ================================================================ styles
 const STYLES = {
@@ -332,11 +330,13 @@ function drumLine(steps, sound){ // 16 booleans -> compact mini-notation, one gr
 const grid = str => str.replace(/\s/g, "").split("").map(c => c !== ".");
 const range16 = f => Array.from({ length:16 }, (_, i) => f(i));
 function placeNear(pc, target){ let m = target - 6 + mod12(pc - (target - 6)); return m; } // pitch of pc closest to target
-function voiceLead(pcs, prev, center, ninth, lush){
+function voiceLead(pcs, prev, center, ninth, lush, lead){
   // candidates: close position in every inversion, plus drop-2 spreads; for seventh chords also the rootless shell (3 5 7 9)
   const forms = [];
   for (let inv = 0; inv < pcs.length; inv++) forms.push(pcs.slice(inv).concat(pcs.slice(0, inv)));
   if (pcs.length === 4 && ninth !== undefined && mod12(ninth - pcs[0]) === 2) forms.push([pcs[1], pcs[2], pcs[3], ninth], [pcs[3], pcs[1], pcs[2], ninth]);
+  const over = (lead || []).filter(n => n.pos % 4 === 0 || n.dur >= 2).flatMap(n => n.low ? [n.midi, n.low] : [n.midi]), clash = v => over.length ? v.reduce((a, m) => a + over.filter(x => [1, 13, 25].includes(Math.abs(x - m))).length, 0) * 8 : 0;
+  if (over.length && pcs.length === 4){ if (ninth !== undefined && mod12(ninth - pcs[0]) === 2) forms.push([pcs[0], pcs[1], pcs[2], ninth], [ninth, pcs[1], pcs[2], pcs[0]]); forms.push([pcs[0], pcs[1], pcs[2]], [pcs[1], pcs[2], pcs[0]], [pcs[2], pcs[0], pcs[1]]); } // without the seventh, for a tune that sits on the root
   const cands = [];
   for (const order of forms) for (const base of [center - 7, center - 5, center - 3, center]){
     const v = []; let last = base - 1;
@@ -347,7 +347,8 @@ function voiceLead(pcs, prev, center, ninth, lush){
   // no semitone or minor-ninth rubs inside the voicing, and no major seventh below middle C
   const rough = v => { let r = 0; for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++){ const d = Math.abs(v[j] - v[i]); if (d === 1 || d === 13) r += 100; else if (d === 11 && Math.min(v[i], v[j]) < 60) r += 4; } return r; };
   const nine = v => lush && ninth !== undefined && v.some(m => mod12(m) === ninth) && !v.some(m => mod12(m) === pcs[0]) ? -5 : 0; // the bass has the root, so the chord can trade it for the ninth
-  const cost = v => nine(v) + rough(v) + (prev ? v.reduce((a, m, i) => a + Math.abs(m - (prev[i] ?? prev[prev.length - 1])), 0) + Math.abs(v[0] - center) * .3 : Math.abs(v[0] - center));
+  const plain = v => lush && !v.some(m => mod12(m) === pcs[3]) ? 4 : 0;
+  const cost = v => nine(v) + rough(v) + clash(v) + plain(v) + (prev ? v.reduce((a, m, i) => a + Math.abs(m - (prev[i] ?? prev[prev.length - 1])), 0) + Math.abs(v[0] - center) * .3 : Math.abs(v[0] - center));
   return cands.sort((a, b) => cost(a) - cost(b))[0];
 }
 
@@ -355,8 +356,8 @@ function voiceLead(pcs, prev, center, ninth, lush){
 // every layer has its own orbit, so its echo and room are its own; the numbers are fader levels, set by measuring each layer alone
 const ORBIT = { drums:1, bass:2, chords:3, lead:4, texture:5 };
 const MIX = {
-  house:{ drums:0.59, bass:1.8, chords:0.64, lead:0.94, texture:1 },
-  techno:{ drums:0.53, bass:2.9, chords:0.5, lead:1.4, texture:1 },
+  house:{ drums:0.59, bass:1.8, chords:0.64, lead:1.1, texture:1 },
+  techno:{ drums:0.53, bass:2.9, chords:0.5, lead:1.8, texture:1 },
   lofi:{ drums:0.77, bass:0.67, chords:1.1, lead:0.69, texture:1.2 },
   ambient:{ drums:0.53, bass:0.8, chords:0.46, lead:1.3, texture:4.9 },
   synthwave:{ drums:0.98, bass:1.9, chords:0.6, lead:1.1, texture:1.7 },
@@ -514,7 +515,7 @@ function writeChords(ctx){
   const { style, e, chord, flats } = ctx;
   if (e <= 0) return null;
   const pcs = chord.iv.map(i => mod12(chord.root + i));
-  const v = voiceLead(pcs, ctx.prevVoicing, style === "dub" ? 62 : 57, mod12(ctx.key.tonic + MODES[ctx.key.mode][(chord.d + 1) % 7]), STYLES[style].sevenths);
+  const v = voiceLead(pcs, ctx.prevVoicing, style === "dub" ? 62 : 57, mod12(ctx.key.tonic + MODES[ctx.key.mode][(chord.d + 1) % 7]), STYLES[style].sevenths, ctx.lead);
   ctx.voicing = v;
   const c = "[" + v.map(m => nm(m, flats)).join(",") + "]";
   const r = (pat) => pat.split("").map(ch => ch === "x" ? c : ch === "_" ? "_" : "~").join(" ");
@@ -540,133 +541,135 @@ function writeChords(ctx){
   }
 }
 
-// ---------------------------------------------------------------- melody
-// A tune is a two-bar motif: a rhythm built from one-beat cells and a contour in scale degrees.
-// The station keeps two (A, the hook, and B, a contrasting line) so the hook comes back across
-// sections; the degrees are relative to the key, so the tune survives a key change.
-const CELLS = {
-  house:     { "x___":2, "x_x_":3, "..x_":2.5, "x__x":2, "x_..":.8, "x_xx":1, "____":1.8, "....":.4 },
-  techno:    { "x_x_":2.5, "..x_":3, "x_..":1.5, "x__x":2, "xxx_":1, "x___":1, "____":.8, "....":.6 },
-  lofi:      { "x___":2.5, "x__x":2.5, "..x_":2, "x_x_":2, "xxx_":.6, "____":2.5, "....":.6 },
-  ambient:   { "x___":2, "x_x_":.5, "..x_":.6, "____":5, "....":2 },
-  synthwave: { "x_x_":3, "x___":2, "x__x":1.5, "..x_":1.2, "x_xx":1, "____":2.5, "....":.4 },
-  dub:       { "x___":2, "..x_":2.5, "x__x":1.5, "x_x_":1, "____":2.5, "....":2 },
-  sleep:     { "x___":1, "____":6, "....":3 } };
-function tuneRhythm(style){ // 32 steps -> [{pos, dur}]
-  for (let tries = 0; tries < 50; tries++){
-    let s = "";
-    for (let b = 0; b < 8; b++){
-      const w = { ...CELLS[style] }, last = s.slice(-1);
-      if (b === 0 || b === 4 || last === "." || last === ""){ delete w["____"]; } // nothing to hold (bars are separate patterns, so no ties over the bar line)
-      if (b === 0){ for (const k of Object.keys(w)) if (k[0] !== "x" && k !== "..x_") delete w[k]; }
-      if (b === 7){ s += last === "." || !w["____"] ? "...." : chance(.7) ? "____" : "...."; continue; } // the motif ends on a long note or a breath
-      s += wpick(w);
-    }
-    const notes = [];
-    for (let i = 0; i < 32; i++) if (s[i] === "x"){ let d = 1; while (i + d < 32 && s[i + d] === "_" && (i + d) % 16) d++; notes.push({ pos:i, dur:d }); }
-    const min = style === "sleep" ? 2 : style === "ambient" ? 3 : 5, max = style === "sleep" ? 4 : style === "ambient" ? 6 : 12;
-    if (notes.length >= min && notes.length <= max && notes.some(n => n.pos >= 16) && notes.some(n => n.pos < 16)) return notes;
-  }
-  return [{ pos:0, dur:8 }, { pos:8, dur:8 }, { pos:16, dur:8 }, { pos:24, dur:8 }];
+// The station keeps two tunes (A, the hook, and B, a contrasting one). A tune is eight bars written over its own four-chord
+// loop: a four-bar question and a four-bar answer that starts the same way and ends at home. It is stored as scale degrees,
+// so it survives a key change, and it comes back note for note on the same chords.
+// "x" starts a note, "_" lengthens it. a: the motif's bar, b: a contrasting bar, c: the end of a phrase
+const RHYTHMS = {
+  house:     { a:["x__x__x_x___....","x_x_..x_x_x_____","..x_x__x__x_x___","x__x__x___x_x___","x__x____x_x_x___"], b:["x_x_x_x_x__x__x_","x__x__x_x_x_x_x_","x_x_x__x__x_x___"], c:["x___x___x_______","x__x__x_________","x_x_x___________"], up:["x_x_","..x_"] },
+  techno:    { a:["x__x__x_..x_..x_","x_..x__x__x_....","..x_..x_..x_x_x_","x_x___x___x_....","x__x__x__x__x_.."], b:["x__x__x_x_x_..x_","x_x_x__x__x_x_.."], c:["x__x__x_x_......","x_..x_x_x___...."], up:[] },
+  lofi:      { a:["x___x_x_x_______","..x_x_x_x__x____","x__xx___..x_x___","x_____x_x_x_....","x__x__x_x_______"], b:["x_x_x__xx___x_x_","..x_x_x_x___x_x_","x___x_x_x__xx___"], c:["x___x___________","x__xx___________","x_x_x___________"], up:["x_x_","..x_"] },
+  ambient:   { a:["x_______x_______","x___________x___","x_____x_x_______"], b:["x___x___x_______","x_______x___x___"], c:["x_______________"], up:["x___"] },
+  synthwave: { a:["x_____x_x___x___","x_______x_x_x___","x___x_x_x_______","x_____x_x_______"], b:["x___x___x_x_x_x_","x_x_x_x_x___x___","x_____x_x_x_x___"], c:["x_______________","x___x___________"], up:["x_x_"] },
+  dub:       { a:["x_x_x___x_......","..x_x_x_x_______","x___x_x_........","x__x__x_x___...."], b:["x_x_x_x_x___x___","..x_x_x___x_x___"], c:["x_____x_x_______","x___x_________.."], up:["x_x_"] },
+  sleep:     { a:["x_______x___x___","x_______x_______","x___x___x_______"], b:["x_______x_______","x___x___x___x___"], c:["x_______________"], up:["x___"] } };
+// How folk songs move, counted in 2,300 songs of the Essen collection: -10 log p of the next interval in scale steps (columns
+// -7..7) after the last one (rows -5..5), and of the next scale degree after the last one, relative to how common it is.
+const NEXT_STEP = [[81,81,81,70,59,40,23,19,18,15,20,31,28,23,59],[81,81,71,81,48,35,30,15,15,17,21,27,31,36,36],[90,79,79,54,50,26,20,16,17,21,17,38,34,42,47],[91,102,60,54,41,26,13,18,20,16,29,34,40,49,51],[77,75,55,47,40,23,9,18,17,29,34,42,48,51,55],[73,59,54,45,36,25,16,12,18,24,26,43,44,52,61],[59,55,51,39,34,23,14,19,12,23,37,52,56,67,70],[63,44,41,36,28,17,15,16,20,25,32,53,59,85,74],[53,49,37,39,22,20,15,13,21,27,49,53,69,78,84],[51,51,48,29,35,19,15,11,24,30,37,66,60,82,82],[47,27,33,38,33,15,14,14,28,35,56,74,74,85,85]];
+const NEXT_DEGREE = [[-2,-3,4,17,6,-3,-9],[-5,-2,-4,9,8,12,3],[5,-7,0,-3,0,12,22],[29,3,-8,-8,0,9,11],[3,13,0,-7,-3,-4,9],[0,12,13,10,-7,-4,-4],[-6,5,23,26,9,-10,-9]];
+const onsets = str => { const out = []; for (let i = 0; i < 16; i++) if (str[i] === "x"){ let d = 1; while (str[i + d] === "_") d++; out.push({ pos:i, dur:d }); } return out; };
+// each bar's rhythm, and the bar whose shape it repeats
+function tuneForm(style){
+  const R = RHYTHMS[style], a = pick(R.a), b = pick(R.b), b2 = pick(R.b), c = pick(R.c), up = R.up.length && chance(.6) ? pick(R.up) : null;
+  const end = up && /^_{4}$|^\.{4}$/.test(c.slice(12)) ? c.slice(0, 12) + up : c; // a pickup into the answer
+  const a2 = a.slice(0, 8) + pick(R.a).slice(8), q = style === "techno" ? [[a], [a, 0], [a, 0], [chance(.5) ? a2 : c, 0]] : pick([[[a], [a, 0], [b], [end]], [[a], [b], [a, 0], [end]], [[a], [a2, 0], [b], [end]]]);
+  const last = style === "techno" ? [[b], [c, 0]] : [[q[2][1] === 0 && chance(.5) ? b2 : q[2][0], q[2][1]], [c]];
+  return q.concat([[q[0][0], 0, true], [q[1][0], 1, true]], last).map(([str, like, same]) => ({ notes:onsets(str), like, same }));
 }
-function newTune(style){
-  const notes = tuneRhythm(style), shape = pick(["arch", "arch", "rise", "fall", "wave"]);
-  let rel = 0, prevIv = 0;
-  notes.forEach((n, i) => {
-    if (i > 0){
-      const t = i / (notes.length - 1);
-      const pull = shape === "arch" ? (t < .55 ? 1 : -1) : shape === "rise" ? (t < .8 ? 1 : -1) : shape === "fall" ? (t < .2 ? 1 : -1) : (i % 4 < 2 ? 1 : -1);
-      let iv;
-      if (Math.abs(prevIv) >= 2 && chance(.8)) iv = -Math.sign(prevIv);                   // a leap is recovered by a step the other way
-      else { const size = +wpick({ 0:.08, 1:.6, 2:.22, 3:.06, 4:.04 }); iv = (chance(.72) ? pull : -pull) * size; }
-      if (rel + iv < -4 || rel + iv > 5) iv = -iv; // turn back at the edge of the range rather than sticking to it
-      prevIv = iv; rel += iv;
+const toneOf = (chord, D) => { const x = mod7(D - chord.d); return x === 0 || x === 2 || x === 4 || (x === 6 && chord.iv.length > 3); };
+// Writes one tune: a beam search over scale degrees, with some noise so that no two are alike.
+function searchTune(style, chords, form, mode, old){
+  const calm = style === "ambient" || style === "sleep", riff = style === "techno", home = pick([7, 7, 9, 11]), top = riff ? 11 : 14, low = style === "sleep" ? 4 : 3;
+  const leapy = rnd() * .45, echo = rnd() * 1.7, index = {}; // this tune's character: how readily it leaps by a third or more, and repeats a note
+  const sour = chords.map(ch => [0, 1, 2, 3, 4, 5, 6].map(D => !toneOf(ch, D) && ch.iv.some(i => { const x = mod12(MODES[mode][D] - MODES[mode][ch.d] - i); return x === 1 || (x === 11 && style === "dub"); }))); // a semitone above a chord note; in dub the chords are above the tune
+  const seq = []; form.forEach((bar, b) => bar.notes.forEach((n, i) => { index[b * 16 + i] = seq.length; seq.push({ b, i, pos:n.pos, dur:n.dur, first:i === 0, end:i === bar.notes.length - 1 }); }));
+  const at = (path, b, i) => { const k = index[b * 16 + i]; return k === undefined || k >= path.length ? null : path[k]; };
+  let beam = [{ D:[], c:0, prev:0 }];
+  seq.forEach((n, k) => {
+    const bar = form[n.b], next = seq[k + 1], pickup = n.b % 4 === 3 && n.pos >= 12 && n.i > 0, ci = (n.b + (pickup || (n.pos >= 14 && !(next && next.b === n.b)) ? 1 : 0)) % 8, chord = chords[ci];
+    const strong = n.pos % 4 === 0 || n.dur >= 4, cadence = n.b % 4 === 3 && !pickup && (!next || next.b !== n.b || (next.pos >= 12 && next.dur <= 4 && n.dur >= 4)), answer = n.b >= 4;
+    // the line rises through the phrase and peaks in the third bar, higher in the answer
+    const lift = riff ? 0 : [0, 1, 3, 0][n.b % 4] + (n.b === 6 ? 1.5 : 0), out = [];
+    for (const p of beam){
+      const last = p.D.length ? p.D[p.D.length - 1] : null, same = bar.same ? at(p.D, bar.like, n.i) : null;
+      for (let D = low; D <= top; D++){
+        if (same !== null && D !== same) continue;
+        const iv = last === null ? 0 : D - last; if (Math.abs(iv) > 7) continue;
+        let c = 0; const tone = toneOf(chord, D), deg = mod7(D - chord.d);
+        if (last === null) c += Math.abs(D - home) * .7;
+        else c += (NEXT_STEP[clamp(p.prev, -5, 5) + 5][iv + 7] * .06 + NEXT_DEGREE[mod7(last)][mod7(D)] * .03) * (calm ? .7 : 1);
+        if (!tone) c += strong ? (deg === 1 && n.dur >= 4 && calm && chord.iv[1] === 4 ? 1 : 2.6) : iv && Math.abs(iv) <= 1 ? .1 : 1.2;
+        if (old) c += Math.min(4, Math.abs(D - old[k])) * 1.2;                     // stay close to the tune being refitted
+        if (sour[ci][mod7(D)]) c += strong ? 3 : n.dur >= 2 ? 1.2 : 0;
+        if (p.lean && !(iv === -1 || iv === 1)) c += 2.5;                         // a dissonance on the beat resolves by step
+        if (deg === 0 && chord.iv[3] === 11 && strong) c += .8;
+        c += Math.abs(D - home - lift) * (calm ? .1 : .16);
+        if (!iv && last !== null) c += p.rep ? 1.6 : riff ? 0 : .5 - echo;        // two strikes on one note, seldom three
+        if (Math.abs(iv) >= 2 && Math.abs(iv) <= 5 && !p.leap) c -= leapy;
+        if (bar.like !== undefined && !bar.same){                                  // repeat the shape of the earlier bar, usually at another height
+          const o = at(p.D, bar.like, n.i), o0 = at(p.D, bar.like, n.i - 1);
+          if (n.first){ if (o !== null) c += riff ? Math.abs(D - o) * 1.2 : D === o ? .5 : Math.abs(D - o) * .35; }
+          else if (o !== null && o0 !== null) c += Math.min(3, Math.abs(iv - (o - o0))) * (riff ? 1.6 : 1.3);
+        }
+        if (cadence){ const d = mod7(D);
+          c += tone ? 0 : 4; if (answer) c += d === 0 ? 0 : d === 2 ? 2.4 : d === 4 ? 2.8 : 3.6; else c += d === 0 ? 1.6 : d === 1 || d === 4 ? 0 : .6;
+          if (Math.abs(iv) > 2) c += 1; }
+        out.push({ D:p.D.concat(D), c:p.c + c - (same === null ? Math.log(-Math.log(rnd() * .998 + .001)) * -.6 : 0), prev:iv || p.prev, rep:!iv && last !== null, leap:Math.abs(iv) >= 3, lean:strong && !tone });
+      }
     }
-    n.rel = rel;
+    beam = out.sort((x, y) => x.c - y.c).slice(0, 28);
   });
-  return { notes, start: 7 + pick([0, 2, 2, 4, 4, -1]), cadAt: pick([8, 8, 12]) };
+  // choose among the finished lines: one clear high point in the third bar of a phrase, a motif with a leap in it, a singable range
+  const judge = p => { const D = p.D, hi = Math.max(...D), lo = Math.min(...D), peaks = seq.filter((n, k) => D[k] === hi); let s = p.c / seq.length * 6;
+    if (!riff){ s += peaks.some(n => n.b === 6 || n.b === 2) ? 0 : 3; s += Math.max(0, new Set(peaks.map(n => n.b)).size - 1) * .8; }
+    const span = hi - lo, want = riff ? [2, 5] : [5, 9]; s += Math.max(0, want[0] - span, span - want[1]) * 1.2;
+    const m = D.filter((_, k) => seq[k].b === 0), iv = m.slice(1).map((x, i) => Math.abs(x - m[i])); if (iv.length && !iv.some(x => x >= 2)) s += 1.5; if (new Set(m).size < Math.min(3, m.length)) s += 1;
+    return s; };
+  const best = beam.map(p => [judge(p), p]).sort((x, y) => x[0] - y[0])[0];
+  return { cost:best[0], bars:form.map((bar, b) => bar.notes.map((n, i) => ({ ...n, D:at(best[1].D, b, i) }))) };
+}
+function newTune(style, key, old){ // `old`: the same tune, refitted to another mode
+  const st = STYLES[style], loop = progression(key, st.harmony === 2), close = style !== "techno" && chance(.7) ? [...loop.slice(0, 3), 0] : loop; // the answer usually ends on the home chord
+  const chords = loop.concat(close).map(d => chordOn(key, d, st.sevenths));
+  let best = null;
+  for (let i = 0; i < (old ? 3 : 5); i++){ const form = old ? old.form : tuneForm(style), t = searchTune(style, chords, form, key.mode, old && old.bars.flat().map(n => n.D)); if (!best || t.cost < best.cost) best = { ...t, form }; }
+  return { ...best, loop, close, mode:key.mode };
 }
 let theme = null; // { style, A, B, age }
-// the tune for this phrase: groove and drop carry the hook, a lift the contrasting line, a breakdown the hook stripped back
-function tuneFor(ctx){
-  const { style, phrase:ph, section, e } = ctx;
-  if (!theme || theme.style !== style) theme = { style, A:newTune(style), B:newTune(style), age:0 };
-  if (ph.tune) return ph.tune;
-  if (ph.n === 0 && theme.age >= 10 && chance(.4)){ theme.A = theme.B; theme.B = newTune(style); theme.age = 0; } // the contrasting line becomes the new hook
-  const useB = section === "lift";
-  if (!useB) theme.age++;
-  // the hook comes back plain every other phrase; in between it is ornamented, restated a third higher, or answered by the other line
-  const variant = section === "breakdown" || e <= 1 ? "thin" : ph.n % 2 === 0 ? "plain" : wpick(e >= 3 ? { ornament:.45, high:.25, answer:.3 } : { ornament:.3, high:.3, answer:.4 });
-  return ph.tune = { M: useB ? theme.B : theme.A, other: useB ? theme.A : theme.B, variant };
+// The tune and the chords for a phrase: groove, drop and breakdown carry the hook, a lift the contrasting tune.
+function tuneFor(ph){
+  const { style, section, key, n, e } = ph;
+  if (!theme || theme.style !== style) theme = { style, A:newTune(style, key), B:null, age:0 };
+  else if (n === 0 && theme.B && theme.age >= 12 && section !== "build" && section !== "drop" && chance(.5)) theme = { style, A:theme.B, B:null, age:0 }; // the contrasting tune becomes the new hook
+  const which = section === "lift" ? "B" : "A", kept = theme[which]; if (section !== "build") theme.age++;
+  const M = !kept ? theme[which] = newTune(style, key) : kept.mode !== key.mode ? theme[which] = newTune(style, key, kept) : kept; // composed when first needed
+  ph.half = n % 2;  // question, answer
+  // first time round the tune is plain; later rounds add passing notes or a second voice, and a long groove rests its hook for eight bars
+  const round = n >> 1; ph.variant = section === "breakdown" || e <= 1 || round % 3 === 2 ? "thin" : round === 0 ? "plain" : e >= 4 && chance(.6) ? "duet" : chance(.7) ? "ornament" : "plain";
+  return ph.tune = M;
 }
-function thinned(notes){ // keep the notes on the half-bar (or failing that, the beat), each held to the next
+function thinned(notes){ // keep the notes on the half-bar (or failing that, the beat), each lasting until the next
   let keep = notes.filter(n => n.pos % 8 === 0);
   if (!keep.length) keep = notes.filter(n => n.pos % 4 === 0);
   if (!keep.length) keep = notes.slice(0, 1);
   return keep.map((n, i) => ({ ...n, dur: Math.min(keep[i + 1] ? keep[i + 1].pos : 16, 16) - n.pos }));
 }
-function writeLead(ctx){
-  const { style, e, chord, key, flats, phrase:ph, barInPhrase } = ctx;
-  if (ctx.section === "intro" && e <= 1 && style !== "ambient" && style !== "sleep") return null;
-  if (ctx.section === "build" && style !== "ambient") return writeArp(ctx);
+// The notes of this bar's lead, planned before the chords so that the voicing can stay clear of them.
+function planLead(ctx){
+  const { style, e, key, phrase:ph, barInPhrase } = ctx;
+  if (ctx.section === "build" && style !== "ambient") return arpNotes(ctx).map(midi => ({ pos:0, dur:4, midi }));
+  if (!ph.tune || ctx.section === "build" || (ctx.section === "intro" && e <= 1 && style !== "ambient" && style !== "sleep")) return null;
   const sc = MODES[key.mode], lo = 60 + (key.tonic > 5 ? key.tonic - 12 : key.tonic) - (style === "dub" ? 12 : 0); // above the chord voicings; dub stays under its high skank
   const pitch = D => lo + sc[mod7(D)] + 12 * Math.floor(D / 7);
-  const isTone = D => [0, 2, 4].concat(chord.iv.length > 3 ? [6] : []).includes(mod7(D - chord.d));
-  const rubs = D => (ctx.voicing || []).some(v => [1, 13, 25].includes(Math.abs(pitch(D) - v)));
-  const tune = tuneFor(ctx), variant = tune.variant, M = variant === "answer" && barInPhrase >= 2 ? tune.other : tune.M;
-  const half = barInPhrase % 2;
-  // transpose the bar's slice of the tune (diatonically) to where it fits the chord best: few non-chord tones on
-  // the beat, no rubs; the first bar of each half stays near the tune's home degree, the second near where the first put it
-  let notes = M.notes.filter(n => (n.pos >> 4) === half).map(n => ({ pos:n.pos & 15, dur:n.dur, rel:n.rel }));
-  const home = !half ? M.start - M.notes[0].rel + (variant === "high" ? (M.start > 9 ? -2 : 2) : 0) : ph.anchor;
-  let bestA = home, bestS = 1e9;
-  const reach = variant === "high" && !half ? 1 : 3;
-  for (let d = -reach; d <= reach; d++){ const a = home + d; let sc = Math.abs(d) * (half ? 1.5 : .8);
-    for (const n of notes){ const D = a + n.rel, strong = n.pos % 4 === 0 || n.dur >= 3;
-      if (strong && !isTone(D)) sc += n.pos % 8 === 0 ? 3 : 2; if ((strong || n.dur >= 2) && rubs(D)) sc += 4; if (D < 3 || D > 15) sc += 5; }
-    if (sc < bestS){ bestS = sc; bestA = a; } }
-  ph.anchor = bestA; notes.forEach(n => n.D = bestA + n.rel);
-  if (variant === "thin") notes = thinned(notes);
-  if (variant === "ornament"){ // a passing or neighbour note leading into the next note, where there is room
-    const out = [];
-    notes.forEach((n, i) => { const nx = notes[i + 1];
-      if (nx && nx.pos - n.pos >= 4 && n.dur >= 2){ const gap = nx.D - n.D, at = nx.pos - 2;
-        out.push({ ...n, dur:Math.min(n.dur, at - n.pos) }, { pos:at, dur:2, D:nx.D - (gap ? Math.sign(gap) : -1), orn:true }); return; }
-      out.push(n); });
-    notes = out;
-  }
-  // fit to the bar's chord: notes on the beat, held notes and notes reached by a leap are chord tones; nothing held rubs the voicing
-  let prev = barInPhrase ? ph.lastD ?? null : null;
-  for (const n of notes){
-    n.D = clamp(n.D, 3, 15);
-    const strong = n.pos % 4 === 0 || n.dur >= 3, leapIn = prev !== null && Math.abs(n.D - prev) >= 2;
-    if ((strong || leapIn) && !n.orn && !isTone(n.D)){
-      const up = n.D + 1, dn = n.D - 1, ok = x => isTone(x) && !rubs(x);
-      const dir = prev === null ? 0 : Math.sign(n.D - prev), pref = dir > 0 ? up : dir < 0 ? dn : (chance(.5) ? up : dn); // keep the line moving the way the tune goes
-      n.D = ok(pref) && pref !== prev ? pref : ok(up) && up !== prev ? up : ok(dn) && dn !== prev ? dn : ok(pref) ? pref : isTone(up) ? up : dn;
-    }
-    if ((strong || n.dur >= 2) && rubs(n.D)){
-      for (const d of [1, -1, 2, -2, 3, -3]) if ((isTone(n.D + d) || (!strong && !n.orn)) && !rubs(n.D + d)){ n.D += d; break; }
-    }
-    prev = n.D;
-  }
-  if (barInPhrase === 3){ // cadence: the phrase comes to rest on a held chord tone, the root when it is near
-    const at = notes.some(n => n.pos < M.cadAt) ? M.cadAt : 12;
-    notes = notes.filter(n => n.pos < at);
-    const from = notes.length ? notes[notes.length - 1].D : ph.lastD ?? M.start;
-    let best = null, bs = 99;
-    for (let D = from - 3; D <= from + 3; D++){ if (!isTone(D) || rubs(D)) continue;
-      const s = Math.abs(D - from) + (mod7(D - chord.d) === 0 ? 0 : mod7(D - chord.d) === 2 ? .6 : 1.2) + (D === from ? .9 : 0);
-      if (s < bs){ bs = s; best = D; } }
-    if (best !== null){ const l = notes[notes.length - 1];
-      if (l && l.D === best) l.dur = 16 - l.pos; // already there: hold it rather than strike it again
-      else { if (l) l.dur = Math.min(l.dur, at - l.pos); notes.push({ pos:at, dur:16 - at, D:best }); } }
-  }
-  if (!notes.length) return null;
-  ph.lastD = notes[notes.length - 1].D;
+  let notes = ph.tune.bars[ph.half * 4 + barInPhrase].map(n => ({ ...n }));
+  if (ph.variant === "thin") notes = thinned(notes);
+  if (ph.variant === "ornament"){ const out = []; // fill a leap of a third with the note between, or lean into a repeated note from below
+    const sour = D => ctx.chord.iv.some(i => mod12(pitch(D) - ctx.chord.root - i) === 1);
+    notes.forEach((n, i) => { const nx = notes[i + 1], gap = nx ? nx.D - n.D : 9;
+      if (nx && !sour(gap ? n.D + gap / 2 : n.D - 1) && n.dur >= 4 && nx.pos - n.pos >= 4 && Math.abs(gap) <= 2 && Math.abs(gap) !== 1){ out.push({ ...n, dur:nx.pos - 2 - n.pos }, { pos:nx.pos - 2, dur:2, D:gap ? n.D + gap / 2 : n.D - 1 }); return; }
+      out.push(n); }); notes = out; }
+  const D = ph.tune.bars.flat().map(n => n.D), hi = Math.max(...D), low = Math.min(...D);
+  notes.forEach(n => { n.midi = pitch(n.D); n.vel = .74 + .2 * (n.D - low) / Math.max(1, hi - low) + (n.pos % 8 === 0 ? .06 : n.pos % 4 === 0 ? .03 : 0); // louder toward the high point
+    if (ph.variant === "duet" && (n.dur >= 3 || n.pos % 4 === 0)) for (const d of [2, 3, 4, 5]) if (toneOf(ctx.chord, n.D - d)){ n.low = pitch(n.D - d); break; } });
+  return notes;
+}
+function writeLead(ctx){
+  const { style, flats } = ctx;
+  if (ctx.section === "build" && style !== "ambient") return writeArp(ctx);
+  const notes = ctx.lead; if (!notes || !notes.length) return null;
   const toks = Array(16).fill("~");
-  for (const n of notes){ toks[n.pos] = nm(pitch(n.D), flats); for (let k = n.pos + 1; k < Math.min(16, n.pos + n.dur); k++) toks[k] = "_"; }
-  const k = kitFor(ctx).lead, feel = ".velocity(rand.range(.76,1))", wet = `.delay(.32).delayfeedback(.42)`;
+  const vel = Array(16).fill("~"); for (const n of notes){ toks[n.pos] = n.low ? `[${nm(n.midi, flats)},${nm(n.low, flats)}]` : nm(n.midi, flats); vel[n.pos] = n.vel.toFixed(2).slice(1); for (let k = n.pos + 1; k < Math.min(16, n.pos + n.dur); k++) toks[k] = vel[k] = "_"; }
+  const k = kitFor(ctx).lead, feel = `.velocity("${vel.join(" ")}")`, wet = `.delay(.32).delayfeedback(.42)`;
   const bell = g => `s("fm_tree")${feel}.gain(${g})`, bars = g => `s("fm_vibes")${feel}.gain(${g})`; // every choice below was measured and set to one loudness
   const snd = { house:from([`${bell(.43)}${wet}.room(.25)`, `${bars(.38)}${wet}.room(.22)`, `s("piano").clip(1.5).release(.25).hpf(200)${feel}.gain(.77)${wet}.room(.25)`], k),
     techno:from([`${bell(.19)}.lpf(3800).delay(.45).delayfeedback(.6).room(.3)`, `s("sawtooth").ftype("ladder").lpf(sine.range(300,900).slow(16)).lpq(4).lpenv(1.8).lpdecay(.12).decay(.18).sustain(.15).release(.05)${feel}.gain(.48).delay(.42).delayfeedback(.55).room(.2)`], k),
@@ -677,9 +680,10 @@ function writeLead(ctx){
     sleep:from([`${bell(.8)}.lpf(1700).attack(.02).room(.7).delay(.3).delayfeedback(.45)`, `s("piano").lpf(1500).attack(.01).release(2.5).gain(1.2).room(.7).delay(.25).delayfeedback(.4)`], k) }[style];
   return `note("${toks.join(" ")}").${snd}`;
 }
+function arpNotes(ctx){ const base = placeNear(ctx.chord.root, 60); return ctx.chord.iv.slice(0, 3).concat(12).map(i => base + i); }
 function writeArp(ctx){
   const { chord, flats, barInPhrase, style } = ctx;
-  const base = placeNear(chord.root, 60), notes = chord.iv.slice(0, 3).map(i => nm(base + i, flats)).concat([nm(base + 12, flats)]);
+  const notes = arpNotes(ctx).map(m => nm(m, flats));
   const cut = 500 + barInPhrase * 450;
   const snd = style === "lofi" ? `s("fm_ep").clip(1.5).release(.1).lpf(${cut + 900}).gain(.5)` : style === "dub" ? `s("fm_organ").clip(1).lpf(${cut + 500}).gain(.4)` : `s("supersaw").unison(3).detune(.1).spread(.8).ftype("24db").lpf(${cut}).lpenv(1.6).lpdecay(.1).decay(.13).sustain(.1).release(.04).gain(.45)`;
   return `note("[${notes.join(" ")}]*4").${snd}.velocity("[1 .6 .8 .6]*4").delay(.28).delayfeedback(.4).room(.2)`;
@@ -759,10 +763,9 @@ function planPhrase(start, continuing){
   if (cue === "modulate" || !station.key){ station.key = station.key ? modulate(station.key) : newKey(station.mood); writeURL(); }
   const e = clamp(SECTIONS[section] + station.energy, 1, station.style === "sleep" ? 2 : 4);
   const same = prev && prev.section === section;
-  const reuse = prev && prev.progKey === keyLabel(station.key) && chance(same ? .85 : .35);
-  const prog = reuse ? prev.prog : progression(station.key, section === "build", STYLES[station.style].harmony === 2);
-  const ph = { start, section, left, e, prog, progKey:keyLabel(station.key), key:station.key, style:station.style,
-    n: same ? prev.n + 1 : 0 };
+  const ph = { start, section, left, e, key:station.key, style:station.style, n: same ? prev.n + 1 : 0 };
+  const M = tuneFor(ph); ph.prog = ph.half ? M.close : M.loop; // the chords come with the tune
+  if (section === "build") ph.prog = cadence(ph.key, M.loop, STYLES[ph.style].harmony === 2);
   lastPhrase = ph; phrases.push(ph); if (phrases.length > 40) phrases.shift();
   return ph;
 }
@@ -772,16 +775,15 @@ function modulate(k){
 }
 function writePhrase(ph){
   const st = STYLES[ph.style], out = [];
-  const harmonic = st.harmony; // bars per chord
   for (let i = 0; i < 4; i++){
     const b = ph.start + i;
-    const ci = Math.floor(i / harmonic) % ph.prog.length, ni = Math.floor((i + 1) / harmonic) % ph.prog.length;
-    const chord = chordOn(ph.key, ph.prog[harmonic === 2 ? ci * 2 % 4 : ci], st.sevenths);
-    const next = chordOn(ph.key, ph.prog[harmonic === 2 ? ni * 2 % 4 : ni], st.sevenths);
+    const chord = chordOn(ph.key, ph.prog[i], st.sevenths);
+    const next = chordOn(ph.key, ph.prog[(i + 1) % 4], st.sevenths);
     const upcoming = i === 3 ? peekNextEnergy(ph) : ph.e;
     const fill = i === 3 && upcoming > ph.e ? (ph.style === "techno" || ph.style === "house" ? "roll" : "toms") : (i === 3 && chance(.2) && ph.e >= 2 ? "toms" : null);
     const ctx = { style:ph.style, e:ph.e, section:ph.section, chord, next, key:ph.key, flats:ph.key.flats, bank:st.bank, barInPhrase:i, phrase:ph, fill,
       first: i === 0 && ph.n === 0 && (ph.section === "drop" || ph.section === "lift"), prevVoicing };
+    ctx.lead = planLead(ctx);
     const parts = { drums:writeDrums(ctx), bass:writeBass(ctx), chords:writeChords(ctx), lead:writeLead(ctx), texture:writeTexture(ctx) };
     for (const L of LAYERS) parts[L] = desk(ctx, L, parts[L]);
     prevVoicing = ctx.voicing || prevVoicing;
@@ -1062,7 +1064,7 @@ function frame(){ drawDial(); drawMeter(); drawScore(); requestAnimationFrame(fr
 paintControls(); requestAnimationFrame(frame);
 { const st = STYLES[station.style]; $("l-station").textContent = st.freq.toFixed(1) + " " + st.name; $("l-bpm").textContent = station.bpm + " BPM";
   $("l-key").textContent = station.key ? keyLabel(station.key) : "–"; }
-window.__fm = { MIX, preload, sleep:{ set end(v){ sleepEnd = v; }, get end(){ return sleepEnd; }, get fade(){ return fade; } }, station, bars, get phrases(){ return phrases; }, compile, chordOn, progression, voiceLead, writePhrase, planPhrase, STYLES, newKey, get repl(){ return repl; } };
+window.__fm = { newTune, get theme(){ return theme; }, MIX, preload, sleep:{ set end(v){ sleepEnd = v; }, get end(){ return sleepEnd; }, get fade(){ return fade; } }, station, bars, get phrases(){ return phrases; }, compile, chordOn, progression, voiceLead, writePhrase, planPhrase, STYLES, newKey, get repl(){ return repl; } };
 })();
 </script>
 </body>
