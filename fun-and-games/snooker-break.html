@@ -1,997 +1,176 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Snooker Break Simulator — Traditional vs Murphy's Third-Red</title>
-<style>
-  :root {
-    --bg: #1a1d20;
-    --panel: #25282c;
-    --text: #e8e8e8;
-    --muted: #888;
-    --accent: #ffb000;
-    --cloth: #0a6633;
-    --cushion: #5a3a1a;
-    --line: #d8d8c0;
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-    background: var(--bg);
-    color: var(--text);
-    padding: 16px;
-  }
-  header { margin-bottom: 12px; }
-  h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
-  header p { margin: 0; color: var(--muted); font-size: 13px; }
-  main {
-    display: grid;
-    grid-template-columns: 1fr 320px;
-    gap: 16px;
-    align-items: start;
-  }
-  @media (max-width: 1100px) {
-    main { grid-template-columns: 1fr; }
-  }
-  #table-wrap {
-    background: var(--panel);
-    padding: 12px;
-    border-radius: 8px;
-  }
-  canvas#table {
-    display: block;
-    width: 100%;
-    height: auto;
-    border-radius: 4px;
-    cursor: crosshair;
-  }
-  #controls {
-    background: var(--panel);
-    padding: 16px;
-    border-radius: 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-  .group {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .group h2 {
-    margin: 0;
-    font-size: 12px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--muted);
-  }
-  button {
-    background: #34373c;
-    color: var(--text);
-    border: 1px solid #44474c;
-    padding: 8px 12px;
-    border-radius: 4px;
-    cursor: pointer;
-    font: inherit;
-    transition: background 0.1s;
-  }
-  button:hover { background: #404348; }
-  button:active { background: #2a2d32; }
-  button.primary {
-    background: var(--accent);
-    color: #1a1d20;
-    border-color: var(--accent);
-    font-weight: 600;
-  }
-  button.primary:hover { background: #ffc030; }
-  button.preset {
-    text-align: left;
-    line-height: 1.2;
-  }
-  button.preset .label { font-weight: 600; display: block; }
-  button.preset .desc {
-    font-size: 11px;
-    color: var(--muted);
-    display: block;
-    margin-top: 2px;
-  }
-  .row {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-  }
-  .row label {
-    flex: 0 0 auto;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .row input[type=range] {
-    flex: 1;
-  }
-  .row .val {
-    flex: 0 0 50px;
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-  }
-  .spin-pad {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-  }
-  canvas#spinPad {
-    background: #0a0a0a;
-    border-radius: 50%;
-    cursor: crosshair;
-    flex: 0 0 auto;
-  }
-  .spin-readout {
-    font-size: 12px;
-    color: var(--muted);
-    line-height: 1.5;
-    font-variant-numeric: tabular-nums;
-  }
-  .spin-readout strong { color: var(--text); }
-  #info {
-    font-size: 11px;
-    color: var(--muted);
-    border-top: 1px solid #34373c;
-    padding-top: 12px;
-    line-height: 1.5;
-  }
-  .keyhint {
-    display: inline-block;
-    background: #34373c;
-    border: 1px solid #44474c;
-    border-radius: 3px;
-    padding: 1px 5px;
-    font-family: monospace;
-    font-size: 11px;
-  }
-  .toggle-group {
-    display: flex;
-    background: #1a1d20;
-    border-radius: 4px;
-    padding: 2px;
-  }
-  .toggle-group button {
-    flex: 1;
-    background: transparent;
-    border: none;
-    padding: 6px 8px;
-    font-size: 12px;
-  }
-  .toggle-group button.active {
-    background: #44474c;
-  }
-</style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Snooker Break Simulator: the end red or Murphy's third red?</title>
+<meta name="description" content="Play the two ways to break off in snooker thousands of times, with ball, cloth and cushion physics measured on real tables, and see what each one leaves the opponent.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="austegard.com">
+<meta property="og:title" content="Snooker Break Simulator">
+<meta property="og:description" content="The traditional break against Shaun Murphy's third-red break, played thousands of times on your GPU with measured physics.">
+<meta property="og:url" content="https://austegard.com/fun-and-games/snooker-break.html">
 <meta property="og:image" content="https://austegard.com/images/og/fun-and-games-snooker-break.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A snooker table seen from the baulk end just after the break, with the paths of the white and the reds drawn on the cloth">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#080a10">
+<script src="https://austegard.com/web-utilities/agent-log.js"></script>
+<script src="/experiments/gpu-bridge/web/relay.js"></script>
+<script>
+const BUILD = window.BUILD = "202612220200";   // keep equal to snooker-break/build.json
+window.relay = (window.Relay || { start() { return this; }, log() {}, warn() {}, error() {} }).start({ page: "snooker-break", build: BUILD });
+// A phone can keep a cached copy after a deploy: build.json is fetched past every cache.
+fetch("snooker-break/build.json", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(b => {
+  if (!b || b.build === BUILD) return;
+  window.relay.warn("stale page", { running: BUILD, current: b.build });
+  if (!sessionStorage.getItem("snooker-reloaded")) { sessionStorage.setItem("snooker-reloaded", "1"); location.reload(); }
+}).catch(() => {});
+</script>
+<style>
+  :root { color-scheme: dark; --bg: #080a10; --panel: #10131b; --raise: #191d27; --line: #2b303d; --ink: #f3eddf; --dim: #aaa796; --brass: #e2b04a; --brass-ink: #1c1405;
+    --serif: ui-serif, "Iowan Old Style", Palatino, Georgia, serif; --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); accent-color: var(--brass); }
+  body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 420px); height: 100dvh; overflow: hidden; }
+  #stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+  #table { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; outline: none; }
+  #table.aim { cursor: crosshair; } #table:active { cursor: grabbing; }
+  #hud { position: absolute; left: 0; right: 0; bottom: max(70px, calc(56px + env(safe-area-inset-bottom))); text-align: center; pointer-events: none; text-shadow: 0 1px 8px #000, 0 0 2px #000; font-size: 14px; padding: 0 16px; font-variant-numeric: tabular-nums; }
+  #hud b { font-weight: 650; }
+  .tag { position: absolute; left: 0; top: 0; pointer-events: none; font: 650 13px/1 var(--sans); padding: 5px 8px; border-radius: 6px; background: rgb(8 10 16 / 0.82); color: var(--ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .views { position: absolute; left: 50%; translate: -50% 0; bottom: max(14px, env(safe-area-inset-bottom)); display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: rgb(12 15 22 / 0.78); border: 1px solid rgb(243 237 223 / 0.14); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); max-width: calc(100% - 16px); }
+  .views button { border: 0; background: none; padding: 6px 11px; min-height: 36px; border-radius: 8px; font-size: 13.5px; white-space: nowrap; }
+  .views button[aria-pressed=true] { background: rgb(243 237 223 / 0.16); }
+  .views button:disabled { opacity: 0.4; }
+  aside { min-height: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--panel); border-left: 1px solid var(--line); padding: 20px 20px 32px; }
+  h1 { margin: 0; font: 600 25px/1.15 var(--serif); letter-spacing: 0.005em; text-wrap: balance; }
+  h2 { margin: 26px 0 8px; font: 600 17px/1.25 var(--serif); }
+  p { margin: 8px 0; text-wrap: pretty; } .dim, small { color: var(--dim); } small { font-size: 13px; line-height: 1.45; display: block; }
+  a { color: var(--brass); }
+  button, select { font: inherit; color: var(--ink); background: var(--raise); border: 1px solid var(--line); border-radius: 9px; padding: 8px 14px; min-height: 42px; cursor: pointer; }
+  button:hover:not(:disabled) { background: #232836; } button:disabled { cursor: default; opacity: 0.55; }
+  .views button:hover:not(:disabled) { background: rgb(243 237 223 / 0.10); }
+  button.go { background: var(--brass); border-color: transparent; color: var(--brass-ink); font-weight: 650; } button.go:hover:not(:disabled) { background: #f0c365; }
+  :focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+  fieldset { border: 0; padding: 0; margin: 14px 0 10px; display: grid; gap: 6px; }
+  legend { padding: 0; margin-bottom: 6px; font: 600 17px/1.25 var(--serif); }
+  .pick { display: grid; grid-template-columns: 20px 1fr; gap: 2px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+  .pick input { margin: 4px 0 0; width: 16px; height: 16px; } .pick b { font-weight: 620; } .pick small { grid-column: 2; }
+  .pick:has(input:checked) { border-color: var(--brass); background: var(--raise); }
+  .row { display: flex; gap: 8px; margin: 12px 0 6px; } .row > button { flex: 1; }
+  #say { min-height: 1.5em; margin: 8px 0 0; } #say b { font-weight: 650; }
+  progress { width: 100%; height: 4px; display: block; appearance: none; border: 0; border-radius: 2px; background: var(--line); overflow: hidden; visibility: hidden; } progress.on { visibility: visible; }
+  progress::-webkit-progress-bar { background: var(--line); } progress::-webkit-progress-value { background: var(--brass); } progress::-moz-progress-bar { background: var(--brass); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; } caption { text-align: left; padding-bottom: 6px; }
+  th, td { padding: 7px 0 7px 8px; text-align: right; border-top: 1px solid var(--line); vertical-align: top; } th:first-child, td:first-child { text-align: left; padding-left: 0; } thead th { border-top: 0; font-weight: 500; color: var(--dim); font-size: 12.5px; line-height: 1.3; vertical-align: bottom; } tbody th { font-weight: 550; } tbody small { font-weight: 400; font-size: 12px; }
+  .slide { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; margin: 10px 0; font-size: 14px; } .slide output { color: var(--dim); font-variant-numeric: tabular-nums; } .slide input { grid-column: 1 / -1; width: 100%; height: 28px; margin: 0; }
+  .opt { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 8px 0; font-size: 14px; } .opt select { padding: 5px 8px; min-height: 38px; max-width: 58%; } .opt input { width: 18px; height: 18px; }
+  .tip { position: relative; } #map { width: 100%; aspect-ratio: 48 / 30; display: block; border-radius: 6px; background: var(--raise); cursor: crosshair; image-rendering: pixelated; }
+  .plot { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; } .plot .y { display: flex; flex-direction: column; justify-content: space-between; text-align: right; } .plot .x { grid-column: 2; display: flex; justify-content: space-between; } .plot .cap { grid-column: 2; text-align: center; }
+  .cellmark { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px #000; pointer-events: none; }
+  .bubble { position: absolute; pointer-events: none; background: #05070b; border: 1px solid var(--line); color: var(--ink); border-radius: 7px; padding: 6px 9px; font-size: 12.5px; line-height: 1.35; white-space: nowrap; z-index: 2; }
+  .key { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); margin: 8px 0; } .key i { flex: 1; height: 8px; border-radius: 4px; }
+  .plain { border: 0; margin: 4px 0 0; padding: 0; } .plain summary { font: 13px/1.5 var(--sans); color: var(--dim); } #curve svg { display: block; width: 100%; height: auto; overflow: visible; font: 12px var(--sans); font-variant-numeric: tabular-nums; }
+  details { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 12px; } details + details { margin-top: 12px; } summary { cursor: pointer; font: 600 17px/1.25 var(--serif); }
+  details li { margin: 6px 0; } details ul { padding-left: 18px; margin: 8px 0; }
+  h3 { margin: 16px 0 2px; font: 600 14px/1.3 var(--sans); } #about-text { font-size: 14px; } #intro b { color: var(--ink); font-weight: 600; }
+  #full { position: absolute; right: max(12px, env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); width: 42px; padding: 0; background: rgb(12 15 22 / 0.78); border-color: rgb(243 237 223 / 0.14); display: grid; place-items: center; }
+  body.full { grid-template-columns: 1fr; } body.full aside { display: none; }
+  #still { position: absolute; inset: 0; width: 100%; height: 100%; }
+  @media (max-width: 860px) {
+    body { grid-template-columns: 1fr; grid-template-rows: 56dvh minmax(0, 1fr); } body.full { grid-template-rows: 1fr; }
+    aside { border-left: 0; border-top: 1px solid var(--line); padding: 14px 16px calc(28px + env(safe-area-inset-bottom)); } h1 { font-size: 21px; }
+    .views button { padding: 6px 9px; font-size: 13px; }
+  }
+  @media (max-width: 960px) and (max-height: 480px) and (orientation: landscape) { body { grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); grid-template-rows: 1fr; } body.full { grid-template-columns: 1fr; } }
+  #ladder-plot svg { display: block; width: 100%; max-width: 460px; margin-top: 8px; font: 12px var(--sans, system-ui, sans-serif); }
+  .rung { cursor: pointer; } .rung:hover .hit, .rung:focus-visible .hit { fill: #232836; } .rung:focus { outline: none; } .rung:focus-visible .hit { stroke: var(--brass); }
+</style>
 </head>
 <body>
-<header>
-  <h1>Snooker Break Simulator</h1>
-  <p>Traditional rearmost-red break (Frank Callan, ~100 years old) vs Shaun Murphy's third-red break (2026 World Championship final). Click table to aim, drag the spin pad to set tip offset, hit <span class="keyhint">space</span> to shoot.</p>
-</header>
-<main>
-  <div id="table-wrap">
-    <canvas id="table" width="1428" height="711"></canvas>
-  </div>
-  <div id="controls">
-    <div class="group">
-      <h2>Demo presets</h2>
-      <button class="preset" id="presetTraditional">
-        <span class="label">Traditional: rearmost red</span>
-        <span class="desc">Aim at the back-row corner on the cue's side. Glancing thin contact with the side of the rack — Frank Callan style safe break.</span>
-      </button>
-      <button class="preset" id="presetMurphy">
-        <span class="label">Murphy: third red</span>
-        <span class="desc">Aim at the third red along the cue-side line ("higher up the rack"). Deeper contact, more energy into the pack — Murphy's 2026 World final innovation.</span>
-      </button>
-    </div>
-
-    <div class="group">
-      <h2>Cue speed</h2>
-      <div class="row">
-        <input type="range" id="speed" min="1" max="9" step="0.1" value="5.5">
-        <span class="val"><span id="speedVal">5.5</span> m/s</span>
-      </div>
-    </div>
-
-    <div class="group">
-      <h2>Tip offset (spin)</h2>
-      <div class="spin-pad">
-        <canvas id="spinPad" width="120" height="120"></canvas>
-        <div class="spin-readout">
-          <div>Top/back: <strong id="spinTopVal">0.00</strong></div>
-          <div>Side: <strong id="spinSideVal">0.00</strong></div>
-          <div style="margin-top: 6px;">click/drag, max 0.7r</div>
-        </div>
-      </div>
-    </div>
-
-    <div class="group">
-      <h2>Action</h2>
-      <button class="primary" id="shoot">SHOOT</button>
-      <div class="row" style="gap: 6px;">
-        <button id="reset" style="flex:1">Reset rack</button>
-        <button id="clearTrails" style="flex:1">Clear trails</button>
-      </div>
-    </div>
-
-    <div class="group">
-      <h2>Display</h2>
-      <div class="toggle-group" id="trailsToggle">
-        <button data-val="off">No trails</button>
-        <button data-val="cue" class="active">Cue trail</button>
-        <button data-val="all">All trails</button>
-      </div>
-    </div>
-
-    <div id="info">
-      Click anywhere on the table to set aim point. Tip-offset pad: up = topspin (drives cue ball forward after impact), down = backspin (draws it back), left/right = sidespin (deflects rebound off cushions). Max realistic offset is about 0.7 ball radii — beyond that real cues miscue.
-    </div>
+<main id="stage">
+  <canvas id="table" tabindex="0" aria-label="Snooker table. Drag to look around; when you play your own break, drag the white or drag on the cloth to aim."></canvas>
+  <div id="hud" aria-hidden="true"></div>
+  <div id="tag" class="tag" hidden></div>
+  <button id="full" type="button" aria-label="Full screen" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 6.5V2h4.5M11.5 2H16v4.5M16 11.5V16h-4.5M6.5 16H2v-4.5"/></svg></button>
+  <div class="views" role="group" aria-label="Camera">
+    <button type="button" data-view="tv" aria-pressed="true">TV</button><button type="button" data-view="top" aria-pressed="false">Overhead</button><button type="button" data-view="white" aria-pressed="false">Breaker</button><button type="button" data-view="next" aria-pressed="false" disabled>Opponent</button>
   </div>
 </main>
-
-<script>
-'use strict';
-
-// ============================================================
-// CONSTANTS — physical units in mm and seconds
-// ============================================================
-const TABLE_W = 3569;       // playing surface long dimension (mm)
-const TABLE_H = 1778;       // playing surface short dimension (mm)
-const BALL_R = 26.25;       // ball radius (mm), snooker
-const BALL_M = 0.142;       // ball mass (kg)
-const G = 9810;             // gravity (mm/s²)
-
-// Cloth friction
-const MU_SLIDE = 0.20;      // sliding friction coefficient (Marlow/Mathavan)
-const MU_ROLL = 0.010;      // rolling friction coefficient
-// Sidespin around vertical axis decays via contact-patch torque (no slip in idealized model);
-// empirical decay constant fitted to roughly match observed sidespin lifetimes.
-const SIDE_SPIN_DECAY = 1.5; // 1/s
-
-// Ball-ball collision
-const COR_BB = 0.94;        // coefficient of restitution
-const MU_BB = 0.06;         // tangential friction at ball-ball contact (small)
-
-// Cushion
-const COR_CUSHION = 0.70;
-const CUSHION_SPIN_COUPLE = 0.30; // sidespin → tangential rebound velocity
-const CUSHION_SPIN_DECAY = 0.7;   // sidespin scaling on cushion bounce
-
-// Pockets
-const POCKET_R_CORNER = 50;
-const POCKET_R_MIDDLE = 55;
-
-// Spot positions (mm). Long axis x, short axis y.
-// Baulk end is x=0; top cushion is x=TABLE_W.
-const BAULK_X = 737;        // distance of baulk line from baulk cushion
-const D_RADIUS = 292;       // semicircle radius
-const SPOT = {
-  yellow: { x: BAULK_X, y: TABLE_H / 2 - D_RADIUS },
-  green:  { x: BAULK_X, y: TABLE_H / 2 + D_RADIUS },
-  brown:  { x: BAULK_X, y: TABLE_H / 2 },
-  blue:   { x: TABLE_W / 2, y: TABLE_H / 2 },
-  pink:   { x: (TABLE_W / 2 + TABLE_W) / 2, y: TABLE_H / 2 }, // midway blue↔top
-  black:  { x: TABLE_W - 324, y: TABLE_H / 2 },
-};
-
-const POCKETS = [
-  { x: 0, y: 0, r: POCKET_R_CORNER },
-  { x: TABLE_W, y: 0, r: POCKET_R_CORNER },
-  { x: 0, y: TABLE_H, r: POCKET_R_CORNER },
-  { x: TABLE_W, y: TABLE_H, r: POCKET_R_CORNER },
-  { x: TABLE_W / 2, y: 0, r: POCKET_R_MIDDLE },
-  { x: TABLE_W / 2, y: TABLE_H, r: POCKET_R_MIDDLE },
-];
-
-// Cue ball default break position: in the D, on the green-side (this is a common
-// pro position; gives a natural angle into the rack)
-const CUE_START = { x: BAULK_X, y: TABLE_H / 2 + 200 };
-
-// Simulation
-const DT = 0.0005;          // physics step (s) — 0.5ms; at 8m/s = 4mm/step << ball radius
-const STEPS_PER_FRAME = 32; // 32 * 0.5ms = 16ms = 60fps real-time
-const REST_THRESHOLD = 5;   // mm/s — speed below which we consider a ball stopped
-
-// Rendering
-const TRAIL_LEN = 200;
-
-// ============================================================
-// BALL
-// ============================================================
-class Ball {
-  constructor(x, y, color, label, isCue = false) {
-    this.x = x; this.y = y;
-    this.vx = 0; this.vy = 0;
-    // Roll axes: ω_x, ω_y. For pure rolling forward in +x, ω_y = vx/R.
-    this.wx = 0; this.wy = 0;
-    // Sidespin around vertical axis.
-    this.wz = 0;
-    this.color = color;
-    this.label = label;
-    this.isCue = isCue;
-    this.alive = true;
-    this.trail = [];
-  }
-  speed() { return Math.hypot(this.vx, this.vy); }
-  isMoving() {
-    return this.speed() > REST_THRESHOLD ||
-           Math.abs(this.wz) > 1.0 ||
-           Math.hypot(this.wx, this.wy) > 1.0;
-  }
-}
-
-// ============================================================
-// PHYSICS STEP
-// ============================================================
-function physicsStep(balls, dt) {
-  // 1. Cloth friction per ball
-  for (const b of balls) {
-    if (!b.alive) continue;
-
-    // Slip velocity at contact point (bottom of ball, r = (0,0,-R)):
-    // v_contact = v_center + ω × r = (vx − R·wy, vy + R·wx)
-    const slipX = b.vx - BALL_R * b.wy;
-    const slipY = b.vy + BALL_R * b.wx;
-    const slipMag = Math.hypot(slipX, slipY);
-
-    if (slipMag > 1.0) {
-      // Sliding: kinetic friction opposes slip direction.
-      const aMag = MU_SLIDE * G;
-      const dvx = -aMag * (slipX / slipMag) * dt;
-      const dvy = -aMag * (slipY / slipMag) * dt;
-      b.vx += dvx;
-      b.vy += dvy;
-      // Friction torque: τ = r × F where r = (0,0,-R)
-      //   τ_x =  R * F_y  →  Δw_x = (5/(2R)) * dvy  (since I = 2mR²/5)
-      //   τ_y = -R * F_x  →  Δw_y = -(5/(2R)) * dvx
-      b.wx += (5 / (2 * BALL_R)) * dvy;
-      b.wy -= (5 / (2 * BALL_R)) * dvx;
-    } else {
-      // Rolling: small rolling friction; lock spin to velocity
-      const v = b.speed();
-      if (v > 1.0) {
-        const dec = Math.min(MU_ROLL * G * dt, v);
-        b.vx -= (b.vx / v) * dec;
-        b.vy -= (b.vy / v) * dec;
-      } else {
-        b.vx = 0; b.vy = 0;
-      }
-      b.wx = -b.vy / BALL_R;
-      b.wy = b.vx / BALL_R;
-    }
-
-    // Sidespin contact-patch decay
-    b.wz *= Math.exp(-SIDE_SPIN_DECAY * dt);
-  }
-
-  // 2. Position update
-  for (const b of balls) {
-    if (!b.alive) continue;
-    b.x += b.vx * dt;
-    b.y += b.vy * dt;
-  }
-
-  // 3. Ball-ball collisions (pairwise; one resolution per step is fine at dt=0.5ms)
-  for (let i = 0; i < balls.length; i++) {
-    if (!balls[i].alive) continue;
-    for (let j = i + 1; j < balls.length; j++) {
-      if (!balls[j].alive) continue;
-      collideBalls(balls[i], balls[j]);
-    }
-  }
-
-  // 4. Cushion collisions
-  for (const b of balls) {
-    if (!b.alive) continue;
-    if (inPocketJaw(b)) continue; // pockets are gaps in the cushion
-
-    if (b.x < BALL_R) {
-      b.x = BALL_R;
-      b.vx = -b.vx * COR_CUSHION;
-      b.vy += b.wz * BALL_R * CUSHION_SPIN_COUPLE;
-      b.wz *= CUSHION_SPIN_DECAY;
-    } else if (b.x > TABLE_W - BALL_R) {
-      b.x = TABLE_W - BALL_R;
-      b.vx = -b.vx * COR_CUSHION;
-      b.vy -= b.wz * BALL_R * CUSHION_SPIN_COUPLE;
-      b.wz *= CUSHION_SPIN_DECAY;
-    }
-    if (b.y < BALL_R) {
-      b.y = BALL_R;
-      b.vy = -b.vy * COR_CUSHION;
-      b.vx -= b.wz * BALL_R * CUSHION_SPIN_COUPLE;
-      b.wz *= CUSHION_SPIN_DECAY;
-    } else if (b.y > TABLE_H - BALL_R) {
-      b.y = TABLE_H - BALL_R;
-      b.vy = -b.vy * COR_CUSHION;
-      b.vx += b.wz * BALL_R * CUSHION_SPIN_COUPLE;
-      b.wz *= CUSHION_SPIN_DECAY;
-    }
-  }
-
-  // 5. Pocket capture
-  for (const b of balls) {
-    if (!b.alive) continue;
-    for (const p of POCKETS) {
-      if (Math.hypot(b.x - p.x, b.y - p.y) < p.r) {
-        b.alive = false;
-        b.vx = 0; b.vy = 0; b.wx = 0; b.wy = 0; b.wz = 0;
-        break;
-      }
-    }
-  }
-}
-
-function inPocketJaw(b) {
-  for (const p of POCKETS) {
-    if (Math.hypot(b.x - p.x, b.y - p.y) < p.r + BALL_R * 0.8) return true;
-  }
-  return false;
-}
-
-function collideBalls(a, b) {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const dist = Math.hypot(dx, dy);
-  if (dist >= 2 * BALL_R || dist < 1e-6) return;
-
-  // Normal
-  const nx = dx / dist, ny = dy / dist;
-
-  // Separate (split overlap evenly)
-  const overlap = 2 * BALL_R - dist;
-  a.x -= nx * overlap * 0.5;
-  a.y -= ny * overlap * 0.5;
-  b.x += nx * overlap * 0.5;
-  b.y += ny * overlap * 0.5;
-
-  // Relative velocity along normal
-  const rvx = b.vx - a.vx;
-  const rvy = b.vy - a.vy;
-  const v_n = rvx * nx + rvy * ny;
-  if (v_n > 0) return; // already separating
-
-  // Equal masses: J_n = -(1+e) * v_n / 2
-  const j_n = -(1 + COR_BB) * v_n * 0.5;
-  a.vx -= j_n * nx; a.vy -= j_n * ny;
-  b.vx += j_n * nx; b.vy += j_n * ny;
-
-  // Tangential: include sidespin contribution at contact point
-  // Tangent direction t = (-ny, nx)
-  const tx = -ny, ty = nx;
-  const v_t = rvx * tx + rvy * ty;
-  // Sidespin contributes tangential velocity at contact:
-  //   surface velocity of A at contact (along tangent) = wz_a * R   (rotating CCW)
-  //   surface velocity of B at contact (along tangent) = -wz_b * R
-  // Relative spin slip along tangent = -wz_a * R - wz_b * R = -(wz_a + wz_b) * R
-  const spinSlip = -(a.wz + b.wz) * BALL_R;
-  const totalSlip = v_t + spinSlip;
-  // Limited by Coulomb friction
-  const j_t_max = MU_BB * Math.abs(j_n);
-  let j_t = -totalSlip * 0.5;
-  j_t = Math.max(-j_t_max, Math.min(j_t_max, j_t));
-  a.vx -= j_t * tx; a.vy -= j_t * ty;
-  b.vx += j_t * tx; b.vy += j_t * ty;
-  // Spin transfer: torque on each ball from tangential impulse at contact
-  // For ball A: contact at +n*R relative to A's center; impulse on A is (-j_t * tx, -j_t * ty)
-  // τ_z = (n·R) × F  → simplified scalar: dω_z = (R * F_t)/I_z * 1
-  // For sphere I_z = 2mR²/5. Tangential impulse magnitude (-j_t) per unit mass.
-  const dwz = (5 * j_t) / (2 * BALL_R);
-  a.wz += dwz;
-  b.wz += dwz;
-}
-
-// ============================================================
-// RACK BUILDER
-// ============================================================
-function buildRack() {
-  const balls = [];
-  // 15 reds in pyramid; apex touches pink
-  const apexX = SPOT.pink.x + 2 * BALL_R + 0.5; // tiny gap
-  const apexY = SPOT.pink.y;
-  const rowDx = Math.sqrt(3) * BALL_R + 0.3;    // tiny gap between rows
-  const colDy = 2 * BALL_R + 0.3;
-  let id = 1;
-  for (let row = 0; row < 5; row++) {
-    for (let col = 0; col <= row; col++) {
-      const x = apexX + row * rowDx;
-      const y = apexY + (col - row * 0.5) * colDy;
-      balls.push(new Ball(x, y, '#c41e3a', 'R' + id++));
-    }
-  }
-  // Coloured balls on their spots
-  balls.push(new Ball(SPOT.yellow.x, SPOT.yellow.y, '#ffd700', 'Y'));
-  balls.push(new Ball(SPOT.green.x, SPOT.green.y, '#1e7e3a', 'G'));
-  balls.push(new Ball(SPOT.brown.x, SPOT.brown.y, '#8b4513', 'Br'));
-  balls.push(new Ball(SPOT.blue.x, SPOT.blue.y, '#1e6fd9', 'B'));
-  balls.push(new Ball(SPOT.pink.x, SPOT.pink.y, '#ff7eb6', 'P'));
-  balls.push(new Ball(SPOT.black.x, SPOT.black.y, '#1a1a1a', 'Bk'));
-  // Cue ball
-  const cue = new Ball(CUE_START.x, CUE_START.y, '#fafafa', 'CUE', true);
-  balls.push(cue);
-  return { balls, cue };
-}
-
-function rackBallByGridIndex(row, col) {
-  // index of red ball at (row, col within row)
-  // row=0 → apex (id=1); row=1 → 2 balls (id=2,3); etc.
-  let idx = 0;
-  for (let r = 0; r < row; r++) idx += (r + 1);
-  return idx + col;
-}
-
-// ============================================================
-// CUE STRIKE
-// ============================================================
-// Apply velocity + spin to the cue ball given direction and tip offset.
-//   dir: unit vector (dx, dy)
-//   speed: cue ball speed in mm/s
-//   tipOffsetSide: -1..+1 (side English; positive = right from cue's POV)
-//   tipOffsetTopBack: -1..+1 (vertical tip offset; positive = above center → topspin)
-function strikeCue(cue, dir, speed, tipOffsetSide, tipOffsetTopBack) {
-  cue.vx = dir.x * speed;
-  cue.vy = dir.y * speed;
-  // Vertical offset → roll-axis spin (topspin / backspin)
-  // Topspin means ω about axis perpendicular to motion (in horizontal plane), magnitude > rolling rate
-  // Pure rolling: |ω_perp| = speed / R. Topspin/backspin adds Δω_perp.
-  // Empirical: full top offset (~0.7r) gives ~2x rolling rate (overspin), full back ~0.5x.
-  const baseRoll = speed / BALL_R;
-  const deltaPerp = baseRoll * tipOffsetTopBack * 1.0;
-  const totalPerp = baseRoll + deltaPerp; // signed: + means topspin direction
-  // Decompose onto wx/wy: rolling axis is perpendicular to velocity in horizontal plane.
-  // For velocity (vx, vy), perpendicular (rolling axis) direction = (vy, -vx) / |v|... but we want
-  // ω such that pure rolling: ω_y = vx/R, ω_x = -vy/R.
-  // So ω_roll vector = (-vy/R, vx/R, 0); we scale magnitude by totalPerp/baseRoll.
-  const scale = baseRoll > 0.001 ? totalPerp / baseRoll : 0;
-  cue.wx = -dir.y * speed / BALL_R * scale;
-  cue.wy =  dir.x * speed / BALL_R * scale;
-  // Side offset → vertical-axis spin (ω_z)
-  // Empirical: full side offset gives ~150 rad/s at 7 m/s
-  // ω_z ≈ 0.6 * speed / R * tipOffsetSide
-  cue.wz = 0.6 * speed / BALL_R * tipOffsetSide;
-}
-
-// ============================================================
-// RENDERING
-// ============================================================
-const canvas = document.getElementById('table');
-const ctx = canvas.getContext('2d');
-// Fit the playing surface in the canvas, preserving aspect ratio.
-// SCALE is set by whichever dimension is tighter; the cloth is then drawn
-// at exactly SCALE * TABLE_W × SCALE * TABLE_H so corner pockets land at
-// the cloth corners — not at a canvas-padded box that may be wider.
-const RAIL_MARGIN_PX = 60;
-const SCALE = Math.min(
-  (canvas.width  - 2 * RAIL_MARGIN_PX) / TABLE_W,
-  (canvas.height - 2 * RAIL_MARGIN_PX) / TABLE_H,
-);
-const PLAY_W_PX = SCALE * TABLE_W;
-const PLAY_H_PX = SCALE * TABLE_H;
-const ORIGIN_X  = (canvas.width  - PLAY_W_PX) / 2;
-const ORIGIN_Y  = (canvas.height - PLAY_H_PX) / 2;
-const CUSHION_PX = 12;
-
-// Convert table mm → canvas px
-function tx(x) { return ORIGIN_X + x * SCALE; }
-function ty(y) { return ORIGIN_Y + y * SCALE; }
-
-let trailMode = 'cue'; // 'off' | 'cue' | 'all'
-
-function render(state) {
-  const w = canvas.width, h = canvas.height;
-  // Rails / outer
-  ctx.fillStyle = '#3a2a14';
-  ctx.fillRect(0, 0, w, h);
-  // Cushions: a strip framing the cloth at the actual play surface size
-  ctx.fillStyle = '#5a3a1a';
-  ctx.fillRect(ORIGIN_X - CUSHION_PX, ORIGIN_Y - CUSHION_PX,
-               PLAY_W_PX + 2 * CUSHION_PX, PLAY_H_PX + 2 * CUSHION_PX);
-  // Cloth
-  ctx.fillStyle = '#0a6633';
-  ctx.fillRect(ORIGIN_X, ORIGIN_Y, PLAY_W_PX, PLAY_H_PX);
-
-  // Baulk line
-  ctx.strokeStyle = 'rgba(220, 220, 200, 0.5)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(tx(BAULK_X), ty(0));
-  ctx.lineTo(tx(BAULK_X), ty(TABLE_H));
-  ctx.stroke();
-
-  // D
-  ctx.beginPath();
-  ctx.arc(tx(BAULK_X), ty(TABLE_H / 2), D_RADIUS * SCALE, Math.PI * 0.5, Math.PI * 1.5);
-  ctx.stroke();
-
-  // Spots (small dots)
-  ctx.fillStyle = 'rgba(220, 220, 200, 0.4)';
-  for (const k of ['yellow', 'green', 'brown', 'blue', 'pink', 'black']) {
-    ctx.beginPath();
-    ctx.arc(tx(SPOT[k].x), ty(SPOT[k].y), 2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Pockets
-  ctx.fillStyle = '#000';
-  for (const p of POCKETS) {
-    ctx.beginPath();
-    ctx.arc(tx(p.x), ty(p.y), p.r * SCALE, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Trails
-  if (trailMode !== 'off') {
-    for (const b of state.balls) {
-      if (trailMode === 'cue' && !b.isCue) continue;
-      if (b.trail.length < 2) continue;
-      ctx.strokeStyle = b.isCue ? 'rgba(255, 255, 255, 0.6)' : 'rgba(255, 200, 100, 0.4)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(tx(b.trail[0].x), ty(b.trail[0].y));
-      for (let i = 1; i < b.trail.length; i++) {
-        ctx.lineTo(tx(b.trail[i].x), ty(b.trail[i].y));
-      }
-      ctx.stroke();
-    }
-  }
-
-  // Aim line (only when at rest and aim point is set)
-  if (!state.isAnimating && state.aim && state.cue.alive) {
-    const cue = state.cue;
-    const dx = state.aim.x - cue.x;
-    const dy = state.aim.y - cue.y;
-    const len = Math.hypot(dx, dy);
-    if (len > 1) {
-      const ux = dx / len, uy = dy / len;
-      ctx.strokeStyle = 'rgba(255, 176, 0, 0.7)';
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([6, 4]);
-      ctx.beginPath();
-      ctx.moveTo(tx(cue.x), ty(cue.y));
-      // Extend to first hit (ball or cushion)
-      const hit = raycastFromCue(cue, ux, uy, state.balls);
-      ctx.lineTo(tx(hit.x), ty(hit.y));
-      ctx.stroke();
-      ctx.setLineDash([]);
-      // Mark the aim point
-      ctx.fillStyle = 'rgba(255, 176, 0, 0.9)';
-      ctx.beginPath();
-      ctx.arc(tx(state.aim.x), ty(state.aim.y), 3, 0, Math.PI * 2);
-      ctx.fill();
-      // If hit is a ball, draw the contact ghost
-      if (hit.ball) {
-        ctx.strokeStyle = 'rgba(255, 176, 0, 0.5)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(tx(hit.cueCenterX), ty(hit.cueCenterY), BALL_R * SCALE, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-  }
-
-  // Balls
-  for (const b of state.balls) {
-    if (!b.alive) continue;
-    ctx.fillStyle = b.color;
-    ctx.beginPath();
-    ctx.arc(tx(b.x), ty(b.y), BALL_R * SCALE, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
-    ctx.lineWidth = 0.5;
-    ctx.stroke();
-    // Cue ball: draw spin indicator (small dot showing where the cue would strike)
-    if (b.isCue) {
-      ctx.strokeStyle = 'rgba(0,0,0,0.4)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(tx(b.x), ty(b.y), BALL_R * SCALE * 0.95, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-  }
-
-  // Speed readout overlay (top-left of canvas)
-  if (state.isAnimating) {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-    ctx.fillRect(8, 8, 140, 24);
-    ctx.fillStyle = '#fff';
-    ctx.font = '12px monospace';
-    ctx.fillText('Cue: ' + (state.cue.alive ? state.cue.speed().toFixed(0) : '—') + ' mm/s', 14, 24);
-  }
-}
-
-function raycastFromCue(cue, ux, uy, balls) {
-  // Find first ball or cushion the cue ball would touch given direction (ux, uy).
-  // Cue ball center moves; we check ball-ball minimum distance and cushion intersections.
-  let minT = Infinity;
-  let hit = { x: cue.x + ux * 5000, y: cue.y + uy * 5000, ball: null };
-  // Cushions
-  if (Math.abs(ux) > 1e-9) {
-    const tLeft = (BALL_R - cue.x) / ux;
-    if (tLeft > 1 && tLeft < minT) { minT = tLeft; }
-    const tRight = (TABLE_W - BALL_R - cue.x) / ux;
-    if (tRight > 1 && tRight < minT) { minT = tRight; }
-  }
-  if (Math.abs(uy) > 1e-9) {
-    const tTop = (BALL_R - cue.y) / uy;
-    if (tTop > 1 && tTop < minT) { minT = tTop; }
-    const tBot = (TABLE_H - BALL_R - cue.y) / uy;
-    if (tBot > 1 && tBot < minT) { minT = tBot; }
-  }
-  // Cushion hit point (as fallback)
-  hit = { x: cue.x + ux * minT, y: cue.y + uy * minT, ball: null };
-
-  // Balls: solve |cue + t*u - b|² = (2R)² → quadratic
-  for (const b of balls) {
-    if (!b.alive || b.isCue) continue;
-    const dx = cue.x - b.x;
-    const dy = cue.y - b.y;
-    const A = ux * ux + uy * uy;       // = 1
-    const B = 2 * (ux * dx + uy * dy);
-    const C = dx * dx + dy * dy - (2 * BALL_R) * (2 * BALL_R);
-    const disc = B * B - 4 * A * C;
-    if (disc < 0) continue;
-    const sq = Math.sqrt(disc);
-    const t = (-B - sq) / (2 * A);
-    if (t > 1 && t < minT) {
-      minT = t;
-      const cx = cue.x + ux * t;
-      const cy = cue.y + uy * t;
-      hit = { x: b.x, y: b.y, ball: b, cueCenterX: cx, cueCenterY: cy };
-    }
-  }
-  return hit;
-}
-
-// ============================================================
-// SPIN PAD (UI for tip offset)
-// ============================================================
-const spinPad = document.getElementById('spinPad');
-const spinCtx = spinPad.getContext('2d');
-let tipOffset = { side: 0, top: 0 }; // -1..+1 each, magnitude bounded to 0.7
-
-function drawSpinPad() {
-  const w = spinPad.width, h = spinPad.height;
-  const cx = w / 2, cy = h / 2;
-  const R_outer = w * 0.45;
-  spinCtx.clearRect(0, 0, w, h);
-  // Outer ball
-  spinCtx.fillStyle = '#fafafa';
-  spinCtx.beginPath();
-  spinCtx.arc(cx, cy, R_outer, 0, Math.PI * 2);
-  spinCtx.fill();
-  // Center cross
-  spinCtx.strokeStyle = 'rgba(0,0,0,0.2)';
-  spinCtx.lineWidth = 1;
-  spinCtx.beginPath();
-  spinCtx.moveTo(cx - R_outer, cy);
-  spinCtx.lineTo(cx + R_outer, cy);
-  spinCtx.moveTo(cx, cy - R_outer);
-  spinCtx.lineTo(cx, cy + R_outer);
-  spinCtx.stroke();
-  // Miscue ring at 0.7r
-  spinCtx.strokeStyle = 'rgba(200, 0, 0, 0.4)';
-  spinCtx.beginPath();
-  spinCtx.arc(cx, cy, R_outer * 0.7, 0, Math.PI * 2);
-  spinCtx.stroke();
-  // Tip
-  const tipX = cx + tipOffset.side * R_outer;
-  const tipY = cy - tipOffset.top * R_outer; // negative because canvas y is down
-  spinCtx.fillStyle = '#3070d0';
-  spinCtx.beginPath();
-  spinCtx.arc(tipX, tipY, 5, 0, Math.PI * 2);
-  spinCtx.fill();
-  spinCtx.strokeStyle = '#fff';
-  spinCtx.lineWidth = 1;
-  spinCtx.stroke();
-}
-
-function setTipFromPad(px, py) {
-  const w = spinPad.width, h = spinPad.height;
-  const cx = w / 2, cy = h / 2;
-  const R_outer = w * 0.45;
-  let dx = (px - cx) / R_outer;
-  let dy = (cy - py) / R_outer; // flip y
-  const mag = Math.hypot(dx, dy);
-  // Clamp at 0.7 (miscue limit)
-  if (mag > 0.7) {
-    dx = dx * 0.7 / mag;
-    dy = dy * 0.7 / mag;
-  }
-  tipOffset.side = dx;
-  tipOffset.top = dy;
-  document.getElementById('spinTopVal').textContent = dy.toFixed(2);
-  document.getElementById('spinSideVal').textContent = dx.toFixed(2);
-  drawSpinPad();
-}
-
-let spinDragging = false;
-spinPad.addEventListener('mousedown', e => {
-  spinDragging = true;
-  const rect = spinPad.getBoundingClientRect();
-  setTipFromPad(e.clientX - rect.left, e.clientY - rect.top);
-});
-window.addEventListener('mousemove', e => {
-  if (!spinDragging) return;
-  const rect = spinPad.getBoundingClientRect();
-  setTipFromPad(e.clientX - rect.left, e.clientY - rect.top);
-});
-window.addEventListener('mouseup', () => { spinDragging = false; });
-
-// ============================================================
-// STATE & GAME LOOP
-// ============================================================
-const state = {
-  balls: [],
-  cue: null,
-  aim: null,         // { x, y } in mm — target point on table
-  isAnimating: false,
-};
-
-// Aim helpers — keep preset logic in one place so resetRack and the buttons agree
-const APEX_X = () => SPOT.pink.x + 2 * BALL_R + 0.5;
-const ROW_DX = Math.sqrt(3) * BALL_R + 0.3;
-const COL_DY = 2 * BALL_R + 0.3;
-
-function aimTraditional() {
-  // Rearmost red on the cue's side: back-row corner (row=4, green-side col).
-  return { x: APEX_X() + 4 * ROW_DX, y: SPOT.pink.y + 2 * COL_DY };
-}
-function aimMurphy() {
-  // Third red along the cue-side line: row-3 cue-side corner.
-  return { x: APEX_X() + 2 * ROW_DX, y: SPOT.pink.y + COL_DY };
-}
-function setSpin(side, top) {
-  tipOffset = { side, top };
-  document.getElementById('spinTopVal').textContent = top.toFixed(2);
-  document.getElementById('spinSideVal').textContent = side.toFixed(2);
-  drawSpinPad();
-}
-
-function resetRack() {
-  const r = buildRack();
-  state.balls = r.balls;
-  state.cue = r.cue;
-  // Page-load default is the traditional break — that's what users expect
-  // a "snooker break simulator" to show on first paint.
-  state.aim = aimTraditional();
-  setSpin(0.4, -0.4);
-  state.isAnimating = false;
-}
-
-function clearTrails() {
-  for (const b of state.balls) b.trail = [];
-}
-
-function shoot() {
-  if (state.isAnimating || !state.aim || !state.cue.alive) return;
-  const dx = state.aim.x - state.cue.x;
-  const dy = state.aim.y - state.cue.y;
-  const len = Math.hypot(dx, dy);
-  if (len < 1) return;
-  const speed_mps = parseFloat(document.getElementById('speed').value);
-  const speed = speed_mps * 1000; // mm/s
-  strikeCue(state.cue, { x: dx / len, y: dy / len },
-            speed, tipOffset.side, tipOffset.top);
-  // Clear trails on shoot for clean trace
-  clearTrails();
-  state.isAnimating = true;
-}
-
-function tick() {
-  if (state.isAnimating) {
-    for (let i = 0; i < STEPS_PER_FRAME; i++) {
-      physicsStep(state.balls, DT);
-    }
-    // Update trails (sample less often than physics)
-    for (const b of state.balls) {
-      if (!b.alive) continue;
-      if (b.trail.length === 0 ||
-          Math.hypot(b.x - b.trail[b.trail.length - 1].x,
-                     b.y - b.trail[b.trail.length - 1].y) > 8) {
-        b.trail.push({ x: b.x, y: b.y });
-        if (b.trail.length > TRAIL_LEN) b.trail.shift();
-      }
-    }
-    // Check rest
-    let anyMoving = false;
-    for (const b of state.balls) {
-      if (b.alive && b.isMoving()) { anyMoving = true; break; }
-    }
-    if (!anyMoving) {
-      state.isAnimating = false;
-      // Snap to rest
-      for (const b of state.balls) {
-        if (!b.alive) continue;
-        b.vx = 0; b.vy = 0; b.wx = 0; b.wy = 0; b.wz = 0;
-      }
-    }
-  }
-  render(state);
-  requestAnimationFrame(tick);
-}
-
-// ============================================================
-// EVENT WIRING
-// ============================================================
-function canvasToTable(ev) {
-  const rect = canvas.getBoundingClientRect();
-  const cx = (ev.clientX - rect.left) * (canvas.width / rect.width);
-  const cy = (ev.clientY - rect.top) * (canvas.height / rect.height);
-  return {
-    x: (cx - ORIGIN_X) / SCALE,
-    y: (cy - ORIGIN_Y) / SCALE,
-  };
-}
-
-canvas.addEventListener('click', ev => {
-  if (state.isAnimating) return;
-  const p = canvasToTable(ev);
-  if (p.x < 0 || p.x > TABLE_W || p.y < 0 || p.y > TABLE_H) return;
-  state.aim = p;
-});
-
-document.getElementById('speed').addEventListener('input', e => {
-  document.getElementById('speedVal').textContent =
-    parseFloat(e.target.value).toFixed(1);
-});
-
-document.getElementById('shoot').addEventListener('click', shoot);
-document.getElementById('reset').addEventListener('click', () => {
-  resetRack();
-});
-document.getElementById('clearTrails').addEventListener('click', clearTrails);
-
-function placeCueAtStart() {
-  state.cue.x = CUE_START.x; state.cue.y = CUE_START.y;
-  state.cue.vx = 0; state.cue.vy = 0;
-  state.cue.wx = 0; state.cue.wy = 0; state.cue.wz = 0;
-}
-
-document.getElementById('presetTraditional').addEventListener('click', () => {
-  if (state.isAnimating) return;
-  placeCueAtStart();
-  state.aim = aimTraditional();
-  setSpin(0.4, -0.4);
-});
-
-document.getElementById('presetMurphy').addEventListener('click', () => {
-  if (state.isAnimating) return;
-  placeCueAtStart();
-  state.aim = aimMurphy();
-  setSpin(0, -0.1);
-});
-
-// Trails toggle
-const trailsToggle = document.getElementById('trailsToggle');
-trailsToggle.addEventListener('click', e => {
-  if (e.target.tagName !== 'BUTTON') return;
-  for (const btn of trailsToggle.children) btn.classList.remove('active');
-  e.target.classList.add('active');
-  trailMode = e.target.dataset.val;
-});
-
-window.addEventListener('keydown', ev => {
-  if (ev.code === 'Space') {
-    ev.preventDefault();
-    shoot();
-  } else if (ev.code === 'KeyR') {
-    resetRack();
-  } else if (ev.code === 'KeyC') {
-    clearTrails();
-  }
-});
-
-// Initial setup
-resetRack();
-drawSpinPad();
-tick();
-</script>
+<aside>
+  <h1>Snooker Break Simulator</h1>
+  <p class="dim" id="intro">Shaun Murphy reached the 2026 World final breaking off the third red instead of the end one. In 100,000 simulated breaks of each, a professional opponent would pot the next ball <b>28%</b> of the time after the third red and <b>4.5%</b> after the end red. In real matches the figure is 20% over all breaks. Watch them, change the players, or try to beat them.</p>
+  <fieldset id="breaks"><legend>Choose a break</legend></fieldset>
+  <div class="row"><button id="play" class="go" type="button">Break off</button><button id="many" type="button">Play it 2,000 times</button></div>
+  <progress id="bar" max="1" value="0" aria-label="Breaks played"></progress>
+  <p id="say" aria-live="polite"></p>
+
+  <section id="own" hidden>
+    <h2>Your break</h2>
+    <small>Drag the white along the baulk line, and drag on the cloth to aim. The line shows where the white goes if you cue it perfectly. After a break, tap the cloth to aim again.</small>
+    <label class="slide"><span>Speed</span><output id="o-v"></output><input id="i-v" type="range" min="1.5" max="6" step="0.05"></label>
+    <label class="slide"><span>Aim</span><output id="o-off"></output><input id="i-off" type="range" min="-0.13" max="0.13" step="0.0005"></label>
+    <label class="slide"><span>Side spin</span><output id="o-side"></output><input id="i-side" type="range" min="-0.5" max="0.5" step="0.01"></label>
+    <label class="slide"><span>Top or back spin</span><output id="o-vert"></output><input id="i-vert" type="range" min="-0.5" max="0.5" step="0.01"></label>
+    <label class="slide"><span>White along the baulk line</span><output id="o-y"></output><input id="i-y" type="range" min="-0.235" max="0.235" step="0.001"></label>
+  </section>
+
+  <h2>What each break leaves</h2>
+  <table id="score"><thead><tr><th scope="col">Break</th><th scope="col">Goes in-off or fouls</th><th scope="col">Opponent pots a red</th><th scope="col">Reds knocked loose</th></tr></thead><tbody></tbody></table>
+  <small id="score-note"></small>
+
+  <section id="curve" hidden>
+    <h2>The same breaks with better and worse cueing</h2>
+    <small>How often the opponent pots the next ball, as the breaker’s errors grow. The dashed line is what happened in 734 frames of the 2018 World Championship and 2019 Masters, whatever break was played.</small>
+    <div class="tip" id="curve-plot"></div>
+    <details class="plain"><summary>The numbers</summary><table id="curve-table"></table></details>
+  </section>
+
+  <section id="ladder" hidden>
+    <h2>The best break off each red</h2>
+    <small>How often the best break that a search found off each red down the side of the pack leaves the opponent a pot. Press one to load it.</small>
+    <div id="ladder-plot"></div>
+  </section>
+
+  <h2>Where a break goes wrong</h2>
+  <small id="map-say"></small>
+  <div class="plot" id="plot" hidden><div class="y" id="map-y"></div><div class="tip"><canvas id="map" width="48" height="30" role="img" aria-label="Map of how often the break goes wrong, by contact and speed"></canvas><span class="cellmark" id="map-now" hidden></span><div class="bubble" id="map-tip" hidden></div></div><div class="x" id="map-x"></div><div class="cap">How full the white hits the red</div></div>
+  <div class="key" id="map-key" hidden><span>never</span><i></i><span>always goes wrong</span></div>
+  <div class="row"><button id="draw" type="button">Draw the map</button></div>
+
+  <h2>Search for a better break</h2>
+  <small>Starts from random breaks anywhere in the pack and keeps breeding from the ones that leave least. The best one lands in “Your own”.</small>
+  <div class="row"><button id="hunt" type="button">Start the search</button></div>
+  <p id="hunt-say" aria-live="polite"></p>
+
+  <details><summary>Players and table</summary>
+    <label class="opt"><span>Who breaks</span><select id="s-skill"><option value="0">A machine, no error</option><option value="0.5">Half a professional’s error</option><option value="1" selected>Professional</option><option value="2">Twice the error</option><option value="4">Four times the error</option></select></label>
+    <label class="opt"><span>Who is next</span><select id="s-opp"><option value="0.0005">Professional</option><option value="0.001">Twice the error</option><option value="0.002">Four times the error</option></select></label>
+    <label class="opt"><span>How tight the reds are racked</span><select id="s-gap"><option value="0.00002">Tight, 0.02 mm gaps</option><option value="0.00006" selected>Normal, 0.06 mm</option><option value="0.0002">Loose, 0.2 mm</option></select></label>
+    <label class="opt"><span>Slow motion when the pack is hit</span><input id="s-slow" type="checkbox" checked></label>
+    <label class="opt"><span>Sound</span><input id="s-sound" type="checkbox" checked></label>
+    <small>“Professional” means errors that are usually under 0.03° in aim, 5% in speed and 1 mm in where the tip strikes the ball. The section below says where each figure comes from.</small>
+  </details>
+  <details id="about"><summary>How it works, and what it leaves out</summary><div id="about-text">
+    <p>The shots are the best that a search found for each first red, at a professional’s error and at twice that: the ones least often followed by a foul, a white that fails to reach baulk, or a pot. Nobody has published the exact speed, contact and spin of Murphy’s break, so his own version may do better than this one. A shorter search for the other three reds down the side of the pack found that each one nearer the front leaves more.</p>
+    <h3>The table</h3>
+    <p>All 22 balls slide, roll, spin and bounce with constants <a href="https://drdavepoolinfo.com/physics_articles/ajp_09_hsv_article.pdf">measured on snooker cloth and cushions</a>, <a href="https://drdavepoolinfo.com/physics_articles/Mathavan_IMechE_2010.pdf">cushion rebounds with spin</a> and <a href="https://drdavepoolinfo.com/physics_articles/Mathavan_Sports_2014.pdf">ball-on-ball friction</a>. The simulated cushion returns a ball within about 4% of its measured speed. In the pack, where many balls touch at once, the model follows the forces between them in steps of 1/80,000 of a second. Those forces are the glowing lines in slow motion.</p>
+    <h3>The breaker</h3>
+    <p>Every break gets a small random error in aim, speed and tip position, and a slightly different rack. The aiming error of 0.03° makes the model pot 57% of the long reds that it has at least a 40% chance of potting. The two players in the 2018 World Championship final potted <a href="https://eprints.lancs.ac.uk/id/eprint/172438/1/2022CollingwoodPhD.pdf">62% and 57% of their long pots</a>. The 5% error in speed was <a href="https://shura.shu.ac.uk/36336/">measured on one professional</a>. The 1 mm error in tip position is a guess.</p>
+    <h3>The opponent</h3>
+    <p>After each break the model tries every red into every pocket and works out how often a professional would pot it, from the distance, the angle and the balls in the way. The best of those chances counts. Doubles and plants are left out.</p>
+    <h3>Where it differs from real matches</h3>
+    <ul>
+      <li>In <a href="https://eprints.lancs.ac.uk/id/eprint/172438/1/2022CollingwoodPhD.pdf">734 professional frames</a> the next player potted a ball 20% of the time. The end-red break here allows 4.5%. The shot here is the best that a search found, on cloth and cushions that never change, while the 20% covers every kind of break in real conditions.</li>
+      <li>In Murphy’s semi-final against John Higgins, <a href="https://www.snookerwins.co.uk/news/murphys-third-red-break-off-the-tactical-masterstroke-behind-his-world-final-run">Higgins had five pots to try from Murphy’s 16 breaks</a>, and Murphy had ten from Higgins’s breaks. That is one match, and it counts attempts instead of pots, but it does not fit this model.</li>
+      <li>The model counts only the next shot. Loose reds also make the frame easier for whoever gets in first, and a player who trusts their own scoring may want that.</li>
+      <li>The break decides little on its own. By the estimate in the study of those 734 frames, raising the opponent’s chance from 20% to 30% costs the breaker about one frame in a hundred.</li>
+    </ul>
+  </div></details>
+</aside>
+<script type="module" src="snooker-break/app.js"></script>
 </body>
 </html>
