@@ -36,7 +36,7 @@ async function start() {
   batch = await Batch.create(device); if (batch.gpuError) log.error("engine", { m: batch.gpuError.slice(0, 400) });
   for (const b of document.querySelectorAll(".views button")) if (flat && b.dataset.view !== "top") b.hidden = true; if (flat) st.view = "top";
   ready(); lock(false); requestAnimationFrame(tick); document.documentElement.dataset.ready = "1";
-  const c = await batch.check([BREAKS.end.shot, BREAKS.third.shot], PRO); if (c) log[c.ok ? "log" : "error"]("gpu against cpu", c);
+  st.checking = batch.kind === "gpu"; const c = await batch.check([BREAKS.end.shot, BREAKS.third.shot], PRO); st.checking = false; if (c) log[c.ok ? "log" : "error"]("gpu against cpu", c);
 }
 // nothing can be pressed before there is a table to show it on
 const lock = (v) => { for (const e of document.querySelectorAll("#breaks input, #play, #many, #draw, #hunt, .views button:not([data-view=next]), details select")) e.disabled = v; };
@@ -129,7 +129,7 @@ function firstTouch(s) {                                       // where the whit
 const cuePose = (s, back) => { const e = 0.055, c = Math.cos(s.aim), n = Math.sin(s.aim), d = R + 0.004 + back; return { tip: [BAULK - c * d + n * s.side * R, s.y0 - n * d - c * s.side * R, R + s.vert * R + d * Math.sin(e)], dir: [c * Math.cos(e), n * Math.cos(e), -Math.sin(e)] }; };
 
 // ---- each frame
-let last = 0, drawn = 0, slowFrames = 0, frames = 0, sumMs = 0;
+let last = 0, drawn = 0, frameMs = 0, slowFrames = 0, frames = 0, sumMs = 0;
 function tick(now) {
   const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now; let close = 0; const s = current();
   if (st.mode === "cue") {
@@ -145,7 +145,12 @@ function tick(now) {
     if (st.t >= r.duration) finish();
   } else scene.cue = st.mode === "ready" && !flat ? cuePose(s, 0.012) : null;
   scene.pathTime = st.mode === "play" || st.mode === "cue" ? st.t : 1e9;
-  moveCamera(dt, close); if (!st.run || now - drawn > 45) { drawn = now; scene.resize(scale); if (!st.hold) scene.draw({ eye: eyeOf(cam), at: cam.at, fov: cam.fov, up: upOf(cam), az: cam.az }, player.balls, player.rot, now / 1000); tag(); }
+  moveCamera(dt, close); // while breaks are being simulated, drawing gets at most a third of a slow GPU's time
+  if (!(st.run || st.checking) || now - drawn > (frameMs > 60 ? 3 * frameMs : 45)) {
+    drawn = now; scene.resize(scale);
+    if (!st.hold) { scene.draw({ eye: eyeOf(cam), at: cam.at, fov: cam.fov, up: upOf(cam), az: cam.az }, player.balls, player.rot, now / 1000); const t = performance.now(); scene.device?.queue.onSubmittedWorkDone().then(() => { frameMs = performance.now() - t; }, () => {}); }
+    tag();
+  }
   // give up sharpness before giving up frames
   frames++; sumMs += dt * 1000; if (frames === 40) { const ms = sumMs / 40; if (ms > 27 && !st.run && scale > 0.75) scale = Math.max(0.75, scale * 0.82); if (++slowFrames % 25 === 1) log.log("frame", { ms: +ms.toFixed(1), scale: +scale.toFixed(2), w: scene.canvas.width, h: scene.canvas.height }); frames = 0; sumMs = 0; }
   requestAnimationFrame(tick);

@@ -396,7 +396,7 @@ export class GpuEngine {
       skill?.aim ?? 0, skill?.speed ?? 0, skill?.tip ?? 0, opp], 4);
     cu[20] = bins ? 1 : 0; cf[21] = 30; device.queue.writeBuffer(this.uCfg, 0, cfg);
     const bind = device.createBindGroup({ layout: this.pipe.getBindGroupLayout(0), entries: [this.uCfg, uShots, this.uSlots, uRes, this.uQueue, this.uBins].map((buffer, binding) => ({ binding, resource: { buffer } })) });
-    const live = Math.min(this.slots, count), t0 = performance.now(); let finished = 0, iterations = 0, passes = 1, clear = true, out = null, lastT = t0;
+    const live = Math.min(this.slots, count), t0 = performance.now(); let finished = 0, iterations = 0, passes = 1, costs = [], clear = true, out = null, lastT = t0;
     try {
       while (finished < count) {
         if (signal?.aborted) throw new DOMException("stopped", "AbortError");
@@ -407,8 +407,10 @@ export class GpuEngine {
         const ts = performance.now(); device.queue.submit([enc.finish()]);
         await tail.mapAsync(GPUMapMode.READ); const q = new Uint32Array(tail.getMappedRange()); finished = q[1]; iterations = q[2]; tail.unmap();
         const now = performance.now(), ms = now - ts;
-        // the wait includes any frames drawn in between, so the budget has to be well above one frame
-        if (ms < budget * 0.6) passes = Math.min(128, passes + Math.max(1, passes >> 1)); else if (ms > budget * 1.5) passes = Math.max(1, Math.floor(passes * budget / ms));
+        // A frame drawn in between makes the wait longer, never shorter, so the quickest of the last few waits is the
+        // best measure of the work itself. A wait near a watchdog's limit halves the work at once, whatever the cause.
+        costs.push(ms / passes); if (costs.length > 8) costs.shift();
+        passes = Math.max(1, Math.min(128, passes * 2, Math.floor(budget / Math.min(...costs)))); if (ms > 900) passes = Math.max(1, passes >> 1);
         if (onProgress && (now - lastT > 60 || finished >= count)) { lastT = now; onProgress({ finished, count, seconds: (now - t0) / 1000 }); }
       }
       const enc = device.createCommandEncoder(); enc.copyBufferToBuffer(uRes, 0, back, 0, count * 32); device.queue.submit([enc.finish()]);
