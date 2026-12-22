@@ -12,7 +12,7 @@
    See scripts/fd/PROTOCOL.md for the module boundaries.
    ============================================================ */
 
-import { encodeBlob, decodeBlob } from './sdp-codec.js?v=4';
+import { encodeBlob, decodeBlob } from './sdp-codec.js?v=5';
 
 const GATHER_CAP       = 3000;    /* ms: longest wait for network addresses before a code is made */
 const GATHER_SETTLE    = 250;     /* ms: no new address for this long after a public one = good enough */
@@ -61,7 +61,8 @@ export function parseCode(text) {
   return /^[012][\w-]{40,}$/.test(bare) ? { code: bare, kind: null, tag: null } : null;
 }
 
-async function readCode(parsed) {
+/** The contents of a code. Throws with a message for the person when it is damaged. */
+export async function readCode(parsed) {
   try { return await decodeBlob(parsed.code); } catch (e) {
     console.warn('[codec] cannot read the code:', e.message);
     throw new Error('that code is damaged or cut short. Copy the whole link and try again.');

@@ -202,6 +202,14 @@ test.describe('one link', () => {
     expect(digest(await send(b, a, file))).toBe(digest(file.buffer));
   });
 
+  test('fd#nolobby pairs by hand and never contacts the lobby', async ({ browser, baseURL }) => {
+    const a = await device(browser, baseURL);
+    await a.goto(PAGE + '#nolobby');
+    await expect(a.locator('#btn-copy-link')).toBeEnabled();
+    expect(await a.locator('#invite-text').inputValue()).toContain('#o=');
+    expect(lobby.count).toBe(0);
+  });
+
   test('a third page is told that the link is in use, and gets its turn', async ({ browser, baseURL }) => {
     const { a, b, link } = await meet(browser, baseURL);
     const c = await device(browser, baseURL);
@@ -211,6 +219,66 @@ test.describe('one link', () => {
     await b.close();
     await connected(c);
     await connected(a);
+  });
+
+  test('files meant for one person are not offered to the next one', async ({ browser, baseURL }) => {
+    const { a, b, link } = await meet(browser, baseURL);
+    await a.locator('#file-input').setInputFiles(upload('private.bin', 1000));
+    await expect(b.locator('#toast.on')).toHaveCount(1);
+    const c = await device(browser, baseURL);
+    await c.goto(link);
+    await expect(c.locator('#status')).toHaveText('The link is in use');
+    await b.close();
+    await expect(a.locator('#reconnect-title')).toHaveText('Connection lost');
+    await expect(c.locator('#status')).toHaveText('The link is in use');
+    /* the other person stays away, and after the wait the third page gets the place */
+    await a.evaluate(() => { const now = Date.now; Date.now = () => now() + 121000; });
+    await c.reload();
+    await connected(c);
+    await connected(a);
+    await expect(a.locator('.file-row.bad .f-status')).toContainText('someone else connected');
+    await expect(c.locator('#toast.on')).toHaveCount(0);
+    const file = upload('for-c.bin', 1000);
+    expect(digest(await send(a, c, file))).toBe(digest(file.buffer));
+  });
+
+  test('duplicating a tab leaves the connection alone and makes another link', async ({ browser, baseURL }) => {
+    const { a, b, link } = await meet(browser, baseURL);
+    const opened = a.context().waitForEvent('page');
+    await a.evaluate(() => { window.open('/fd'); });       /* copies the sessionStorage, like Duplicate Tab */
+    const copy = await opened;
+    await expect(copy.locator('#btn-copy-link')).toBeEnabled();
+    expect((await copy.locator('#invite-text').inputValue()).split('#')[1]).not.toBe(link.split('#')[1]);
+    await copy.waitForTimeout(3000);
+    for (const page of [a, b]) {
+      await connected(page);
+      expect(await page.evaluate(() => window.channels.length)).toBe(1);
+    }
+  });
+
+  test('a damaged invite in the box does not cost the page its link', async ({ browser, baseURL }) => {
+    const a = await device(browser, baseURL), b = await device(browser, baseURL);
+    const link = await linkFrom(a);
+    await a.locator('#answer-in').fill('#o=1abc');
+    await expect(a.locator('#err')).toBeVisible();
+    await b.goto(link);
+    await connected(b);
+    await connected(a);
+  });
+
+  test('a reload while the lobby is away keeps the link that was sent', async ({ browser, baseURL }) => {
+    const a = await device(browser, baseURL), b = await device(browser, baseURL);
+    const link = await linkFrom(a);
+    lobby.open = false;
+    lobby.cut();
+    await a.reload();
+    await expect(a.locator('#invite-hint')).toContainText('cannot reach its server');
+    expect((await a.locator('#invite-text').inputValue()).split('#')[1]).toBe(link.split('#')[1]);
+    lobby.open = true;
+    await b.goto(link);
+    await connected(b);
+    await connected(a);
+    await expect(a.locator('#invite-hint')).toHaveText('');
   });
 
   test('another tab of the same browser makes room for the other person', async ({ browser, baseURL }) => {

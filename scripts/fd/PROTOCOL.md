@@ -65,13 +65,18 @@ an encrypted message:
   its network connections are gone for good while the page still reports them as open. When the page is on screen
   again it sends a `PING` over the data channel. Without a sign of life within 3 s it enters the room again and pairs anew.
 - A room connects two pages. A third gets `busy`, and its turn when one of them leaves. A tab of the same browser
-  gives way to another device, unless files are moving.
+  gives way to another device, unless files are moving. When the connection is lost in the middle of a transfer, the place
+  is kept for the same `device` for 2 minutes. `keeps` in `here` and `offer` names that device, and a page on it takes such a
+  partner before any other, also when it has just been reloaded and knows nothing about the transfer.
+- Unfinished and queued files are never offered to another `device` than the one they were chosen for. They stop with a message.
+- `who` has to be unique. A duplicated tab starts with a copy of the `sessionStorage`, so each page holds a Web Lock
+  named after its `who`, and a page that finds the lock taken gets a new `who` and a new link.
 - The page that made the link keeps the secret in `sessionStorage`, and the page that opened it keeps it in its address.
   Both find each other again after a reload, but an unfinished transfer is lost.
 
 ### By hand
 
-When the lobby does not answer within 5 s, the page makes an invite link instead, and the page that opens it makes a
+When the lobby does not answer within 5 s, or the page was opened as `/fd#nolobby`, the page makes an invite link instead, and the page that opens it makes a
 reply link to send back. When the first person opens the reply, the data channel opens. The poker and mahjong games pair this way too.
 `<code>` holds what the other browser needs to connect, including the network addresses of the browser that made it.
 

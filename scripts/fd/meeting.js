@@ -21,6 +21,7 @@ const ANSWER_WAIT   = 3000;     /* ms: nobody spoke up for this long = nobody is
 const ATTEMPT       = 12000;    /* ms: a direct connection that is not up after this long is tried again */
 const ASK_AGAIN     = 60000;    /* ms between questions while the other page is taken. It also calls when it is free */
 const LONGEST_PAUSE = 30000;    /* ms: the pauses between attempts and between lobby connections grow up to this */
+const HOLD          = 120000;   /* ms: after a loss in the middle of a transfer, the place stays free for the same device */
 const NO_OFFER_WAIT = 6000;     /* ms: an answer that brings no offer within this time may have been lost */
 const SAME_DEVICE_WAIT = 1500;  /* ms: another tab of the same browser waits this long for someone else to turn up */
 
@@ -75,6 +76,7 @@ export class Meeting {
     this.partner = null;       /* { id, who, device } of the page this one is connected or connecting to */
     this.attempt = null;       /* { n, at } of the connection being made */
     this.failures = 0;
+    this.lostAt = 0;
     this.drops = 0;            /* lobby connections lost in a row */
     this.timers = {};
     this._listeners = {};
@@ -83,6 +85,7 @@ export class Meeting {
     signaling.on('statechange', ({ kind }) => {
       if (!this.secret) return;
       if (kind === 'connected') this._settled();
+      if (kind === 'dead') this.lostAt = Date.now();
       if (kind === 'dead' && !this._replacing) { this._endAttempt(); this._say(); }
     });
   }
@@ -128,6 +131,7 @@ export class Meeting {
     if (this.ws) { const old = this.ws; this.ws = null; old.close(); }
     this.id = null;
     const ws = this.ws = this.newSocket(this.url);
+    let full = false;
     const lost = (why) => {
       if (this.ws !== ws) return;
       console.log('[meeting] lobby connection lost:', why);
@@ -135,13 +139,14 @@ export class Meeting {
       ws.close();
       this._enteredAs(false);
       if (!this.secret) return;
+      if (full) { this._after('connect', LONGEST_PAUSE, () => this._connect()); return; }
       this.drops++;
       if (this.drops > 1) this._emit('offline');       /* one loss is normal after a pause */
       this._after('connect', Math.min(LONGEST_PAUSE, 250 * 2 ** this.drops), () => this._connect());
     };
     this._lost = lost;
     this._after('pong', OPEN_WAIT, () => lost('no answer'));
-    ws.onmessage = ({ data }) => { if (this.ws === ws) this._read(data); };
+    ws.onmessage = ({ data }) => { if (this.ws !== ws) return; if (data.startsWith('{"t":"full"')) full = true; this._read(data); };
     ws.onclose = () => lost('closed');
     ws.onerror = () => lost('error');
   }
@@ -163,8 +168,10 @@ export class Meeting {
     if (!this.secret) return;
     if (this.signaling.isUp) {
       this._ping();
-      if (await this.signaling.probe() || !this.secret) return;
+      /* on a slow link the answer waits behind the data that is on its way */
+      if (await this.signaling.probe(this.transferring() ? 6000 : 3000) || !this.secret) return;
       this.signaling.declareDead();
+      away = Infinity;
     }
     if (this.attempt) { this._ping(); return; }
     /* a phone cuts the lobby connection too, and asking takes longer than making a new one */
@@ -185,7 +192,12 @@ export class Meeting {
       this._enteredAs(true);
       this._emit('busy');
     } else if (msg.t === 'leave') {
-      if (this.partner && this.partner.id === msg.id && !this.signaling.isUp) { this._endAttempt(); this.partner = null; this._say(); }
+      if (this.partner && this.partner.id === msg.id && !this.signaling.isUp) {
+        this._endAttempt();
+        this.failures = 0;
+        this.partner.id = null;
+        this._say();
+      }
     } else if (msg.t === 'fd') {
       const { secret } = this;
       this._line = this._line.then(async () => {
@@ -217,17 +229,24 @@ export class Meeting {
 
   /* ---------- finding the other page ---------- */
 
+  /** Who this page is. `keeps`: the device it still has files for, and holds the place for. */
+  _me() {
+    const keeps = this.partner && !this.signaling.isUp && this.transferring() ? this.partner.device : null;
+    return { who: this.who, device: this.device, keeps };
+  }
+
   /** Say 'here' to one page, or to the whole room and see whether anyone answers. */
   _say(to) {
     const { isUp } = this.signaling;
-    this._send({ k: 'here', who: this.who, device: this.device, up: isUp && this.partner ? this.partner.who : null }, to);
+    this._send({ k: 'here', ...this._me(), up: isUp && this.partner ? this.partner.who : null }, to);
     if (isUp) return;
     if (to) this._after('again', NO_OFFER_WAIT, () => { if (!this.signaling.isUp && !this.attempt) this._say(); });
     else this._after('answer', ANSWER_WAIT, () => { if (!this.attempt) this._emit('alone'); });
   }
 
   async _handle(msg, from) {
-    if (msg.k === 'here') { this._onHere({ id: from, who: msg.who, device: msg.device }, msg.up); return; }
+    const page = { id: from, who: msg.who, device: msg.device, waits: msg.keeps === this.device };
+    if (msg.k === 'here') { this._onHere(page, msg.up); return; }
     if (msg.k === 'busy') {
       if (this.signaling.isUp || (this.attempt && this.partner.id !== from)) return;
       this._endAttempt();
@@ -236,7 +255,6 @@ export class Meeting {
       return;
     }
     if (msg.k === 'offer') {
-      const page = { id: from, who: msg.who, device: msg.device };
       if (!this._free(page)) { this._send({ k: 'busy' }, from); return; }
       this._begin(page, msg.n);
       await this.signaling.takeOffer(msg.sdp, (m) => this._send({ ...m, n: msg.n }, from));
@@ -249,8 +267,12 @@ export class Meeting {
 
   /** May this page be the partner? Yes, unless another one is. Someone else is preferred to a tab of this browser. */
   _free(page) {
-    const taken = this.partner && (this.signaling.isUp || this.attempt) && this.partner.who !== page.who;
-    return !taken || (this.partner.device === this.device && page.device !== this.device && !this.transferring());
+    const { partner } = this;
+    if (!partner || partner.who === page.who) return true;
+    if (page.waits && !this.transferring()) return true;      /* it has the rest of a transfer for this device */
+    if (this.signaling.isUp || this.attempt) return partner.device === this.device && page.device !== this.device && !this.transferring();
+    /* lost in the middle of a transfer: that device is probably on its way back */
+    return page.device === partner.device || !this.transferring() || Date.now() - this.lostAt > HOLD;
   }
 
   _onHere(page, up) {
@@ -272,7 +294,7 @@ export class Meeting {
     if (this.id < page.id) { this._say(page.id); return; }       /* the other page makes the offer */
     const n = newSecret();
     this._begin(page, n);
-    this.signaling.startOffer((m) => this._send(m.k === 'offer' ? { ...m, n, who: this.who, device: this.device } : { ...m, n }, page.id))
+    this.signaling.startOffer((m) => this._send(m.k === 'offer' ? { ...m, n, ...this._me() } : { ...m, n }, page.id))
       .catch((e) => console.log('[meeting] no offer:', e.message));
   }
 
@@ -285,6 +307,7 @@ export class Meeting {
       this.signaling.declareDead();
       this._replacing = false;
     }
+    if (this.partner && this.partner.who !== page.who) this.failures = 0;
     this.partner = page;
     this.attempt = { n };
     this._emit(this.failures > 1 ? 'blocked' : 'pairing');
