@@ -1,664 +1,495 @@
 // scripts/fd/transfer.js
-// FileDrop transfer protocol v2 — transport-agnostic core.
-// Pure ES module. No DOM, no WebRTC, no filesystem APIs. Talks only to an
-// injected ChannelAdapter + StorageSink (see scripts/fd/PROTOCOL.md) plus
-// Web Crypto (`crypto.subtle`, present in Node via node:crypto webcrypto and
-// in browsers on secure origins).
-//
-// This file is the contract implementation for scripts/fd/tests/transfer.test.mjs.
-// See PROTOCOL.md for the full wire format, state machines, and rationale.
+// FileDrop transfer protocol v3: sends a list of files over one ordered message channel.
+// Pure ES module with no DOM, WebRTC or file-system code. It talks to an injected
+// ChannelAdapter and StorageSink (see PROTOCOL.md) and to Web Crypto. The tests in
+// tests/transfer.test.mjs pin the behaviour described in PROTOCOL.md.
 
-// ------------------------------------------------------------------ constants
+export const VERSION = 3;
 
-const MIN_CHUNK = 64 * 1024;
-const MAX_CHUNKS = 4096;
-const BUF_HIGH = 4 * 1024 * 1024; // pause sending above this bufferedAmount
-const BUF_LOW = 1 * 1024 * 1024; // resume sending below this
+const HEADER = 40;                        // bytes before the payload of a chunk frame
+const KIND_CHUNK = 2;                     // v2 used 0 and 1, so a v2 page ignores these frames
+const CHUNK = 128 * 1024;                 // payload bytes per frame, unless the channel allows less
+const BLOCK = 2 * 1024 * 1024;            // bytes read from a file at a time
+const READ_AHEAD = 4;                     // blocks being read and hashed ahead of the one being sent
+const BUF_HIGH = 4 * 1024 * 1024;         // stop filling the channel above this many queued bytes
+const BUF_LOW = 1 * 1024 * 1024;          // start again below this
+const WINDOW_MIN = 256 * 1024;            // bytes sent but not yet stored by the receiver: at first,
+const WINDOW_MAX = 16 * 1024 * 1024;      // and at most (see Pace)
+const WINDOW_GROWTH = 1.3;                // how far the limit may run ahead of what the link carries
+const ACK_BYTES = 128 * 1024;             // the receiver reports progress after this many bytes,
+const ACK_MS = 250;                       // or this long after its last report
+const FILES_PER_MESSAGE_CHARS = 40000;    // file-list text per control message
+const MAX_REWINDS = 5;                    // give up when the same chunk keeps arriving damaged
 
-const FRAME_KIND_MANIFEST = 0;
-const FRAME_KIND_CHUNK = 1;
-
-// ------------------------------------------------------------------ hex helpers
-
-function toHex(bytes) {
-  let s = '';
-  for (let i = 0; i < bytes.length; i++) s += bytes[i].toString(16).padStart(2, '0');
-  return s;
+export function chunkCount(size, chunkSize) {
+  return Math.ceil(size / chunkSize);
 }
 
-function fromHex(hex) {
-  const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
-  return out;
+const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+/** An id for the list: the same files chosen again get the same id, without reading them. */
+async function collectionId(files) {
+  const text = JSON.stringify(files.map((f) => [f.name, f.size, f.file.lastModified || 0]));
+  return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))).slice(0, 32);
 }
 
-function bytesEqual(a, b) {
-  if (a.length !== b.length) return false;
+/** A file item is a File, or { file, path } when it comes from a folder. */
+function normalize(item) {
+  const file = item && item.file ? item.file : item;
+  return { file, name: (item && item.path) || file.name, size: file.size, mime: file.type || '' };
+}
+
+/* ---------- frame: kind u8, unused u8, file u16, chunk u32, SHA-256 (32 bytes), payload ---------- */
+
+async function makeFrame(fid, index, bytes) {
+  const frame = new Uint8Array(HEADER + bytes.byteLength);
+  const view = new DataView(frame.buffer);
+  frame[0] = KIND_CHUNK;
+  view.setUint16(2, fid, true);
+  view.setUint32(4, index, true);
+  frame.set(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), 8);
+  frame.set(bytes, HEADER);
+  return frame.buffer;
+}
+
+function sameBytes(a, b) {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
+  return a.length === b.length;
 }
 
-// ------------------------------------------------------------- sync SHA-256
-//
-// collectionId() is declared synchronous in PROTOCOL.md's public API (tests
-// call it without `await`), but crypto.subtle.digest is Promise-based in both
-// Node and browsers. There is no synchronous Web Crypto digest, so this is a
-// small self-contained, dependency-free SHA-256 implementation used *only*
-// for collectionId (a tiny input — at most 32 bytes per file — so the lack
-// of native acceleration is irrelevant). Per-chunk / per-manifest hashing
-// (the hot path, potentially gigabytes of data) always goes through
-// crypto.subtle, as directed by PROTOCOL.md.
+/* ---------- shared by both ends: events, and a channel that can be replaced ---------- */
 
-const SHA256_K = new Uint32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-]);
-
-function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
-
-/** Synchronous SHA-256 over a Uint8Array; returns a 32-byte Uint8Array digest. */
-function sha256Sync(bytes) {
-  const l = bytes.length;
-  const withOne = l + 1;
-  const withPad = (((withOne + 8 + 63) >> 6) << 6);
-  const msg = new Uint8Array(withPad);
-  msg.set(bytes);
-  msg[l] = 0x80;
-  const bitLen = l * 8;
-  const dv = new DataView(msg.buffer);
-  const bitLenHigh = Math.floor(bitLen / 0x100000000);
-  const bitLenLow = bitLen >>> 0;
-  dv.setUint32(withPad - 8, bitLenHigh, false);
-  dv.setUint32(withPad - 4, bitLenLow, false);
-
-  let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
-  let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
-
-  const w = new Uint32Array(64);
-  for (let chunkStart = 0; chunkStart < withPad; chunkStart += 64) {
-    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(chunkStart + i * 4, false);
-    for (let i = 16; i < 64; i++) {
-      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
-      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
-    }
-    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
-    for (let i = 0; i < 64; i++) {
-      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-      const ch = (e & f) ^ (~e & g);
-      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
-      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (S0 + maj) >>> 0;
-      h = g; g = f; f = e; e = (d + temp1) >>> 0;
-      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
-    }
-    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
-  }
-  const out = new Uint8Array(32);
-  const outDv = new DataView(out.buffer);
-  outDv.setUint32(0, h0, false); outDv.setUint32(4, h1, false);
-  outDv.setUint32(8, h2, false); outDv.setUint32(12, h3, false);
-  outDv.setUint32(16, h4, false); outDv.setUint32(20, h5, false);
-  outDv.setUint32(24, h6, false); outDv.setUint32(28, h7, false);
-  return out;
-}
-
-// -------------------------------------------------------------- chunk sizing
-
-export function chunkSizeFor(size) {
-  const raw = Math.ceil(size / MAX_CHUNKS);
-  const ceiled = Math.ceil(raw / 65536) * 65536;
-  return Math.max(MIN_CHUNK, ceiled);
-}
-
-export function chunkCountFor(size) {
-  if (size === 0) return 0;
-  return Math.ceil(size / chunkSizeFor(size));
-}
-
-// ------------------------------------------------------------- manifest/root
-
-/**
- * Streaming per-file manifest: slice -> digest, never loads the whole file
- * into memory. Returns { chunkSize, nchunks, manifestBytes, root }.
- */
-export async function buildManifest(file) {
-  const size = file.size;
-  const chunkSize = chunkSizeFor(size);
-  const nchunks = chunkCountFor(size);
-  const manifestBytes = new Uint8Array(nchunks * 32);
-  for (let i = 0; i < nchunks; i++) {
-    const start = i * chunkSize;
-    const end = Math.min(start + chunkSize, size);
-    const slice = file.slice(start, end);
-    const buf = await slice.arrayBuffer();
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
-    manifestBytes.set(digest, i * 32);
-  }
-  const rootBuf = new Uint8Array(await crypto.subtle.digest('SHA-256', manifestBytes));
-  const root = toHex(rootBuf);
-  return { chunkSize, nchunks, manifestBytes, root };
-}
-
-/**
- * Content-addressed collection id: hex SHA-256 over the concatenation of each
- * file's root (hex-decoded to raw bytes), in files[] order. Synchronous per
- * PROTOCOL.md's public API — uses the local sha256Sync (see above) rather
- * than crypto.subtle, since Web Crypto has no synchronous digest.
- */
-export function collectionId(roots) {
-  const total = new Uint8Array(roots.length * 32);
-  for (let i = 0; i < roots.length; i++) total.set(fromHex(roots[i]), i * 32);
-  return toHex(sha256Sync(total));
-}
-
-// ------------------------------------------------------------- binary framing
-
-function frameHeader(kind, fid, index) {
-  const frame = new Uint8Array(6);
-  frame[0] = kind;
-  frame[1] = fid;
-  new DataView(frame.buffer).setUint32(2, index, true);
-  return frame;
-}
-
-function frameManifest(fid, manifestBytes) {
-  const header = frameHeader(FRAME_KIND_MANIFEST, fid, 0);
-  const frame = new Uint8Array(6 + manifestBytes.byteLength);
-  frame.set(header, 0);
-  frame.set(manifestBytes, 6);
-  return frame.buffer;
-}
-
-function frameChunk(fid, index, payload) {
-  const u8payload = payload instanceof Uint8Array ? payload : new Uint8Array(payload);
-  const header = frameHeader(FRAME_KIND_CHUNK, fid, index);
-  const frame = new Uint8Array(6 + u8payload.byteLength);
-  frame.set(header, 0);
-  frame.set(u8payload, 6);
-  return frame.buffer;
-}
-
-function parseFrame(buf) {
-  const u8 = new Uint8Array(buf);
-  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
-  return {
-    kind: u8[0],
-    fid: u8[1],
-    index: dv.getUint32(2, true),
-    payload: u8.subarray(6),
-  };
-}
-
-// ------------------------------------------------------------- input normalize
-
-/** A file item may be a plain File/Blob-like, or { file, path }. */
-function normalizeInput(item) {
-  if (item && typeof item === 'object' && 'file' in item && item.file) {
-    const name = item.path != null ? item.path : item.file.name;
-    return { file: item.file, name };
-  }
-  return { file: item, name: item.name };
-}
-
-// -------------------------------------------------------------------- Sender
-
-export class Sender {
-  constructor(channel, opts = {}) {
-    this._opts = opts;
+class Endpoint {
+  constructor() {
     this._listeners = Object.create(null);
-    this._records = null;
-    this._id = null;
-    this._totalBytes = 0;
-    this._sentBytes = 0;
-    this._closed = true;
-    this._firstResolve = null;
-    this._acceptedQueue = null;
-    this._okResolve = null;
-    this._drainResolve = null;
-    this._terminal = null; // { event, payload } once 'done'/'declined' fires
-    this._bindChannel(channel);
+    this._channel = null;
+    this._open = false;
   }
 
   on(event, cb) {
-    // 'done'/'declined' are terminal, single-fire events. A listener attached
-    // *after* one already fired (a real possibility: small/fast transfers can
-    // finish before the caller gets around to registering a listener) must
-    // still see it — replay immediately, the way an already-settled Promise
-    // replays for a late .then().
-    if (this._terminal && this._terminal.event === event) {
-      cb(this._terminal.payload);
-      return;
-    }
     (this._listeners[event] || (this._listeners[event] = [])).push(cb);
+    return this;
   }
 
   _emit(event, payload) {
-    if (event === 'done' || event === 'declined') this._terminal = { event, payload };
-    const cbs = this._listeners[event];
-    if (!cbs) return;
-    for (const cb of cbs) cb(payload);
+    for (const cb of this._listeners[event] || []) cb(payload);
   }
 
-  _bindChannel(channel) {
+  _bind(channel) {
     this._channel = channel;
-    this._closed = false;
-    try { channel.bufferedAmountLowThreshold = BUF_LOW; } catch { /* read-only in some adapters */ }
-    channel.onMessage((data) => this._handleMessage(data));
-    channel.onClose(() => { this._closed = true; });
-    channel.onBufferedAmountLow(() => {
-      if (this._drainResolve) {
-        const r = this._drainResolve;
-        this._drainResolve = null;
-        r();
-      }
+    this._open = true;
+    channel.onMessage((data) => { if (this._channel === channel) this._onData(data); });
+    channel.onClose(() => {
+      if (this._channel !== channel) return;
+      this._open = false;
+      this._onClosed();
     });
   }
 
-  /** Rebind to a fresh channel post-reconnect; await a new COLLECTION_ACCEPT. */
+  _onClosed() {}
+
+  _say(message) {
+    if (!this._open) return;
+    try { this._channel.send(JSON.stringify(message)); } catch { /* closing: resume() repeats what matters */ }
+  }
+}
+
+/**
+ * How many bytes may be on their way at once. A browser that is handed megabytes at once floods the
+ * link, loses packets, and then stays slow for a long time: on a 100 Mbit/s link with a 40 ms round
+ * trip, 1 MB up front brought the rate down to 60 KB/s. So the limit starts low and follows the link:
+ * the bytes delivered per round trip, plus a margin that lets it grow while there is room.
+ */
+class Pace {
+  constructor() {
+    this.limit = WINDOW_MIN;
+    this._trip = Infinity;    // shortest round trip so far, in ms
+    this._probe = null;       // the chunk being timed
+  }
+
+  sent(sent, acked) {
+    if (!this._probe) this._probe = { at: performance.now(), from: acked, until: sent };
+  }
+
+  acked(acked) {
+    const probe = this._probe;
+    if (!probe || acked < probe.until) return;
+    this._probe = null;
+    const ms = Math.max(1, performance.now() - probe.at);
+    this._trip = Math.min(this._trip, ms);
+    const carried = (acked - probe.from) * this._trip / ms;
+    this.limit = Math.min(WINDOW_MAX, Math.max(WINDOW_MIN, WINDOW_GROWTH * carried));
+  }
+}
+
+// ------------------------------------------------------------------- Sender
+//
+// Events: 'progress' { id, bytes, totalBytes }   bytes the receiver has checked and stored
+
+export class Sender extends Endpoint {
+  constructor(channel) {
+    super();
+    this._job = null;
+    this._run = 0;          // the send loop stops as soon as this changes
+    this._waiting = [];     // send loops parked until the buffer or the window has room
+    this._bindSender(channel);
+  }
+
+  _bindSender(channel) {
+    this._run++;
+    this._pace = new Pace();
+    this._bind(channel);
+    try { channel.bufferedAmountLowThreshold = BUF_LOW; } catch { /* read-only in some adapters */ }
+    channel.onBufferedAmountLow(() => this._wake());
+    this._wake();
+  }
+
+  _onClosed() { this._run++; this._wake(); }
+
+  _wake() { for (const go of this._waiting.splice(0)) go(); }
+
+  /** Continue on a new channel. The receiver answers with the first chunk it still needs. */
   resume(channel) {
-    this._bindChannel(channel);
+    this._bindSender(channel);
+    if (this._job && this._job.id) this._offer(true);
   }
 
-  _send(data) {
-    if (this._closed) return;
-    try {
-      this._channel.send(data);
-    } catch {
-      this._closed = true;
-    }
+  /**
+   * Send files as one collection. Resolves with { id, status } once it is over, where status is
+   * 'done', 'declined' or 'failed' (then with a reason). A dropped channel does not end it.
+   */
+  async send(items) {
+    if (this._job) throw new Error('A transfer is already running.');
+    const files = Array.from(items, normalize);
+    if (files.length > 65535) throw new Error('Too many files: the limit is 65,535 at a time.');
+    let totalBytes = 0;
+    for (const f of files) { f.start = totalBytes; totalBytes += f.size; }
+    const chunkSize = Math.min(CHUNK, (this._channel.maxMessageSize || Infinity) - HEADER);
+    const job = { id: null, files, totalBytes, chunkSize, sent: 0, acked: 0, finish: null };
+    const over = new Promise((resolve) => { job.finish = resolve; });
+    this._job = job;
+    job.id = await collectionId(files);
+    if (this._job === job) this._offer(false);
+    return over;
   }
 
-  _waitDrain() {
-    return new Promise((resolve) => { this._drainResolve = resolve; });
+  _offer(resume) {
+    const job = this._job;
+    const list = job.files.map((f, fid) => ({ fid, name: f.name, size: f.size, mime: f.mime }));
+    const first = this._takeBatch(list);
+    this._say({
+      type: 'OFFER', v: VERSION, id: job.id, resume, totalSize: job.totalBytes,
+      chunkSize: job.chunkSize, nfiles: job.files.length, files: first,
+    });
+    while (list.length) this._say({ type: 'FILES', id: job.id, files: this._takeBatch(list) });
   }
 
-  _awaitFirstResponse() {
-    return new Promise((resolve) => { this._firstResolve = resolve; });
+  /* one control message must stay below the channel's message limit however many files there are */
+  _takeBatch(list) {
+    let chars = 0, n = 0;
+    while (n < list.length && (n === 0 || chars < FILES_PER_MESSAGE_CHARS)) chars += JSON.stringify(list[n++]).length;
+    return list.splice(0, n);
   }
 
-  _awaitCollectionOk() {
-    return new Promise((resolve) => { this._okResolve = resolve; });
+  _end(status, reason) {
+    const job = this._job;
+    if (!job) return;
+    this._job = null;
+    this._run++;
+    this._wake();
+    job.finish(reason ? { id: job.id, status, reason } : { id: job.id, status });
   }
 
-  _handleMessage(data) {
-    if (typeof data !== 'string') return; // sender expects only control strings back
+  _fail(reason) {
+    if (this._job) this._say({ type: 'ABORT', id: this._job.id, from: 'sender', reason });
+    this._end('failed', reason);
+  }
+
+  cancel() { this._fail('cancelled by the sender'); }
+
+  _onData(data) {
+    if (typeof data !== 'string') return;
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
+    const job = this._job;
+    if (!job || !msg || msg.id !== job.id) return;
     switch (msg.type) {
-      case 'COLLECTION_ACCEPT':
-        if (this._firstResolve) {
-          // The very first accept (or the initial post-offer response).
-          const r = this._firstResolve;
-          this._firstResolve = null;
-          r(msg);
-        } else {
-          // A *fresh* accept arriving after we already believed a round was
-          // finished — i.e. a reconnect resume. The channel may have been
-          // rebound already (or is about to be, via Sender.resume()); queue
-          // this round after any in-flight one so we never send concurrently.
-          this._acceptedQueue = (this._acceptedQueue || Promise.resolve())
-            .then(() => this._onAccept(msg))
-            .catch((err) => this._emit('error', err));
-        }
+      case 'ACCEPT':
+        this._pump(msg.fid, msg.index);
         break;
-      case 'COLLECTION_DECLINE':
-        if (this._firstResolve) { const r = this._firstResolve; this._firstResolve = null; r(null); }
+      case 'ACK':
+        job.acked = msg.bytes;
+        this._pace.acked(job.acked);
+        this._emit('progress', { id: job.id, bytes: job.acked, totalBytes: job.totalBytes });
+        this._wake();
         break;
-      case 'CHUNK_NACK':
-        this._handleNack(msg.fid, msg.index).catch((err) => this._emit('error', err));
+      case 'DONE':
+        this._emit('progress', { id: job.id, bytes: job.totalBytes, totalBytes: job.totalBytes });
+        this._end('done');
         break;
-      case 'COLLECTION_OK':
-        if (this._okResolve) { const r = this._okResolve; this._okResolve = null; r(); }
+      case 'DECLINE':
+        this._end('declined');
         break;
-      case 'FILE_OK':
-        // Informational; no action required of the sender.
+      case 'ABORT':
+        if (msg.from === 'receiver') this._end('failed', msg.reason);
         break;
       default:
         break;
     }
   }
 
-  /** Run one transfer round for `msg.need`; send COLLECTION_END once it fully completes. */
-  async _onAccept(msg) {
-    const completed = await this._runTransferRound(msg.need || []);
-    if (completed) {
-      this._send(JSON.stringify({ type: 'COLLECTION_END', id: this._id }));
+  *_blocks(job, fid, index) {
+    const per = Math.max(1, Math.floor(BLOCK / job.chunkSize));
+    for (; fid < job.files.length; fid++, index = 0) {
+      const n = chunkCount(job.files[fid].size, job.chunkSize);
+      for (let i = index; i < n; i += per) yield { fid, from: i, to: Math.min(i + per, n) };
     }
   }
 
-  async _readChunk(rec, index) {
-    const start = index * rec.chunkSize;
-    const end = Math.min(start + rec.chunkSize, rec.size);
-    const slice = rec.file.slice(start, end);
-    return slice.arrayBuffer();
-  }
-
-  async _handleNack(fid, index) {
-    const rec = this._records && this._records[fid];
-    if (!rec) return;
-    const buf = await this._readChunk(rec, index);
-    if (this._channel.bufferedAmount >= BUF_HIGH) await this._waitDrain();
-    this._send(frameChunk(fid, index, buf));
-  }
-
-  async _buildRecords(files) {
-    const records = [];
-    for (let fid = 0; fid < files.length; fid++) {
-      const { file, name } = normalizeInput(files[fid]);
-      const { chunkSize, nchunks, manifestBytes, root } = await buildManifest(file);
-      records.push({
-        fid, file, name, size: file.size, mime: file.type || '',
-        chunkSize, nchunks, manifestBytes, root,
-      });
-    }
-    return records;
-  }
-
-  async _sendFileFrom(fid, from) {
-    const rec = this._records[fid];
-    if (this._closed) return false;
-    this._send(JSON.stringify({ type: 'FILE_BEGIN', fid }));
-    if (this._closed) return false;
-    this._send(frameManifest(fid, rec.manifestBytes));
-
-    for (let i = from; i < rec.nchunks; i++) {
-      if (this._closed) return false;
-      const buf = await this._readChunk(rec, i);
-      if (this._closed) return false;
-      if (this._channel.bufferedAmount >= BUF_HIGH) {
-        await this._waitDrain();
-      }
-      if (this._closed) return false;
-      this._send(frameChunk(fid, i, buf));
-      this._sentBytes += (buf.byteLength !== undefined ? buf.byteLength : buf.length);
-      this._emit('progress', {
-        id: this._id, fid, index: i, nchunks: rec.nchunks,
-        sentBytes: this._sentBytes, totalBytes: this._totalBytes,
-      });
-    }
-    if (this._closed) return false;
-    this._send(JSON.stringify({ type: 'FILE_END', fid }));
-    return true;
-  }
-
-  /** Send all entries in `need`; returns true iff every entry finished (not interrupted). */
-  async _runTransferRound(need) {
-    for (const entry of need) {
-      const finished = await this._sendFileFrom(entry.fid, entry.from);
-      if (!finished) return false;
-    }
-    return true;
-  }
-
-  async send(files) {
+  async _readBlock(job, { fid, from, to }) {
+    const { file, name, size } = job.files[fid];
+    const start = from * job.chunkSize;
+    let bytes;
     try {
-      this._records = await this._buildRecords(files);
-      this._id = collectionId(this._records.map((r) => r.root));
-      this._totalBytes = this._records.reduce((a, r) => a + r.size, 0);
+      bytes = new Uint8Array(await file.slice(start, Math.min(to * job.chunkSize, size)).arrayBuffer());
+    } catch {
+      throw new Error('could not read ' + name + ' (was it moved or changed?)');
+    }
+    const frames = [];
+    for (let i = from; i < to; i++) {
+      const at = (i - from) * job.chunkSize;
+      frames.push(makeFrame(fid, i, bytes.subarray(at, at + job.chunkSize)));
+    }
+    return Promise.all(frames);
+  }
 
-      const offer = {
-        type: 'COLLECTION_OFFER', v: 2, id: this._id, totalSize: this._totalBytes,
-        files: this._records.map((r) => ({
-          fid: r.fid, name: r.name, size: r.size, mime: r.mime,
-          chunkSize: r.chunkSize, nchunks: r.nchunks, root: r.root,
-        })),
-      };
-      this._send(JSON.stringify(offer));
-
-      const firstMsg = await this._awaitFirstResponse();
-      if (!firstMsg) {
-        this._emit('declined', { id: this._id });
-        return { id: this._id };
+  /** Send everything from chunk `index` of file `fid` on. A later call replaces this one. */
+  async _pump(fid, index) {
+    const job = this._job, channel = this._channel, pace = this._pace, run = ++this._run;
+    const live = () => run === this._run;
+    this._wake();
+    job.sent = job.acked = fid < job.files.length ? job.files[fid].start + index * job.chunkSize : job.totalBytes;
+    const blocks = this._blocks(job, fid, index);
+    const ahead = [];
+    const readAhead = () => {
+      while (ahead.length < READ_AHEAD) {
+        const next = blocks.next();
+        if (next.done) return;
+        const reading = this._readBlock(job, next.value);
+        reading.catch(() => {});      // reported when its turn comes
+        ahead.push(reading);
       }
-
-      // Await COLLECTION_OK *before* kicking off the round: a small/fast
-      // file can finish sending (and even get interrupted-and-resumed)
-      // faster than the receiver finishes verifying it, so COLLECTION_ACCEPT
-      // messages (including resume ones) must always be actionable — see
-      // _handleMessage's "else" branch — independent of how far along this
-      // first round gets. _onAccept is what actually sends COLLECTION_END
-      // once a round truly completes with nothing left to resend.
-      const okP = this._awaitCollectionOk();
-      this._acceptedQueue = Promise.resolve().then(() => this._onAccept(firstMsg));
-      await okP;
-      this._emit('done', { id: this._id });
-      return { id: this._id };
+    };
+    try {
+      for (readAhead(); ahead.length; readAhead()) {
+        const frames = await ahead.shift();
+        for (const frame of frames) {
+          while (live() && (channel.bufferedAmount >= BUF_HIGH || job.sent - job.acked >= pace.limit)) {
+            await new Promise((resolve) => this._waiting.push(resolve));
+          }
+          if (!live()) return;
+          channel.send(frame);
+          job.sent += frame.byteLength - HEADER;
+          pace.sent(job.sent, job.acked);
+        }
+      }
     } catch (err) {
-      this._emit('error', err);
-      return { id: this._id, error: err };
+      if (!live() || (err && err.name === 'InvalidStateError')) return;   // the channel is closing: resume() continues
+      this._fail(err && err.message ? err.message : String(err));
     }
   }
 }
 
-// ------------------------------------------------------------------ Receiver
+// ----------------------------------------------------------------- Receiver
+//
+// Events: 'progress' { id, bytes, totalBytes }
+//         'file'     { id, fid, name, blob }     blob is null when the sink wrote to disk
+//         'done'     { id }
+//         'failed'   { id, reason }              after accept()
+//         'withdrawn'{ id }                      the offer on screen is no longer valid
+//         'outdated' { v }                       the other page speaks another version
 
-export class Receiver {
-  constructor(channel, sink, opts = {}) {
-    this._sink = sink;
-    this._opts = opts;
-    this._listeners = Object.create(null);
+export class Receiver extends Endpoint {
+  constructor(channel) {
+    super();
     this._offerCb = null;
-    this._files = null; // Map<fid, rec> once accepted
-    this._id = null;
-    this._totalBytes = 0;
-    this._finished = false;
-    this._closed = true;
-    this._chunkQueue = Promise.resolve(); // serializes binary-frame processing in arrival order
-    this._terminal = null; // { event, payload } once 'done' fires
-    this._bindChannel(channel);
+    this._incoming = null;    // offer whose file list is still arriving
+    this._shown = null;       // offer waiting for accept() or decline()
+    this._job = null;         // accepted collection
+    this._doneId = null;      // last finished collection, in case its DONE got lost
+    this._bind(channel);
   }
 
-  on(event, cb) {
-    // 'done' is a terminal, single-fire event. A caller may register its
-    // listener after the transfer already finished (small/fast transfers can
-    // complete before the caller gets around to it) — replay immediately,
-    // the way an already-settled Promise replays for a late .then().
-    if (this._terminal && this._terminal.event === event) {
-      cb(this._terminal.payload);
-      return;
-    }
-    (this._listeners[event] || (this._listeners[event] = [])).push(cb);
-  }
+  /** cb(offer, accept, decline): call accept(sink) or decline() once the person has decided. */
+  onOffer(cb) { this._offerCb = cb; }
 
-  _emit(event, payload) {
-    if (event === 'done') this._terminal = { event, payload };
-    const cbs = this._listeners[event];
-    if (!cbs) return;
-    for (const cb of cbs) cb(payload);
-  }
-
-  onOffer(cb) {
-    this._offerCb = cb;
-  }
-
-  _bindChannel(channel) {
-    this._channel = channel;
-    this._closed = false;
-    channel.onMessage((data) => this._handleMessage(data));
-    channel.onClose(() => { this._closed = true; });
-    if (this._files) {
-      // Reconnect after having already accepted: re-announce watermarks.
-      this._sendAccept();
-    }
-  }
-
-  /** Rebind to a fresh channel post-reconnect. */
+  /** Continue on a new channel. The sender speaks first, by repeating its offer. */
   resume(channel) {
-    this._bindChannel(channel);
+    this._incoming = null;
+    this._bind(channel);
   }
 
-  _send(data) {
-    if (this._closed) return;
-    try {
-      this._channel.send(data);
-    } catch {
-      this._closed = true;
+  _onData(data) {
+    if (typeof data !== 'string') { this._onChunk(data); return; }
+    let msg;
+    try { msg = JSON.parse(data); } catch { return; }
+    if (!msg) return;
+    if (msg.type === 'OFFER' || msg.type === 'COLLECTION_OFFER') this._onOffer(msg);
+    else if (msg.type === 'FILES' && this._incoming && this._incoming.id === msg.id) {
+      this._incoming.files.push(...msg.files);
+      this._present();
+    } else if (msg.type === 'ABORT' && msg.from === 'sender') this._onAbort(msg);
+  }
+
+  _onOffer(msg) {
+    this._incoming = null;
+    if (msg.v !== VERSION) {
+      this._say({ type: 'COLLECTION_DECLINE', id: msg.id });
+      this._emit('outdated', { v: msg.v });
+      return;
     }
-  }
-
-  _computeNeed() {
-    const need = [];
-    for (const [fid, rec] of this._files) {
-      if (!rec.closed) need.push({ fid, from: rec.contiguous });
+    if (msg.resume && msg.id === this._doneId) { this._say({ type: 'DONE', id: msg.id }); return; }
+    if (this._job && this._job.id === msg.id && this._job.chunkSize === msg.chunkSize) {
+      if (this._job.ready) this._askFromHere(this._job);     // otherwise accept() is still opening the sink
+      return;
     }
-    return need;
+    if (this._shown && this._shown.id === msg.id) return;    // still on screen
+    this._incoming = msg;
+    this._present();
   }
 
-  _sendAccept() {
-    this._send(JSON.stringify({ type: 'COLLECTION_ACCEPT', id: this._id, need: this._computeNeed() }));
-  }
-
-  _handleMessage(data) {
-    if (typeof data === 'string') {
-      let msg;
-      try { msg = JSON.parse(data); } catch { return; }
-      this._handleControl(msg);
-    } else {
-      this._handleBinary(data);
-    }
-  }
-
-  _handleControl(msg) {
-    switch (msg.type) {
-      case 'COLLECTION_OFFER':
-        this._handleOffer(msg);
-        break;
-      case 'FILE_BEGIN':
-      case 'FILE_END':
-      case 'COLLECTION_END':
-        // Informational / completion is driven reactively off verified
-        // chunks, not off these markers (see _checkCollectionDone).
-        break;
-      default:
-        break;
-    }
-  }
-
-  _handleOffer(offer) {
-    const accept = async () => {
-      try {
-        this._id = offer.id;
-        this._totalBytes = offer.totalSize;
-        await this._sink.begin({ id: offer.id, totalSize: offer.totalSize, files: offer.files });
-        this._files = new Map();
-        for (const meta of offer.files) {
-          const handle = await this._sink.openFile(meta);
-          this._files.set(meta.fid, {
-            meta, handle, chunkSize: meta.chunkSize, nchunks: meta.nchunks,
-            manifestBytes: null, verified: null, contiguous: 0, closed: false,
-          });
-        }
-        this._sendAccept();
-      } catch (err) {
-        this._emit('error', err);
-      }
-    };
+  _present() {
+    const offer = this._incoming;
+    if (offer.files.length < offer.nfiles) return;
+    this._incoming = null;
+    if (this._job) this._drop(this._job, 'the sender started over');
+    if (this._shown) this._emit('withdrawn', { id: this._shown.id });
+    this._shown = offer;
     const decline = () => {
-      this._send(JSON.stringify({ type: 'COLLECTION_DECLINE', id: offer.id }));
+      if (this._shown !== offer) return;
+      this._shown = null;
+      this._say({ type: 'DECLINE', id: offer.id });
     };
-    if (this._offerCb) this._offerCb(offer, accept, decline);
+    if (this._offerCb) this._offerCb(offer, (sink) => this._accept(offer, sink), decline);
   }
 
-  _handleBinary(buf) {
-    const { kind, fid, index, payload } = parseFrame(buf);
-    if (kind === FRAME_KIND_MANIFEST) {
-      this._chunkQueue = this._chunkQueue
-        .then(() => this._handleManifest(fid, payload))
-        .catch((err) => this._emit('error', err));
-    } else if (kind === FRAME_KIND_CHUNK) {
-      this._chunkQueue = this._chunkQueue
-        .then(() => this._handleChunk(fid, index, payload))
-        .catch((err) => this._emit('error', err));
+  _onAbort(msg) {
+    if (this._shown && this._shown.id === msg.id) {
+      this._shown = null;
+      this._emit('withdrawn', { id: msg.id });
     }
+    if (this._job && this._job.id === msg.id) this._drop(this._job, msg.reason);
   }
 
-  async _handleManifest(fid, manifestBytes) {
-    if (!this._files) return;
-    // A frame may already be queued for processing when the channel drops.
-    // Abandon it rather than trust in-flight state across a dead connection:
-    // resume() re-announces the true watermark and the sender resends the gap.
-    if (this._closed) return;
-    const rec = this._files.get(fid);
-    if (!rec) return;
-    const rootBuf = new Uint8Array(await crypto.subtle.digest('SHA-256', manifestBytes));
-    const rootHex = toHex(rootBuf);
-    if (rootHex !== rec.meta.root) {
-      this._emit('error', new Error(`manifest root mismatch for fid ${fid}`));
+  async _accept(offer, sink) {
+    if (this._shown !== offer) return;
+    this._shown = null;
+    const job = {
+      id: offer.id, files: offer.files, totalBytes: offer.totalSize, chunkSize: offer.chunkSize, sink,
+      ready: false, fid: 0, index: 0,          // the next chunk needed; everything before it is stored
+      handle: null, bytes: 0, ackedBytes: 0, ackedAt: 0, asked: false, rewinds: 0,
+      work: Promise.resolve(),                 // chunks are checked in parallel and stored in order
+    };
+    this._job = job;
+    try {
+      await sink.begin(offer);
+    } catch (err) {
+      if (this._job !== job) return;
+      if (err && err.name === 'AbortError') {  // the person closed the save dialog
+        this._job = null;
+        this._say({ type: 'DECLINE', id: job.id });
+        this._emit('failed', { id: job.id, reason: 'no place to save was chosen' });
+      } else this._fail(job, err);
       return;
     }
-    if (!rec.manifestBytes) {
-      // First time we've seen the manifest for this file — initialize
-      // verification state. A resend (post-resume) must NOT reset progress.
-      rec.manifestBytes = manifestBytes;
-      rec.verified = new Uint8Array(rec.nchunks);
-      rec.contiguous = 0;
-    }
-    if (rec.nchunks === 0) {
-      await this._closeFileIfDone(fid);
-    }
+    if (this._job !== job) return;
+    job.ready = true;
+    this._queue(job, () => this._advance(job));
+    this._askFromHere(job);
   }
 
-  async _handleChunk(fid, index, payload) {
-    if (!this._files) return;
-    // See _handleManifest: abandon already-queued frames from a dead channel.
-    if (this._closed) return;
-    const rec = this._files.get(fid);
-    if (!rec || rec.closed || !rec.manifestBytes) return;
+  _queue(job, step) {
+    job.work = job.work.then(() => (this._job === job ? step() : undefined)).catch((err) => this._fail(job, err));
+  }
 
-    const expected = rec.manifestBytes.subarray(index * 32, index * 32 + 32);
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', payload));
-    if (!bytesEqual(digest, expected)) {
-      this._send(JSON.stringify({ type: 'CHUNK_NACK', fid, index }));
-      return;
-    }
-    if (rec.verified[index]) return; // duplicate delivery, already recorded
+  _askFromHere(job) {
+    this._queue(job, () => this._say({ type: 'ACCEPT', id: job.id, fid: job.fid, index: job.index }));
+  }
 
-    rec.verified[index] = 1;
-    await this._sink.write(rec.handle, index * rec.chunkSize, payload);
-
-    let c = rec.contiguous;
-    while (c < rec.nchunks && rec.verified[c]) c++;
-    rec.contiguous = c;
-
-    this._emit('progress', {
-      id: this._id, fid, index, nchunks: rec.nchunks,
-      receivedBytes: rec.contiguous * rec.chunkSize, totalBytes: this._totalBytes,
+  _onChunk(buffer) {
+    const job = this._job;
+    if (!job || !job.ready || buffer.byteLength < HEADER) return;
+    const view = new DataView(buffer);
+    if (view.getUint8(0) !== KIND_CHUNK) return;
+    const fid = view.getUint16(2, true), index = view.getUint32(4, true);
+    const payload = new Uint8Array(buffer, HEADER);
+    const digest = crypto.subtle.digest('SHA-256', payload);
+    this._queue(job, async () => {
+      const got = new Uint8Array(await digest);
+      if (fid < job.fid || (fid === job.fid && index < job.index)) return;       // already stored
+      if (fid !== job.fid || index !== job.index) { this._rewind(job); return; }  // something is missing
+      const expected = Math.min(job.chunkSize, job.files[fid].size - index * job.chunkSize);
+      if (payload.length !== expected || !sameBytes(got, new Uint8Array(buffer, 8, 32))) {
+        if (++job.rewinds > MAX_REWINDS) throw new Error('the data keeps arriving damaged');
+        job.asked = false;
+        this._rewind(job);
+        return;
+      }
+      job.asked = false;
+      if (!job.handle) job.handle = await job.sink.openFile(job.files[fid]);
+      await job.sink.write(job.handle, index * job.chunkSize, payload);
+      job.index++;
+      job.bytes += payload.length;
+      job.rewinds = 0;
+      const now = Date.now();
+      if (job.bytes - job.ackedBytes >= ACK_BYTES || now - job.ackedAt >= ACK_MS) {
+        job.ackedBytes = job.bytes;
+        job.ackedAt = now;
+        this._say({ type: 'ACK', id: job.id, bytes: job.bytes });
+        this._emit('progress', { id: job.id, bytes: job.bytes, totalBytes: job.totalBytes });
+      }
+      await this._advance(job);
     });
+  }
 
-    if (rec.contiguous >= rec.nchunks) {
-      await this._closeFileIfDone(fid);
+  /* ask the sender, once, to go back to the first chunk that is missing */
+  _rewind(job) {
+    if (job.asked) return;
+    job.asked = true;
+    this._say({ type: 'ACCEPT', id: job.id, fid: job.fid, index: job.index });
+  }
+
+  /* close the current file if it is complete, pass over empty files, and finish after the last */
+  async _advance(job) {
+    while (job.fid < job.files.length) {
+      const meta = job.files[job.fid];
+      if (job.index < chunkCount(meta.size, job.chunkSize)) return;
+      if (!job.handle) job.handle = await job.sink.openFile(meta);
+      const result = await job.sink.closeFile(job.handle);
+      job.handle = null;
+      job.fid++;
+      job.index = 0;
+      this._emit('file', { id: job.id, fid: meta.fid, name: meta.name, blob: result ? result.blob : null });
     }
+    await job.sink.finish();
+    this._doneId = job.id;
+    this._job = null;
+    this._say({ type: 'DONE', id: job.id });
+    this._emit('progress', { id: job.id, bytes: job.totalBytes, totalBytes: job.totalBytes });
+    this._emit('done', { id: job.id });
   }
 
-  async _closeFileIfDone(fid) {
-    const rec = this._files.get(fid);
-    if (!rec || rec.closed) return;
-    rec.closed = true;
-    const result = await this._sink.closeFile(rec.handle);
-    this._emit('file', { fid, blob: result ? result.blob : null });
-    this._send(JSON.stringify({ type: 'FILE_OK', fid }));
-    this._checkCollectionDone();
+  _drop(job, reason) {
+    if (this._job !== job) return;
+    this._job = null;
+    Promise.resolve(job.sink.abort()).catch(() => {});
+    this._emit('failed', { id: job.id, reason });
   }
 
-  _checkCollectionDone() {
-    if (this._finished || !this._files) return;
-    for (const rec of this._files.values()) if (!rec.closed) return;
-    this._finished = true;
-    this._finishCollection();
-  }
-
-  async _finishCollection() {
-    const summary = await this._sink.finish();
-    this._send(JSON.stringify({ type: 'COLLECTION_OK', id: this._id }));
-    this._emit('done', { id: this._id, summary });
+  _fail(job, err) {
+    if (this._job !== job) return;
+    const reason = err && err.message ? err.message : String(err);
+    this._say({ type: 'ABORT', id: job.id, from: 'receiver', reason: 'the other side could not save it: ' + reason });
+    this._drop(job, reason);
   }
 }

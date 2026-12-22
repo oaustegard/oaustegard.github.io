@@ -4,10 +4,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Blob } from 'node:buffer';
-import { MemorySink, FsaSink, storageAvailable } from '../storage.js';
+import { MemorySink, FsaSink, safePath, storageAvailable } from '../storage.js';
 
 const collMeta = (files) => ({ id: 'abc', totalSize: files.reduce((s, f) => s + f.size, 0), files });
-const fileMeta = (fid, name, size, mime = 'application/octet-stream') => ({ fid, name, size, mime, chunkSize: 65536, nchunks: Math.ceil(size / 65536), root: '00' });
+const fileMeta = (fid, name, size, mime = 'application/octet-stream') => ({ fid, name, size, mime });
 
 // Drive a sink through a two-file collection with positioned writes (some out of
 // order) and assert the reconstructed bytes.
@@ -27,8 +27,8 @@ async function driveSink(sink, readBack) {
   await sink.write(h1, 0, f1);
   const r1 = await sink.closeFile(h1);
 
-  const summary = await sink.finish();
-  return { f0, f1, r0, r1, summary, back0: await readBack(0, r0), back1: await readBack(1, r1) };
+  await sink.finish();
+  return { f0, f1, r0, r1, back0: await readBack(0, r0), back1: await readBack(1, r1) };
 }
 
 test('MemorySink: reconstructs bytes and returns a Blob per file', async () => {
@@ -81,20 +81,54 @@ class MockDirHandle {
   }
 }
 
-test('FsaSink: single-file mode writes positioned bytes to disk and closes', async () => {
-  const handles = [];
-  const sink = new FsaSink({
-    pickSaveFile: async (name) => { const h = new MockFileHandle(); handles.push(h); return h; },
-  });
-  const { f0, r0 } = await driveSink(sink, async (fid) => Uint8Array.from(handles[fid].store));
-  assert.equal(r0.blob, null, 'FSA closeFile does not buffer a Blob');
-  assert.deepEqual(Uint8Array.from(handles[0].store), f0);
-  assert.ok(handles[0].writable.closed, 'writable closed');
+test('FsaSink: one file goes to the place that was picked, in order of offset', async () => {
+  const picked = new MockFileHandle();
+  const sink = new FsaSink({ pickSaveFile: async () => picked });
+  const meta = fileMeta(0, 'a.bin', 5);
+  await sink.begin(collMeta([meta]));
+  const h = await sink.openFile(meta);
+  await sink.write(h, 2, new Uint8Array([3, 4, 5]));
+  await sink.write(h, 0, new Uint8Array([1, 2]));
+  assert.equal((await sink.closeFile(h)).blob, null, 'nothing is held in memory');
+  assert.deepEqual(picked.store, [1, 2, 3, 4, 5]);
+  assert.ok(picked.writable.closed);
+});
+
+test('FsaSink: small chunks reach the disk in large pieces', async () => {
+  const picked = new MockFileHandle();
+  const sink = new FsaSink({ pickSaveFile: async () => picked });
+  const chunk = new Uint8Array(64 * 1024).fill(7);
+  const meta = fileMeta(0, 'a.bin', chunk.length * 100);
+  await sink.begin(collMeta([meta]));
+  const h = await sink.openFile(meta);
+  for (let i = 0; i < 100; i++) await sink.write(h, i * chunk.length, chunk);
+  await sink.closeFile(h);
+  assert.equal(picked.store.length, meta.size);
+  assert.equal(picked.writable.ops.length, 2, '6.25 MB in pieces of 4 MB');
+});
+
+test('FsaSink: a failing disk write is reported, not swallowed', async () => {
+  const picked = new MockFileHandle();
+  const sink = new FsaSink({ pickSaveFile: async () => picked });
+  const meta = fileMeta(0, 'a.bin', 10);
+  await sink.begin(collMeta([meta]));
+  const h = await sink.openFile(meta);
+  picked.writable.write = async () => { throw new Error('disk full'); };
+  await sink.write(h, 0, new Uint8Array(10));
+  await assert.rejects(sink.closeFile(h), /disk full/);
+});
+
+test('safePath never leaves the chosen folder', () => {
+  assert.deepEqual(safePath('photos/2026/a.jpg'), ['photos', '2026', 'a.jpg']);
+  assert.deepEqual(safePath('../../etc/passwd'), ['etc', 'passwd']);
+  assert.deepEqual(safePath('/abs\\win/./x'), ['abs', 'win', 'x']);
+  assert.deepEqual(safePath('a<b>:c?.txt'), ['a_b__c_.txt']);
+  assert.deepEqual(safePath('..'), ['file']);
 });
 
 test('FsaSink: directory mode routes files into the picked directory', async () => {
   const dir = new MockDirHandle();
-  const sink = new FsaSink({ pickDirectory: async () => dir, preferDirectory: true });
+  const sink = new FsaSink({ pickDirectory: async () => dir });
   const meta = collMeta([fileMeta(0, 'a.bin', 3), fileMeta(1, 'nested/b.bin', 2)]);
   await sink.begin(meta);
   const h0 = await sink.openFile(meta.files[0]);
@@ -110,12 +144,10 @@ test('FsaSink: directory mode routes files into the picked directory', async () 
   assert.ok(dir.handles.has('dir:nested'), 'subdirectory created for nested path');
 });
 
-test('storageAvailable reflects presence of the File System Access API', () => {
-  assert.equal(typeof storageAvailable, 'function');
-  const saved = globalThis.showSaveFilePicker;
-  delete globalThis.showSaveFilePicker;
-  assert.equal(storageAvailable(), false);
+test('storageAvailable reports the file and folder pickers separately', () => {
+  assert.equal(storageAvailable('file'), false);
   globalThis.showSaveFilePicker = () => {};
-  assert.equal(storageAvailable(), true);
-  if (saved) globalThis.showSaveFilePicker = saved; else delete globalThis.showSaveFilePicker;
+  assert.equal(storageAvailable('file'), true);
+  assert.equal(storageAvailable('folder'), false);
+  delete globalThis.showSaveFilePicker;
 });

@@ -16,8 +16,8 @@
 /* The SDP that signaling.js negotiates (via sdp-codec.js's fixed
    reconstruction template) always carries "a=max-message-size:262144",
    so 256 KiB is the real negotiated ceiling regardless of browser -
-   see scripts/fd/sdp-codec.js unpackSdp(). transfer.js clamps its
-   adaptive chunk size to this. */
+   see scripts/fd/sdp-codec.js unpackSdp(). transfer.js keeps every
+   message below this. */
 const NEGOTIATED_MAX_MESSAGE_SIZE = 262144;
 
 export function wrapRtcChannel(dc, maxMessageSize = NEGOTIATED_MAX_MESSAGE_SIZE) {

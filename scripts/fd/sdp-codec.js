@@ -105,11 +105,8 @@ export function formatIPv6(b) {
   return g.join(':');
 }
 
-let packFailReason = null;   /* why the last packSdp bailed - surfaced in the UI */
-
 export function packSdp(t, sdp) {
-  packFailReason = null;
-  const fail = (why) => { packFailReason = why; return null; };
+  const fail = (why) => { console.log('[codec] cannot pack, using a longer code:', why); return null; };
   try {
     const get = (re) => { const m = sdp.match(re); return m ? m[1] : null; };
     const ufrag = get(/a=ice-ufrag:([\x21-\x7E]+)/);
@@ -191,7 +188,6 @@ export function packSdp(t, sdp) {
     for (const p of parts) { out.set(p, off); off += p.length; }
     return out;
   } catch (e) {
-    console.log('[codec] packSdp failed, will fall back:', e.message);
     return fail('exception: ' + e.message);
   }
 }
@@ -281,16 +277,6 @@ export async function encodeBlob(obj) {
     }
   }
   return '0' + bytesToB64url(raw);
-}
-
-/* human-readable line about which wire format the code took and why */
-export function describeCode(code, link) {
-  const f = code[0];
-  const base = link.length + ' chars, format ' + f;
-  if (f === '2') return base + ' (packed SDP - compact)';
-  const why = packFailReason ? ' - packing skipped: ' + packFailReason : '';
-  if (f === '1') return base + ' (deflated fallback' + why + ')';
-  return base + ' (plain fallback' + why + ')';
 }
 
 export async function decodeBlob(code) {

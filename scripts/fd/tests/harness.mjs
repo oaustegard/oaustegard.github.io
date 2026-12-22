@@ -1,4 +1,4 @@
-// Test harness for FileDrop transfer protocol v2.
+// Test harness for FileDrop transfer protocol v3.
 // Provides an in-memory ChannelAdapter pair, a recording StorageSink, and
 // File helpers, all matching scripts/fd/PROTOCOL.md exactly. No browser, no
 // WebRTC. Used by transfer.test.mjs (and reusable by others).
@@ -23,6 +23,8 @@ export { File };
  *       to substitute, or undefined to pass through. Use to inject corruption.
  *   manualDrain: if true, bufferedAmount only decreases when drain() is called,
  *       so backpressure can be asserted deterministically.
+ *   link = { latency, rate }: messages from this side take `latency` ms, behind each
+ *       other at `rate` bytes per ms (both optional), instead of arriving at once.
  */
 export class MockChannel {
   constructor(name) {
@@ -39,6 +41,9 @@ export class MockChannel {
     this.tap = null;
     this.manualDrain = false;
     this._pending = [];        // [{size}] awaiting manual drain
+    this.link = null;
+    this._onTheWay = [];
+    this._linkFree = 0;        // when the link has passed on everything it was given
   }
 
   static pair() {
@@ -63,7 +68,7 @@ export class MockChannel {
     this.bufferedAmount += size;
     if (this.manualDrain) this._pending.push(size);
 
-    queueMicrotask(() => {
+    this._afterLink(size, () => {
       if (!this.manualDrain) this._drainOne(size);
       const peer = this._peer;
       if (!peer || peer.closed) return;
@@ -86,6 +91,14 @@ export class MockChannel {
       }
       if (peer._msgCb) peer._msgCb(deliver);
     });
+  }
+
+  _afterLink(size, arrive) {
+    if (!this.link) { queueMicrotask(arrive); return; }
+    const { latency = 0, rate = Infinity } = this.link, now = performance.now();
+    this._linkFree = Math.max(now, this._linkFree) + size / rate;
+    this._onTheWay.push(arrive);
+    setTimeout(() => this._onTheWay.shift()(), this._linkFree - now + latency);
   }
 
   _drainOne(size) {
@@ -118,20 +131,12 @@ export class MockChannel {
     }
   }
 
-  /** Count binary CHUNK frames (kind===1) this side sent, optionally filtered. */
-  chunkFramesSent(pred) {
-    const out = [];
-    for (const f of this.sent) {
-      if (typeof f === 'string') continue;
-      const u8 = ArrayBuffer.isView(f) ? new Uint8Array(f.buffer, f.byteOffset, f.byteLength) : new Uint8Array(f);
-      if (u8.length < 6 || u8[0] !== 1) continue;
-      const fid = u8[1];
-      const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
-      const index = dv.getUint32(2, true);
-      const rec = { fid, index };
-      if (!pred || pred(rec)) out.push(rec);
-    }
-    return out;
+  /** The { fid, index } of every chunk frame this side sent. */
+  chunksSent() {
+    return this.sent.filter((f) => f instanceof ArrayBuffer).map((f) => {
+      const view = new DataView(f);
+      return { fid: view.getUint16(2, true), index: view.getUint32(4, true) };
+    });
   }
 
   controlSent() {
@@ -153,7 +158,7 @@ export class RecordingSink {
     this.finished = false;
     this.aborted = false;
   }
-  async begin(collectionMeta) { this.began = collectionMeta; }
+  async begin(offer) { this.began = offer; }
   async openFile(fileMeta) {
     const buf = new Uint8Array(fileMeta.size);
     const rec = { meta: fileMeta, buf, writes: [], closed: false, blob: null };
@@ -196,12 +201,6 @@ export function pseudoBytes(n, seed = 1) {
   return out;
 }
 
-/** SHA-256 hex of bytes, for test-side assertions independent of transfer.js. */
-export async function sha256hex(bytes) {
-  const d = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 /** Await until predicate() is true or timeout. Drives the microtask queue. */
 export async function until(predicate, { timeout = 2000, label = 'condition' } = {}) {
   const start = Date.now();
@@ -212,21 +211,29 @@ export async function until(predicate, { timeout = 2000, label = 'condition' } =
 }
 
 /**
- * Wire a Sender and Receiver over a fresh pair, auto-accepting the offer.
- * Returns { sender, receiver, sink, chanS, chanR, done } where done resolves
- * when the receiver emits 'done'. Import the classes lazily so the harness
- * loads even before transfer.js exists (tests import it themselves).
+ * Wire a Sender and Receiver over a fresh pair, accepting every offer into `sink`.
+ * `events` collects what the receiver emitted, as [name, payload].
  */
-export async function runTransfer(files, { Sender, Receiver, sink, tapR, tapS, autoAccept = true } = {}) {
+export function connect({ Sender, Receiver, sink = new RecordingSink(), accept = true } = {}) {
   const [chanS, chanR] = MockChannel.pair();
-  if (tapR) chanR.tap = tapR;
-  if (tapS) chanS.tap = tapS;
-  const theSink = sink || new RecordingSink();
-  const receiver = new Receiver(chanR, theSink);
-  let doneResolve; const done = new Promise((r) => { doneResolve = r; });
-  receiver.on('done', (info) => doneResolve(info));
-  if (autoAccept) receiver.onOffer((offer, accept) => accept());
+  const receiver = new Receiver(chanR);
   const sender = new Sender(chanS);
-  const sendP = sender.send(files);
-  return { sender, receiver, sink: theSink, chanS, chanR, done, sendP };
+  const events = [];
+  for (const name of ['progress', 'file', 'done', 'failed', 'withdrawn', 'outdated']) receiver.on(name, (p) => events.push([name, p]));
+  const offers = [];
+  receiver.onOffer((offer, yes, no) => { offers.push({ offer, yes, no }); if (accept) yes(sink); });
+  /** Drop the connection and pair the same two ends again. */
+  const reconnect = () => {
+    const [s2, r2] = MockChannel.pair();
+    receiver.resume(r2);
+    sender.resume(s2);
+    return [s2, r2];
+  };
+  return { sender, receiver, sink, chanS, chanR, events, offers, reconnect, names: () => events.map(([n]) => n) };
+}
+
+/** Resolve to the promise's value, or to 'STALLED' if it takes longer than `ms`. */
+export function orStall(promise, ms = 3000) {
+  let timer;
+  return Promise.race([promise, new Promise((r) => { timer = setTimeout(() => r('STALLED'), ms); })]).finally(() => clearTimeout(timer));
 }

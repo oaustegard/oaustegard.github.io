@@ -1,831 +1,664 @@
 /* ============================================================
    FileDrop app.js (DOM glue)
 
-   Extracted/refactored from fd.html's inline module. All WebRTC/SDP
-   transport now lives in signaling.js; all chunked/verified file
-   transfer lives in transfer.js; all disk/RAM landing lives in
-   storage.js. This module keeps everything DOM-shaped: role
-   selection on load, QR render + in-page camera scan, acoustic
-   signaling wiring, the reconnect panel, copy buttons, per-file
-   progress rows, wake lock, and the drag/drop + folder-pick UI.
+   signaling.js owns the WebRTC connection and its codes, transfer.js the
+   file protocol, storage.js where received bytes land. This module wires
+   them to the page: the invite and reply links, the optional QR codes, the
+   hand-over between tabs, file rows, and picking files.
 
-   See scripts/fd/PROTOCOL.md for the wire protocol this file's
-   Sender/Receiver usage is pinned against.
-
-   ---- Signaling API this file was written against ----
-   scripts/fd/signaling.js landed with this exact shape (see that
-   file's header comment for the authoritative version):
-     new Signaling(opts?)                         .iceServers etc auto-derived
-     .on(event, cb)
-       'code'          ({kind:'invite'|'answer', code, link})
-       'channelopen'   (RTCDataChannel)   - hand to transfer.js via wrapRtcChannel
-       'channelmessage'(data)             - unused here (transfer.js reads the
-                                            channel directly via its own adapter)
-       'channelclose'  ()
-       'statechange'   ({kind, state?})   kinds: ice, connected, disconnected,
-                                           closed, connecting, reconnecting, dead
-       'error'         (Error)
-     .isInviter, .wasConnected, .pc (public, used only for the
-       'have-local-offer' signalingState guard the scan/paste UI needs)
-     .createInvite() -> Promise<{code, link}>
-     .applyAnswer(codeOrLink) -> Promise<true>  (throws on failure)
-     .answerInvite(codeOrLink) -> Promise<{code, link}>
-     .resetPeer()
-     .reconnectAsInviter() -> Promise<{code, link}>
-     .reconnectAsScanner()
-     .checkAfterResume()   - call from a visibilitychange handler
+   Every import carries ?v=N, and so do the script tags in fd.html. GitHub
+   Pages lets browsers keep a file for ten minutes, so without the number a
+   visitor can get a mix of old and new modules after a deploy. Raise it in
+   all of them together (tests/page.test.mjs checks that they agree).
    ============================================================ */
 
-import { Signaling } from './signaling.js';
-import { Sender, Receiver } from './transfer.js';
-import { MemorySink, FsaSink, storageAvailable } from './storage.js';
-import { wrapRtcChannel } from './rtc-channel.js';
+import { Signaling, parseCode, codeKind } from './signaling.js?v=3';
+import { Sender, Receiver, VERSION } from './transfer.js?v=3';
+import { MemorySink, FsaSink, storageAvailable } from './storage.js?v=3';
+import { wrapRtcChannel } from './rtc-channel.js?v=3';
 
 const $ = (id) => document.getElementById(id);
-const setStatus = (t, ok) => { const s = $('status'); s.textContent = t; s.className = ok ? 'ok' : ''; };
-const showErr = (t) => { const e = $('err'); e.textContent = t; e.classList.add('on'); console.error('[filedrop]', t); };
+const setText = (id, text) => { $(id).textContent = text; };
+const setStatus = (text, ok) => { setText('status', text); $('status').className = ok ? 'ok' : ''; };
+const showErr = (text) => { setText('err', text); $('err').classList.add('on'); console.error('[filedrop]', text); };
 const clearErr = () => $('err').classList.remove('on');
+const visible = () => document.visibilityState === 'visible';
 
 function formatBytes(n) {
-  if (!Number.isFinite(n)) return '?';
   const units = ['B', 'KB', 'MB', 'GB'];
   let i = 0;
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
   return (i === 0 ? n : n.toFixed(1)) + ' ' + units[i];
 }
 
-/* ---------- QR / camera / wake-lock capability flags ----------
-   All optional. Missing any one degrades to the copy/paste path;
-   nothing here is required for the link-and-click signaling to work. */
-const HAS_QR_ENC = (typeof qrcode === 'function');           /* vendored qrcode-generator */
-const HAS_CAMERA = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
-const QR_MAX_CHARS = 1000;   /* beyond this a screen-to-camera scan is unreliable; hide the QR */
-let barcodeDetector = null;  /* set below if the native API supports qr_code (Chrome/Android) */
-const HAS_JSQR = (typeof jsQR === 'function');               /* vendored jsQR (Safari fallback) */
-const HAS_DIR_PICKER = (() => {
-  try { return 'webkitdirectory' in document.createElement('input'); } catch (e) { return false; }
-})();
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => { s.remove(); reject(new Error('could not load ' + src)); };
+    document.head.append(s);
+  });
+}
 
-(async () => {
-  try {
-    if ('BarcodeDetector' in window) {
-      const fmts = await window.BarcodeDetector.getSupportedFormats();
-      if (fmts.includes('qr_code')) barcodeDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
-    }
-  } catch (e) { barcodeDetector = null; }
-})();
-/* a reply can be scanned in-page iff we have a camera AND some decoder */
-const canScan = () => HAS_CAMERA && (barcodeDetector !== null || HAS_JSQR);
-
-if (!HAS_DIR_PICKER && $('btn-pick-dir')) $('btn-pick-dir').hidden = true;
-
-/* ---------- screen wake lock (iOS Safari 16.4+, Chrome, etc.) ----------
-   The QR must stay on-screen for the peer to scan, and the transfer
-   should not be interrupted by the display sleeping. Re-acquired when the
-   tab returns to the foreground, since iOS drops the lock on blur. */
+/* ---------- screen wake lock ----------
+   A sleeping screen ends the connection on a phone. The browser drops the
+   lock when the tab is hidden, so take it again on return. */
 let wakeLock = null;
 let wakeWanted = false;
 async function keepAwake() {
   wakeWanted = true;
   try {
-    if ('wakeLock' in navigator && wakeLock === null && document.visibilityState === 'visible') {
+    if ('wakeLock' in navigator && !wakeLock && visible()) {
       wakeLock = await navigator.wakeLock.request('screen');
       wakeLock.addEventListener('release', () => { wakeLock = null; });
     }
-  } catch (e) { /* rejected (e.g. low battery) - not fatal */ }
+  } catch (e) { /* refused, for example on low battery: not fatal */ }
 }
 function releaseAwake() {
   wakeWanted = false;
-  try { if (wakeLock) wakeLock.release(); } catch (e) {}
-  wakeLock = null;
-}
-document.addEventListener('visibilitychange', () => {
-  if (wakeWanted && wakeLock === null && document.visibilityState === 'visible') keepAwake();
-});
-
-/* ---------- render a code as a scannable QR ----------
-   Encodes the FULL url (invite or reply) so a phone camera app opens it
-   directly and the copy-link fallback stays identical. EC level L keeps
-   the module count low; format-2 codes land around 240-300 bytes = a
-   ~type-11 QR, comfortably scannable off a phone screen. */
-function renderQR(imgEl, blockEl, text) {
-  if (!HAS_QR_ENC || !imgEl || !blockEl) return;
-  if (text.length > QR_MAX_CHARS) { blockEl.hidden = true; return; }
-  try {
-    const qr = qrcode(0, 'L');   /* type 0 = auto-fit smallest version */
-    qr.addData(text);
-    qr.make();
-    imgEl.src = qr.createDataURL(8, 4);   /* 8px cells, 4-module quiet zone */
-    blockEl.hidden = false;
-  } catch (e) {
-    console.log('[qr] encode failed - falling back to link only:', e.message);
-    blockEl.hidden = true;
-  }
-}
-
-/* human-readable line about which wire format the code took.
-   (sdp-codec.js/signaling.js own the pack-fail diagnostic internally now;
-   app.js only sees the finished code, so this is length + format only.) */
-function describeCode(code, link) {
-  const f = code[0];
-  const base = link.length + ' chars, format ' + f;
-  if (f === '2') return base + ' (packed SDP - compact)';
-  if (f === '1') return base + ' (deflated fallback)';
-  return base + ' (plain fallback)';
+  if (wakeLock) wakeLock.release().catch(() => {});
 }
 
 /* ================================================================
-   Signaling: connection lifecycle, SDP code exchange, reconnect.
+   Pairing: this page always has an invite ready, and one box that
+   takes whatever the other side sends.
    ================================================================ */
 
 const signaling = new Signaling();
+const INVITE_MAX_AGE = 60000;    /* ms: an invite nobody has seen is replaced when it gets older */
 
-let isInviter = false;
+let invite = null;               /* { code, link, tag, isPublic, at } */
+let handedOut = false;           /* the link on screen may be on its way to someone: do not replace it */
 
-function showInvite(link) {
-  const code = (link.split('#o=')[1] || '').split('&')[0];
-  $('invite-text').value = link;
-  $('invite-code-info').textContent = describeCode(code, link);
-  $('invite-out').hidden = false;
-  $('s-step2').hidden = false;
-  $('gather-hint').hidden = true;
-  renderQR($('invite-qr'), $('invite-qr-block'), link);
-  if (canScan()) { $('btn-scan-reply').hidden = false; $('btn-connect').classList.remove('primary'); }
-  keepAwake();   /* their camera needs this screen lit to read the invite QR */
-  setStatus('Invite ready — waiting for the reply link');
-  if (link.length > 8000) {
-    showErr('Invite link is unusually long (' + link.length + ' chars); if your ' +
-            'IM truncates it, send the text below as a code instead and have ' +
-            'the recipient open the page and append it to the URL after #o=');
-  }
-}
-
-function showReply(link) {
-  const code = (link.split('#a=')[1] || '').split('&')[0];
-  $('answer-out').value = link;
-  $('reply-code-info').textContent = describeCode(code, link);
-  $('btn-copy-answer').disabled = false;
-  $('answer-hint').textContent = 'Click it, or let them scan the code below. Leave this page open.';
-  renderQR($('reply-qr'), $('reply-qr-block'), link);
-  keepAwake();   /* the sender scans this screen - keep it lit */
-  setStatus('Reply ready — waiting for sender to connect');
-}
-
-async function createInvite() {
-  clearErr();
-  $('btn-create').disabled = true;
-  $('gather-hint').hidden = false;
-  setStatus('Gathering…');
+/* The invite is made when the page opens, so the link is there before anyone asks for it. */
+async function makeInvite() {
+  invite = null;
+  handedOut = false;
+  for (const id of ['btn-copy-link', 'btn-share-link', 'btn-invite-qr']) $(id).disabled = true;
+  hideQR('invite');
+  setText('invite-hint', 'Making the link…');
   try {
-    isInviter = true;
-    const { link } = await signaling.createInvite();
-    showInvite(link);
-    listenForReply();
+    const made = await signaling.createInvite();
+    if (!made) return;
+    invite = { ...made, at: Date.now() };
+    $('invite-text').value = invite.link;
+    for (const id of ['btn-copy-link', 'btn-share-link', 'btn-invite-qr']) $(id).disabled = false;
+    setText('invite-hint', reachHint(invite));
+    takeFromMailbox();
   } catch (e) {
-    showErr('Could not create invite: ' + e.message);
-    $('btn-create').disabled = false;
-    $('gather-hint').hidden = true;
-    setStatus('Idle');
+    setText('invite-hint', '');
+    showErr('Could not make an invite: ' + e.message);
   }
 }
 
-async function applyAnswer(codeIn) {
+/* Addresses go stale: the laptop slept, the phone changed networks, a router forgot the port. */
+function refreshInvite() {
+  if (invite && !handedOut && visible() && signaling.awaitingReply && Date.now() - invite.at > INVITE_MAX_AGE) makeInvite();
+}
+setInterval(refreshInvite, 15000);
+
+const reachHint = (made) => (made.isPublic || location.hash.includes('nostun') ? ''
+  : 'Your network hides its public address, so this only works for someone on the same network.');
+
+function handOut() {
+  handedOut = true;
+  keepAwake();
+  setStatus('Waiting for their reply');
+}
+
+/** Take a link or code of either kind: pasted, scanned or picked up from another tab. */
+async function useCode(text) {
   clearErr();
+  const parsed = parseCode(text);
+  if (!parsed) { showErr('There is no FileDrop link or code in that text.'); return false; }
+  if (invite && parsed.code === invite.code) { showErr('That is your own link. Send it to the other person.'); return false; }
   try {
-    await signaling.applyAnswer(codeIn);
-    $('btn-connect').disabled = true;
-    setStatus('Connecting…');
+    if (await codeKind(parsed) === 'invite') await answer(parsed);
+    else await signaling.applyAnswer(parsed);
+    $('answer-in').value = '';
     return true;
   } catch (e) {
-    showErr('Could not apply the reply: ' + e.message);
+    showErr('Could not use that code: ' + e.message);
     return false;
   }
 }
 
-async function answerInvite(code) {
-  isInviter = false;
+async function answer(parsed, showCode) {
+  invite = null;
   $('sender-flow').hidden = true;
   $('receiver-flow').hidden = false;
-  setStatus('Answering…');
+  setStatus('Making the reply…');
+  let reply;
   try {
-    const { link } = await signaling.answerInvite(code);
-    showReply(link);
-    /* strip the offer from the address bar so a reload does not
-       try to answer a consumed offer */
-    history.replaceState(null, '', location.pathname + location.search);
+    reply = await signaling.answerInvite(parsed);
   } catch (e) {
-    showErr('Could not answer the invite: ' + e.message);
-    setStatus('Failed');
+    $('receiver-flow').hidden = true;
+    $('sender-flow').hidden = false;
+    setStatus('Not connected');
+    makeInvite();
+    throw e;
   }
+  if (!reply) return;
+  $('answer-out').value = reply.link;
+  for (const id of ['btn-copy-answer', 'btn-share-answer', 'btn-reply-qr']) $(id).disabled = false;
+  setText('answer-hint', reachHint(reply));
+  keepAwake();
+  setStatus('Waiting for them to open your reply');
+  if (showCode) toggleQR('reply');
 }
 
-/* ---------- reply-link bridge (BroadcastChannel) ----------
-   A clicked reply link opens a NEW tab, but the pending offer lives in
-   the ORIGINAL invite tab's memory (inside `signaling`). The new tab is a
-   courier: it broadcasts the answer on a same-origin channel; the invite
-   tab applies it and acks; the courier then tells the user it can be
-   closed. This bridging is page-lifecycle glue, not transport, so it
-   stays here rather than in signaling.js. */
-
-const BC_NAME = 'filedrop-manual-signal';
-let bc = null;
-
-function listenForReply() {
-  if (typeof BroadcastChannel !== 'function') {
-    console.log('[bridge] BroadcastChannel unavailable - paste fallback only');
-    return;
+signaling.on('statechange', ({ kind }) => {
+  switch (kind) {
+    case 'connecting':
+      setStatus('Connecting…');
+      break;
+    case 'retrying':
+      if (signaling.isInviter) setStatus('Still trying. Their page has to be open, and on a phone it has to be on screen.');
+      break;
+    case 'failed':
+      pairAgain('No connection', 'The two devices could not reach each other. Some company networks, VPNs and ' +
+        'mobile networks block direct connections. Try the same Wi-Fi on both, or switch off a VPN, and send a new link.');
+      break;
+    case 'connected': setStatus('Connected ✓', true); break;
+    case 'disconnected': setStatus('Connection interrupted…'); break;
+    case 'reconnecting': setStatus('Reconnecting…'); break;
+    case 'dead': onConnectionDead(); break;
+    default: break;
   }
-  bc = new BroadcastChannel(BC_NAME);
-  bc.onmessage = async (ev) => {
-    const d = ev.data;
-    if (!d || d.t !== 'answer') return;
-    console.log('[bridge] reply received via broadcast');
-    const ok = await applyAnswer(d.code);
-    if (ok) bc.postMessage({ t: 'ack' });
-  };
-}
-
-async function courierDeliver(code) {
-  $('sender-flow').hidden = true;
-  $('courier-flow').hidden = false;
-  setStatus('Delivering…');
-  const fallback = () => {
-    $('courier-title').textContent = 'Reply not delivered';
-    $('courier-msg').hidden = true;
-    $('courier-fallback').hidden = false;
-    $('courier-code').value = code;
-    setStatus('Manual step needed');
-  };
-  if (typeof BroadcastChannel !== 'function') { fallback(); return; }
-  const ch = new BroadcastChannel(BC_NAME);
-  const acked = new Promise((resolve) => {
-    ch.onmessage = (ev) => { if (ev.data && ev.data.t === 'ack') resolve(true); };
-    setTimeout(() => resolve(false), 1500);
-  });
-  ch.postMessage({ t: 'answer', code: code });
-  if (await acked) {
-    $('courier-title').textContent = 'Reply delivered';
-    $('courier-msg').textContent = 'The connection is completing in your original ' +
-      'FileDrop tab. You can close this tab.';
-    setStatus('Delivered ✓', true);
-  } else {
-    fallback();
-  }
-  ch.close();
-}
-
-/* ---------- reconnect UI ----------
-   Shown when an established connection dies (e.g. iOS app switch).
-   signaling.js does the ICE-restart-over-channel attempt first; this
-   panel only appears once it gives up and emits statechange:'dead'. */
-
-function hideReconnect() { $('reconnect').hidden = true; }
-
-function onConnectionDead() {
-  setStatus('Disconnected');
-  releaseAwake();
-  if (activeRecvRows) activeRecvRows.forEach(({ row }) => row.set('Interrupted — waiting to reconnect…', 'bad'));
-  if (activeSendRows) activeSendRows.forEach((row) => row && row.set('Interrupted — will resume after reconnecting', 'bad'));
-  pendingOffer = null;
-  $('toast').classList.remove('on');
-  $('reconnect').hidden = false;
-  if (canScan()) $('btn-reconn-scan').hidden = false;
-  if (FDAcoustic.canListen) $('btn-ac-reconn-listen').hidden = false;
-  $('reconnect').scrollIntoView({ behavior: 'smooth', block: 'center' });
-}
-
-function reconnectAsInviter() {
-  hideReconnect();
-  $('receiver-flow').hidden = true;
-  $('sender-flow').hidden = false;
-  $('invite-out').hidden = true;
-  $('s-step2').hidden = true;
-  $('btn-create').disabled = false;
-  $('btn-connect').disabled = false;
-  isInviter = true;
-  signaling.reconnectAsInviter()
-    .then(({ link }) => { showInvite(link); listenForReply(); })
-    .catch((e) => showErr('Could not create invite: ' + e.message));
-  $('sender-flow').scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-
-function reconnectAsScanner() {
-  hideReconnect();
-  signaling.reconnectAsScanner();
-  startScan('invite');
-}
-
-/* iOS resume: events were frozen while suspended, so signaling's own
-   state handlers may never have fired. Ask it to check directly. */
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') return;
-  setTimeout(() => signaling.checkAfterResume(), 1200);   /* give a surviving connection a beat to report itself */
 });
 
+/* ---------- a lost connection ----------
+   Both pages go back to the pairing steps with their transfer state intact. Either side can send its
+   new link; the other pastes it. */
+
+function pairAgain(title, text) {
+  setStatus('Not connected');
+  setText('reconnect-title', title);
+  setText('reconnect-text', text);
+  $('reconnect').hidden = false;
+  $('receiver-flow').hidden = true;
+  $('sender-flow').hidden = false;
+  makeInvite();
+  $('reconnect').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function onConnectionDead() {
+  releaseAwake();
+  const unfinished = sending || receiving;
+  for (const batch of [sending, receiving]) if (batch) batch.pause('Interrupted');
+  pairAgain('Connection lost', 'Switching apps on a phone often does this. One of you sends the new link below and the ' +
+    'other pastes it into the box on this page.' + (unfinished ? ' The transfer then carries on where it stopped.' : ''));
+}
+
+/* iOS freezes a hidden page, so look at the connection when it comes back. */
+document.addEventListener('visibilitychange', () => {
+  if (!visible()) return;
+  if (wakeWanted) keepAwake();
+  refreshInvite();
+  takeFromMailbox();
+  setTimeout(() => signaling.checkAfterResume(), 1200);   /* give a surviving connection time to report itself */
+});
+
+/* Tell the other side at once instead of letting it time out. */
+window.addEventListener('pagehide', (ev) => { if (!ev.persisted) signaling.resetPeer(); });
+window.addEventListener('beforeunload', (ev) => { if (sending || receiving) ev.preventDefault(); });
+
 /* ================================================================
-   Transfer: wire signaling's open channel to transfer.js's
-   Sender/Receiver, and those to storage.js's sink + the file rows.
+   A clicked reply link opens a new tab, but the connection it belongs to
+   lives in the tab that made the invite. The new tab passes the reply on:
+   by BroadcastChannel, and through localStorage for an invite tab that is
+   frozen in the background (phones do that) and looks when it wakes up.
    ================================================================ */
+
+const MAILBOX = 'filedrop:reply';
+const MAILBOX_MAX_AGE = 15 * 60 * 1000;
+const tabs = typeof BroadcastChannel === 'function' ? new BroadcastChannel('filedrop-manual-signal') : null;
+
+function readMailbox() {
+  try {
+    const mail = JSON.parse(localStorage.getItem(MAILBOX));
+    return mail && Date.now() - mail.at < MAILBOX_MAX_AGE ? mail : null;
+  } catch (e) { return null; }
+}
+function writeMailbox(mail) {
+  try { if (mail) localStorage.setItem(MAILBOX, JSON.stringify(mail)); else localStorage.removeItem(MAILBOX); } catch (e) { /* private mode */ }
+}
+
+/* only the tab whose invite was answered may take the reply */
+const isForThisTab = (mail) => !!(mail && signaling.awaitingReply && invite && (mail.tag ? mail.tag === invite.tag : handedOut));
+
+async function takeReply(mail) {
+  if (!isForThisTab(mail)) return;
+  writeMailbox(null);
+  if (await useCode('#a=' + mail.code + (mail.tag ? '&i=' + mail.tag : '')) && tabs) tabs.postMessage({ t: 'ack', code: mail.code });
+}
+function takeFromMailbox() { takeReply(readMailbox()); }
+
+function waitForHandOver() {
+  if (tabs) tabs.addEventListener('message', ({ data }) => { if (data && data.t === 'answer') takeReply(data); });
+  window.addEventListener('storage', (ev) => { if (ev.key === MAILBOX && ev.newValue) takeFromMailbox(); });
+}
+
+function passOn(parsed) {
+  $('sender-flow').hidden = true;
+  $('transfer').hidden = true;
+  $('courier-flow').hidden = false;
+  setStatus('Passing the reply on…');
+  const mail = { t: 'answer', code: parsed.code, tag: parsed.tag, at: Date.now() };
+  $('courier-code').value = location.href;
+  writeMailbox(mail);
+  if (tabs) tabs.postMessage(mail);
+  const retry = setInterval(() => { if (tabs) tabs.postMessage(mail); }, 700);
+  const slow = setTimeout(() => {
+    setText('courier-title', 'Go back to your FileDrop tab');
+    setText('courier-msg', 'The tab where you made the invite picks up this reply as soon as you switch to it.');
+    $('courier-fallback').hidden = false;
+    setStatus('Waiting for your other tab');
+  }, 2000);
+  if (tabs) tabs.addEventListener('message', ({ data }) => {
+    if (!data || data.t !== 'ack' || data.code !== mail.code) return;
+    clearInterval(retry);
+    clearTimeout(slow);
+    writeMailbox(null);
+    $('courier-fallback').hidden = true;
+    setText('courier-title', 'Reply delivered');
+    setText('courier-msg', 'The connection continues in the FileDrop tab where you made the invite. You can close this one.');
+    setStatus('Delivered ✓', true);
+  });
+}
+
+/* ================================================================
+   Transfer: one batch at a time in each direction.
+   ================================================================ */
+
+const DIRECT_DOWNLOAD_MAX = 256 * 1024 * 1024;  /* a larger file goes straight to disk where the browser can do that */
+const MANY_FILES = 8;                           /* more than this share one row */
 
 let sender = null;
 let receiver = null;
-let sink = null;
-let firstChannel = true;
+let sending = null;       /* Batch on its way out */
+let receiving = null;     /* Batch on its way in */
+let shownOffer = null;    /* { offer, accept, decline } waiting for a click */
+const outbox = [];        /* [{ items, batch }] chosen but not offered yet */
 
-let pendingOffer = null;     // { offer, accept, decline } awaiting user's accept/decline click
-let activeRecvRows = null;   // Map<fid, { row, meta }> for the in-flight incoming collection
-let activeSendRows = null;   // Array<row> (indexed by fid order) for the in-flight outgoing batch
-let sendBusy = false;
-let sendQueueBatches = [];   // [{ items, rows }] queued while a send is already in flight
-
-function newFileRow(name, size) {
-  const el = document.createElement('div');
-  el.className = 'file-row';
-  el.innerHTML = '<div class="f-line"><span class="f-name"></span>' +
-                 '<span class="f-size"></span><span class="f-status"></span></div>' +
-                 '<div class="bar-wrap"><div class="bar"></div></div>';
-  el.querySelector('.f-name').textContent = name;
-  el.querySelector('.f-size').textContent = formatBytes(size);
-  $('files').prepend(el);
-  const bar = el.querySelector('.bar');
-  const status = el.querySelector('.f-status');
-  return {
-    set(text, cls) {
-      status.textContent = text;
-      status.className = 'f-status' + (cls ? ' ' + cls : '');
-      if (cls === 'ok') { el.classList.add('done'); bar.style.width = '100%'; }
-      if (cls === 'bad') bar.style.width = '0%';
-    },
-    progress(done, total, verb) {
-      const pct = total ? Math.round(done / total * 100) : 0;
-      bar.style.width = pct + '%';
-      status.textContent = verb + ' ' + formatBytes(done) + ' / ' + formatBytes(total) + ' · ' + pct + '%';
+/** The rows of one collection, and its progress. */
+class Batch {
+  constructor(files, { verb, oneRow }) {
+    this.verb = verb;
+    this.samples = [];
+    this.rows = [];
+    let start = 0;
+    for (const f of files) {
+      const last = this.rows[this.rows.length - 1];
+      if (oneRow && last) { last.size += f.size; last.count++; } else this.rows.push({ name: f.name, start, size: f.size, count: 1, state: '' });
+      start += f.size;
     }
-  };
-}
-
-function seedRecvRows(files) {
-  const map = new Map();
-  for (const f of files) {
-    const row = newFileRow(f.name, f.size);
-    row.set('Receiving…');
-    map.set(f.fid, { row, meta: f });
+    for (const row of this.rows) this._render(row);
   }
-  return map;
-}
 
-function wireReceiver(recv) {
-  recv.onOffer((offer, accept, decline) => {
-    if (pendingOffer) { decline(); return; }   /* one collection at a time, mirrors old single-file gate */
-    pendingOffer = { offer, accept, decline };
-    const multi = offer.files.length !== 1;
-    $('toast-title').textContent = 'Incoming ' + (multi ? 'files' : 'file');
-    $('toast-file').textContent = multi
-      ? offer.files.length + ' files · ' + formatBytes(offer.totalSize)
-      : offer.files[0].name + ' · ' + formatBytes(offer.files[0].size);
-    $('toast').classList.add('on');
-  });
+  _render(row) {
+    row.el = $('file-row').content.firstElementChild.cloneNode(true);
+    const folder = row.name.split('/')[0];
+    row.el.querySelector('.f-name').textContent = row.count === 1 ? row.name
+      : (row.name.includes('/') ? folder + ' (' + row.count + ' files)' : row.count + ' files');
+    row.el.querySelector('.f-size').textContent = formatBytes(row.size);
+    row.el.querySelector('progress').setAttribute('aria-label', row.name);
+    $('files').prepend(row.el);
+  }
 
-  recv.on('progress', ({ fid, receivedBytes, sentBytes, totalBytes }) => {
-    const entry = activeRecvRows && activeRecvRows.get(fid);
-    if (!entry) return;
-    const done = receivedBytes != null ? receivedBytes : (sentBytes || 0);
-    entry.row.progress(done, totalBytes || entry.meta.size, 'Receiving');
-  });
+  _set(row, state, text) {
+    row.state = state;
+    row.el.className = 'file-row ' + state;
+    row.el.querySelector('.f-status').textContent = text;
+    if (state === 'ok') row.el.querySelector('progress').value = 1;
+  }
 
-  recv.on('file', ({ fid, blob }) => {
-    const entry = activeRecvRows && activeRecvRows.get(fid);
-    if (!entry) return;
-    if (blob) {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = entry.meta.name; a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-      entry.row.set('Received, verified ✓ — saved to your Downloads folder', 'ok');
-    } else {
-      entry.row.set('Received, verified ✓ — saved to disk', 'ok');
+  say(text) { for (const row of this.rows) if (!row.state) this._set(row, '', text); }
+  pause(text) { this.samples = []; this.say(text); }
+  end(state, text) { for (const row of this.rows) if (!row.state) this._set(row, state, text); }
+
+  progress(bytes) {
+    const now = performance.now();
+    const last = this.samples[this.samples.length - 1];
+    if (last && now - last[0] < 100) return;      /* reports can arrive hundreds of times a second */
+    this.samples.push([now, bytes]);
+    while (this.samples.length > 2 && now - this.samples[0][0] > 3000) this.samples.shift();
+    const [t0, b0] = this.samples[0];
+    const rate = now - t0 > 400 ? (bytes - b0) / (now - t0) * 1000 : 0;
+    for (const row of this.rows) {
+      if (row.state) continue;
+      const done = Math.min(row.size, bytes - row.start);
+      if (done <= 0) break;
+      row.el.querySelector('progress').value = done / row.size;
+      const left = rate ? Math.ceil((row.size - done) / rate) : 0;
+      this._set(row, '', this.verb + ' ' + formatBytes(done) + (rate ? ' · ' + formatBytes(rate) + '/s · ' +
+        (left < 90 ? left + ' s' : Math.round(left / 60) + ' min') + ' left' : ''));
     }
-  });
+  }
 
-  recv.on('done', () => { activeRecvRows = null; });
-
-  recv.on('error', (err) => {
-    showErr('Receive failed: ' + (err && err.message ? err.message : err));
-    if (activeRecvRows) activeRecvRows.forEach(({ row }) => row.set('Failed', 'bad'));
-  });
+  /** File number `fid` has arrived. With a blob, it also gets a Save link that keeps working. */
+  received(fid, name, blob) {
+    const row = this.rows.length === 1 ? this.rows[0] : this.rows[fid];
+    if (row.count > 1) return;            /* the shared row is done when the batch is */
+    if (!blob) { this._set(row, 'ok', 'Checked and saved ✓'); return; }
+    this._set(row, 'ok', 'Checked ✓ In your downloads, or ');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);   /* kept until the page closes: a phone asks first, and the answer can take a while */
+    a.download = name.split('/').pop();
+    a.textContent = 'save it again';
+    row.el.querySelector('.f-status').append(a);
+    downloads.push(a);
+    if (downloads.length === 1) nextDownload();
+  }
 }
 
-function wireSender(snd) {
-  snd.on('progress', ({ fid, sentBytes, totalBytes }) => {
-    const row = activeSendRows && activeSendRows[fid];
-    if (row) row.progress(sentBytes, totalBytes, 'Sending');
+/* browsers drop downloads that start at the same moment */
+const downloads = [];
+function nextDownload() {
+  if (!downloads.length) return;
+  downloads[0].click();
+  setTimeout(() => { downloads.shift(); nextDownload(); }, 300);
+}
+
+function wireReceiver() {
+  receiver.onOffer((offer, accept, decline) => {
+    shownOffer = { offer, accept, decline };
+    const n = offer.files.length;
+    setText('toast-title', n === 1 ? 'Incoming file' : 'Incoming files');
+    setText('toast-file', (n === 1 ? offer.files[0].name : n + ' files') + ' · ' + formatBytes(offer.totalSize));
+    $('toast').classList.add('on');
+    document.title = '● Incoming · FileDrop';
   });
-  snd.on('done', () => {
-    if (activeSendRows) activeSendRows.forEach((row) => row && row.set('Sent ✓', 'ok'));
-    activeSendRows = null;
-    sendBusy = false;
-    drainSendQueue();
-  });
-  snd.on('declined', () => {
-    if (activeSendRows) activeSendRows.forEach((row) => row && row.set('Declined by peer', 'bad'));
-    activeSendRows = null;
-    sendBusy = false;
-    drainSendQueue();
-  });
-  snd.on('error', (err) => {
-    showErr('Send failed: ' + (err && err.message ? err.message : err));
-    if (activeSendRows) activeSendRows.forEach((row) => row && row.set('Failed', 'bad'));
-    activeSendRows = null;
-    sendBusy = false;
-    drainSendQueue();
-  });
+  receiver.on('withdrawn', closeToast);
+  receiver.on('progress', ({ bytes }) => { if (receiving) receiving.progress(bytes); });
+  receiver.on('file', ({ fid, name, blob }) => { if (receiving) receiving.received(fid, name, blob); });
+  receiver.on('done', () => { if (receiving) receiving.end('ok', 'Checked and saved ✓'); receiving = null; });
+  receiver.on('failed', ({ reason }) => { if (receiving) receiving.end('bad', 'Stopped: ' + reason); receiving = null; });
+  receiver.on('outdated', () => warnOutdated());
+}
+
+function closeToast() {
+  shownOffer = null;
+  $('toast').classList.remove('on');
+  document.title = pageTitle;
+}
+const pageTitle = document.title;
+
+$('accept-btn').addEventListener('click', () => {
+  if (!shownOffer) return;
+  const { offer, accept } = shownOffer;
+  closeToast();
+  const many = offer.files.length > 1;
+  const toDisk = many ? storageAvailable('folder') : storageAvailable('file') && offer.totalSize > DIRECT_DOWNLOAD_MAX;
+  receiving = new Batch(offer.files, { verb: 'Received', oneRow: toDisk && offer.files.length > MANY_FILES });
+  receiving.say('Waiting for data…');
+  accept(toDisk ? new FsaSink() : new MemorySink());
+});
+
+$('decline-btn').addEventListener('click', () => {
+  if (!shownOffer) return;
+  const { decline } = shownOffer;
+  closeToast();
+  decline();
+});
+
+function queueSend(items) {
+  if (!items.length) return;
+  const files = items.map(({ file, path }) => ({ name: path, size: file.size }));
+  const batch = new Batch(files, { verb: 'Sent', oneRow: files.length > MANY_FILES });
+  batch.say(sender ? 'Queued' : 'Goes out when you are connected');
+  outbox.push({ items, batch });
+  sendNext();
+}
+
+async function sendNext() {
+  if (sending || !sender || !outbox.length) return;
+  const { items, batch } = outbox.shift();
+  sending = batch;
+  batch.say('Waiting for them to accept…');
+  try {
+    const { status, reason } = await sender.send(items);
+    if (status === 'done') batch.end('ok', 'Sent ✓');
+    else if (status === 'declined') batch.end('bad', 'Declined by the other side');
+    else batch.end('bad', 'Stopped: ' + reason);
+  } catch (e) {
+    batch.end('bad', 'Stopped: ' + e.message);
+  }
+  sending = null;
+  sendNext();
+}
+
+function warnOutdated() {
+  showErr('The other page is running a different version of FileDrop. Reload both pages and pair again.');
 }
 
 signaling.on('channelopen', (dc) => {
   clearErr();
-  hideReconnect();
   setStatus('Connected ✓', true);
-  $('sender-flow').hidden = true;
-  $('receiver-flow').hidden = true;
-  $('transfer').classList.add('on');
-  keepAwake();   /* keep the display alive for the duration of the transfer */
+  for (const id of ['sender-flow', 'receiver-flow', 'reconnect']) $(id).hidden = true;
+  stopScan();
+  keepAwake();
+  setText('drop-hint', 'Either of you can send, as often as you like.');
 
-  const adapter = wrapRtcChannel(dc);
+  const channel = wrapRtcChannel(dc);
+  const noHello = setTimeout(warnOutdated, 5000);
+  channel.onMessage((data) => {
+    if (typeof data !== 'string' || !data.startsWith('{"type":"HELLO"')) return;
+    clearTimeout(noHello);
+    if (JSON.parse(data).v !== VERSION) warnOutdated();
+  });
+  channel.onClose(() => clearTimeout(noHello));
+  channel.send(JSON.stringify({ type: 'HELLO', v: VERSION }));
 
-  if (firstChannel) {
-    firstChannel = false;
-    /* Feature 3: stream to disk via File System Access when available so
-       large transfers skip the ~2 GiB in-RAM cap; MemorySink is the
-       fallback (and the only option for the sender-side blob-in-RAM path
-       today, since nothing here needs to read files from disk to send). */
-    sink = storageAvailable() ? new FsaSink() : new MemorySink();
-    sender = new Sender(adapter);
-    receiver = new Receiver(adapter, sink);
-    wireSender(sender);
-    wireReceiver(receiver);
+  if (!sender) {
+    receiver = new Receiver(channel);
+    sender = new Sender(channel);
+    sender.on('progress', ({ bytes }) => { if (sending) sending.progress(bytes); });
+    wireReceiver();
   } else {
-    /* Reconnect: same Sender/Receiver instances, rebound to the fresh
-       channel. Per PROTOCOL.md they resume in-flight state (resend/receive
-       only the gap) rather than restarting from scratch. */
-    if (sender) sender.resume(adapter);
-    if (receiver) receiver.resume(adapter);
+    receiver.resume(channel);     /* the same objects carry an unfinished transfer over to the new connection */
+    sender.resume(channel);
   }
+  sendNext();
 });
 
-signaling.on('channelclose', () => { releaseAwake(); });
+/* ---------- choosing files ---------- */
 
-signaling.on('statechange', (info) => {
-  switch (info.kind) {
-    case 'connected': setStatus('Connected ✓', true); hideReconnect(); break;
-    case 'disconnected': setStatus('Disconnected'); break;
-    case 'closed': setStatus('Disconnected'); break;
-    case 'connecting': setStatus('Connecting…'); break;
-    case 'reconnecting': setStatus('Reconnecting…'); break;
-    case 'dead': onConnectionDead(); break;
-    default: break;   /* 'ice' - raw iceConnectionState, no direct UI mapping needed */
-  }
-});
+const itemsFromFileList = (list) => Array.from(list, (file) => ({ file, path: file.webkitRelativePath || file.name }));
 
-signaling.on('error', (err) => {
-  const msg = err && err.message ? err.message : String(err);
-  showErr(msg);
-  if (/Connection failed/.test(msg)) setStatus('Failed');
-});
-
-/* ---------- outgoing send queue (single collection in flight at a time,
-   mirrors the old single-file `sending`/`sendQueue` gate) ---------- */
-
-function queueSend(items) {
-  if (!sender) { showErr('Not connected.'); return; }
-  if (!items.length) return;
-  const rows = items.map((it) => {
-    const file = it.file || it;
-    const path = it.path || file.name;
-    const row = newFileRow(path, file.size);
-    row.set('Queued…');
-    return row;
-  });
-  sendQueueBatches.push({ items, rows });
-  drainSendQueue();
-}
-
-function drainSendQueue() {
-  if (sendBusy) return;
-  const next = sendQueueBatches.shift();
-  if (!next) return;
-  sendBusy = true;
-  activeSendRows = next.rows;
-  next.rows.forEach((row) => row.set('Sending…'));
-  sender.send(next.items).catch((err) => {
-    showErr('Send failed: ' + (err && err.message ? err.message : err));
-    next.rows.forEach((row) => row.set('Failed', 'bad'));
-    activeSendRows = null;
-    sendBusy = false;
-    drainSendQueue();
-  });
-}
-
-$('accept-btn').addEventListener('click', () => {
-  $('toast').classList.remove('on');
-  if (!pendingOffer) return;
-  const { offer, accept } = pendingOffer;
-  pendingOffer = null;
-  /* Wiring note from storage.js's author: FsaSink only enters directory
-     mode when preferDirectory:true or a file name contains '/'. It does
-     NOT infer directory mode from file count, so a >1-file flat offer
-     needs preferDirectory forced on here or the user gets a save-picker
-     prompt per file instead of one folder pick. */
-  if (sink instanceof FsaSink) sink.preferDirectory = offer.files.length > 1;
-  activeRecvRows = seedRecvRows(offer.files);
-  accept();
-});
-
-$('decline-btn').addEventListener('click', () => {
-  $('toast').classList.remove('on');
-  if (!pendingOffer) return;
-  const { decline } = pendingOffer;
-  pendingOffer = null;
-  decline();
-});
-
-/* ---------- feature 5: directory / multi-file send ----------
-   webkitdirectory input + drag-drop of a folder both gather
-   {file, path} items with the relative path preserved, so the
-   receiver's FsaSink can recreate the folder structure. Falls back
-   gracefully: no webkitdirectory support hides the folder button; no
-   DataTransferItem.webkitGetAsEntry support drops to a flat file list. */
-
-function itemsFromFileList(fileList) {
-  return Array.from(fileList).map((f) => ({ file: f, path: f.webkitRelativePath || f.name }));
-}
-
-function walkEntry(entry, prefix, out) {
-  return new Promise((resolve) => {
-    if (entry.isFile) {
-      entry.file((file) => { out.push({ file, path: prefix + entry.name }); resolve(); }, () => resolve());
-    } else if (entry.isDirectory) {
-      const reader = entry.createReader();
-      const readAll = () => {
-        reader.readEntries(async (entries) => {
-          if (!entries.length) { resolve(); return; }
-          await Promise.all(entries.map((e) => walkEntry(e, prefix + entry.name + '/', out)));
-          readAll();   /* readEntries() may need multiple calls to exhaust a large directory */
-        }, () => resolve());
-      };
-      readAll();
-    } else {
-      resolve();
+async function walkEntry(entry, prefix, out) {
+  if (entry.isFile) {
+    const file = await new Promise((resolve) => entry.file(resolve, () => resolve(null)));
+    if (file) out.push({ file, path: prefix + entry.name });
+  } else if (entry.isDirectory) {
+    const reader = entry.createReader();
+    for (;;) {      /* readEntries() hands out a large folder in portions */
+      const entries = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
+      if (!entries.length) return;
+      for (const e of entries) await walkEntry(e, prefix + entry.name + '/', out);
     }
-  });
+  }
 }
 
-async function filesFromDataTransfer(dt) {
+async function filesFromDrop(dt) {
+  const entries = Array.from(dt.items || [], (item) => item.webkitGetAsEntry && item.webkitGetAsEntry()).filter(Boolean);
+  if (!entries.length) return itemsFromFileList(dt.files);
   const out = [];
-  if (dt.items && dt.items.length && typeof dt.items[0].webkitGetAsEntry === 'function') {
-    const entries = [];
-    for (const item of dt.items) {
-      const entry = item.webkitGetAsEntry && item.webkitGetAsEntry();
-      if (entry) entries.push(entry);
-    }
-    if (entries.length) {
-      await Promise.all(entries.map((e) => walkEntry(e, '', out)));
-      return out;
-    }
-  }
-  /* fallback: flat files, no folder-walk support */
-  for (const f of dt.files) out.push({ file: f, path: f.name });
+  for (const entry of entries) await walkEntry(entry, '', out);
   return out;
 }
 
-$('btn-pick').addEventListener('click', () => {
-  const inp = $('file-input');
-  inp.value = '';
-  inp.onchange = () => { if (inp.files.length) queueSend(itemsFromFileList(inp.files)); };
-  inp.click();
-});
-
-if ($('btn-pick-dir')) {
-  $('btn-pick-dir').addEventListener('click', () => {
-    const inp = $('dir-input');
-    if (!inp) return;
-    inp.value = '';
-    inp.onchange = () => { if (inp.files.length) queueSend(itemsFromFileList(inp.files)); };
-    inp.click();
-  });
+for (const [button, input] of [['btn-pick', 'file-input'], ['btn-pick-dir', 'dir-input']]) {
+  $(button).addEventListener('click', () => { $(input).value = ''; $(input).click(); });
+  $(input).addEventListener('change', () => queueSend(itemsFromFileList($(input).files)));
 }
+if (!('webkitdirectory' in $('dir-input'))) $('btn-pick-dir').hidden = true;
 
-const dz = $('dropzone');
-dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('hover'); });
-dz.addEventListener('dragleave', () => dz.classList.remove('hover'));
-dz.addEventListener('drop', (e) => {
-  e.preventDefault();
-  dz.classList.remove('hover');
-  if (!e.dataTransfer) return;
-  filesFromDataTransfer(e.dataTransfer).then((items) => { if (items.length) queueSend(items); });
+/* the whole window takes a drop: a file that misses the box would otherwise open in this tab and end the connection */
+const carriesFiles = (ev) => ev.dataTransfer && Array.from(ev.dataTransfer.types).includes('Files');
+window.addEventListener('dragover', (ev) => {
+  if (!carriesFiles(ev)) return;
+  ev.preventDefault();
+  $('dropzone').classList.add('hover');
+});
+window.addEventListener('dragleave', (ev) => { if (!ev.relatedTarget) $('dropzone').classList.remove('hover'); });
+window.addEventListener('drop', async (ev) => {
+  if (!carriesFiles(ev)) return;
+  ev.preventDefault();
+  $('dropzone').classList.remove('hover');
+  if (!$('transfer').hidden) queueSend(await filesFromDrop(ev.dataTransfer));
 });
 
 /* ================================================================
-   In-page reply/invite scanner (camera).
+   QR codes, for two devices next to each other. The libraries load on
+   first use.
    ================================================================ */
 
-let scanStream = null;
-let scanning = false;
-let scanCanvas = null, scanCtx = null;
-let scanKind = 'answer';   /* 'answer' (setup: read their reply) | 'invite' (reconnect: read their fresh invite) */
+function hideQR(which) {
+  $(which + '-qr-block').hidden = true;
+  $('btn-' + which + '-qr').setAttribute('aria-expanded', 'false');
+}
 
-async function startScan(kind) {
-  scanKind = kind || 'answer';
-  clearErr();
-  const panel = $('scanner'), video = $('scan-video');
-  if (!canScan()) { showErr('Camera scan is unavailable here - paste the link instead.'); return; }
-  if (scanKind === 'answer' && (!signaling.pc || signaling.pc.signalingState !== 'have-local-offer')) {
-    showErr('No invite is pending in this tab - create an invite first.');
-    return;
-  }
+async function toggleQR(which) {
+  const button = $('btn-' + which + '-qr');
+  if (button.getAttribute('aria-expanded') === 'true') { hideQR(which); return; }
+  /* &q=1 tells the page that opens it to show its reply as a QR code too */
+  const link = which === 'invite' ? invite.link + '&q=1' : $('answer-out').value;
+  if (which === 'invite') handOut();
   try {
-    scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    if (typeof qrcode !== 'function') await loadScript('/scripts/vendor/qrcode-generator.js');
+    const qr = qrcode(0, 'L');            /* 0 = smallest size that fits */
+    qr.addData(link);
+    qr.make();
+    $(which + '-qr').src = qr.createDataURL(8, 4);
+    $(which + '-qr-block').hidden = false;
+    button.setAttribute('aria-expanded', 'true');
   } catch (e) {
-    showErr('Could not open the camera: ' + e.message + '. Paste the reply link instead.');
+    showErr('No QR code: ' + e.message + '. Send the link instead.');
+  }
+}
+
+let scanStream = null;
+let scanning = 0;               /* changes when a scan starts or stops */
+
+async function startScan() {
+  clearErr();
+  const run = ++scanning;
+  const video = $('scan-video');
+  let read;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    if (run !== scanning) { stream.getTracks().forEach((t) => t.stop()); return; }
+    scanStream = stream;
+    read = await makeQRReader();
+  } catch (e) {
+    stopScan();
+    showErr('Cannot scan: ' + e.message + '. Paste the link instead.');
     return;
   }
   video.srcObject = scanStream;
-  video.setAttribute('playsinline', '');   /* iOS: stay inline, do not go fullscreen */
-  try { await video.play(); } catch (e) {}
-  panel.classList.add('on');
-  panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  $('btn-scan-reply').disabled = true;
-  $('btn-reconn-scan').disabled = true;
-  $('scan-hint').textContent = scanKind === 'invite'
-    ? 'Point the camera at their reconnect QR…'
-    : 'Point the camera at their reply QR…';
-  if (!scanCanvas) { scanCanvas = document.createElement('canvas'); scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true }); }
-  scanning = true;
+  await video.play().catch(() => {});
+  $('scanner').classList.add('on');
+  $('scanner').scrollIntoView({ behavior: 'smooth', block: 'center' });
   keepAwake();
-  tickScan();
+  while (run === scanning) {
+    const text = video.videoWidth ? await read(video).catch(() => null) : null;
+    if (text && run === scanning && parseCode(text)) { stopScan(); await useCode(text); return; }
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  }
 }
 
 function stopScan() {
-  scanning = false;
-  const panel = $('scanner'), video = $('scan-video');
-  if (scanStream) { scanStream.getTracks().forEach((t) => t.stop()); scanStream = null; }
-  if (video) video.srcObject = null;
-  panel.classList.remove('on');
-  $('btn-scan-reply').disabled = false;
-  $('btn-reconn-scan').disabled = false;
+  scanning++;
+  if (scanStream) scanStream.getTracks().forEach((t) => t.stop());
+  scanStream = null;
+  $('scan-video').srcObject = null;
+  $('scanner').classList.remove('on');
 }
 
-async function tickScan() {
-  if (!scanning) return;
-  const video = $('scan-video');
-  let raw = null;
-  if (video && video.readyState >= 2 && video.videoWidth) {
-    try {
-      if (barcodeDetector) {
-        const codes = await barcodeDetector.detect(video);
-        if (codes && codes.length) raw = codes[0].rawValue;
-      } else if (HAS_JSQR) {
-        scanCanvas.width = video.videoWidth;
-        scanCanvas.height = video.videoHeight;
-        scanCtx.drawImage(video, 0, 0, scanCanvas.width, scanCanvas.height);
-        const img = scanCtx.getImageData(0, 0, scanCanvas.width, scanCanvas.height);
-        const c = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
-        if (c) raw = c.data;
-      }
-    } catch (e) { /* transient per-frame decode error - keep scanning */ }
+/** A function from a video frame to the text of the QR code in it: the browser's own reader, or jsQR. */
+async function makeQRReader() {
+  if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats()).includes('qr_code')) {
+    const detector = new BarcodeDetector({ formats: ['qr_code'] });
+    return async (video) => { const [found] = await detector.detect(video); return found && found.rawValue; };
   }
-  if (raw) { onScanned(raw); return; }
-  setTimeout(tickScan, 120);   /* ~8 fps: enough to catch a held-still code, gentle on the phone */
-}
-
-async function onScanned(raw) {
-  $('scan-hint').textContent = 'Code found - connecting…';
-  stopScan();
-  if (scanKind === 'invite') {
-    /* a scanned invite is a full link; the code follows #o= */
-    const s = String(raw || ''); const cut = s.indexOf('#o=');
-    if (cut === -1) { showErr('That is not an invite code - have them tap "Show a reconnect code".'); return; }
-    await answerInvite(s.slice(cut + 3));
-    return;
-  }
-  await applyAnswer(raw);
+  if (typeof jsQR !== 'function') await loadScript('/scripts/vendor/jsqr.js');
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  return async (video) => {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    ctx.drawImage(video, 0, 0);
+    const { data, width, height } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const found = jsQR(data, width, height, { inversionAttempts: 'dontInvert' });
+    return found && found.data;
+  };
 }
 
 /* ================================================================
-   Acoustic signaling (half-duplex, either direction).
-   Sound is a fourth transport for the SAME offer/answer codes the link,
-   QR, and paste box carry. WebRTC still moves the file bytes; sound
-   only ferries the tiny SDP code. Depends on the classic-script globals
-   AcousticModem / FDAcoustic (scripts/fd/acoustic-modem.js, fd-acoustic.js).
+   Buttons
    ================================================================ */
 
-function acStatus(el, msg, cls) {
-  if (!el) return;
-  el.textContent = msg || '';
-  el.className = 'hint' + (cls ? ' ac-' + cls : '');
-}
-
-/* route a decoded acoustic payload exactly as a scanned QR would be routed */
-async function onAcousticCode(text) {
-  const s = String(text || '');
-  const tag = s.charAt(0), code = s.slice(1);
-  if (tag === 'O') { await answerInvite(code); }
-  else if (tag === 'A') { await applyAnswer(code); }
-  else { showErr('Heard a signal, but it was not a FileDrop code.'); }
-}
-
-/* play button: emit tag+code, disabled while the tone sounds */
-function wirePlay(btn, statusEl, tag, getCode) {
-  if (!btn) return;
-  if (!FDAcoustic.available) { btn.hidden = true; return; }
-  btn.addEventListener('click', () => {
-    const code = getCode();
-    if (!code) { acStatus(statusEl, 'nothing to send yet', 'bad'); return; }
-    clearErr();
-    keepAwake();
-    FDAcoustic.play(tag, code, {
-      onstart: (secs) => { btn.disabled = true; acStatus(statusEl, 'playing… ' + secs.toFixed(1) + ' s — hold the devices close', 'busy'); },
-      onend:   ()     => { btn.disabled = false; acStatus(statusEl, 'sent — the other device should have it now', 'ok'); },
-      onerror: (m)    => { btn.disabled = false; acStatus(statusEl, m, 'bad'); }
-    });
-  });
-}
-
-/* listen button: toggle the mic; route the first clean code, then stop.
-   onStart runs just before the mic opens (used to dismiss the reconnect panel). */
-function wireListen(btn, statusEl, listenLabel, onStart) {
-  if (!btn) return;
-  if (!FDAcoustic.canListen) { btn.hidden = true; return; }
-  const label = listenLabel || btn.textContent;
-  btn.addEventListener('click', () => {
-    if (FDAcoustic.isListening()) {
-      FDAcoustic.stopListen(); btn.textContent = label; acStatus(statusEl, 'stopped', '');
-      return;
-    }
-    clearErr();
-    keepAwake();
-    if (onStart) onStart();
-    FDAcoustic.listen({
-      onListening: () => { btn.textContent = 'Stop listening'; },
-      onStatus:    (m, c) => acStatus(statusEl, m, c),
-      onError:     (m) => { btn.textContent = label; acStatus(statusEl, m, 'bad'); showErr(m); },
-      onCode:      async (text) => {
-        FDAcoustic.stopListen();
-        btn.textContent = label;
-        acStatus(statusEl, 'signal received — connecting…', 'ok');
-        await onAcousticCode(text);
-      }
-    });
-  });
-}
-
-/* invite side: play the offer, listen for their reply */
-wirePlay($('btn-ac-play-invite'), $('ac-invite-status'), 'O',
-  () => ($('invite-text').value.split('#o=')[1] || ''));
-wireListen($('btn-ac-listen-reply'), $('ac-invite-status'), 'Listen for their reply');
-
-/* receiver side: play the reply back */
-wirePlay($('btn-ac-play-reply'), $('ac-reply-status'), 'A',
-  () => ($('answer-out').value.split('#a=')[1] || ''));
-
-/* cold-start receiver (no link): listen for an invite */
-wireListen($('btn-ac-listen-invite'), $('ac-listen-invite-status'), 'Listen for an invite (sound)');
-
-/* reconnect: listen for their fresh invite (mirrors "Scan their code") */
-wireListen($('btn-ac-reconn-listen'), null, 'Listen for their code', () => { hideReconnect(); signaling.reconnectAsScanner(); });
-
-/* ================================================================
-   Static UI wiring (buttons that don't depend on connection state).
-   ================================================================ */
-
-async function copyText(text, btn, doneLabel) {
+async function copy(field, hint, text) {
   try {
-    await navigator.clipboard.writeText(text);
-    const orig = btn.textContent;
-    btn.textContent = doneLabel;
-    setTimeout(() => { btn.textContent = orig; }, 1600);
+    await navigator.clipboard.writeText($(field).value);
   } catch (e) {
-    showErr('Clipboard blocked - select the text and copy manually.');
+    $(field).focus();
+    $(field).select();
+    text = 'Copying was blocked. The link is selected: copy it by hand.';
   }
+  setText(hint, text);
 }
 
-$('btn-create').addEventListener('click', createInvite);
-$('btn-copy-link').addEventListener('click', () => copyText($('invite-text').value, $('btn-copy-link'), 'Copied ✓'));
-$('btn-connect').addEventListener('click', () => applyAnswer($('answer-in').value));
-$('btn-scan-reply').addEventListener('click', () => startScan('answer'));
+/* the system share sheet, on devices where messaging apps hang off it */
+const canShare = !!navigator.share && matchMedia('(pointer: coarse)').matches;
+async function share(field) {
+  try { await navigator.share({ url: $(field).value }); } catch (e) { if (e.name !== 'AbortError') showErr('Sharing failed. Copy the link instead.'); }
+}
+for (const id of ['btn-share-link', 'btn-share-answer']) $(id).hidden = !canShare;
+if (canShare) { for (const id of ['btn-copy-link', 'btn-copy-answer']) $(id).classList.remove('primary'); }
+
+const sent = 'Copied. Paste it into a chat or an email.';
+$('btn-copy-link').addEventListener('click', () => { handOut(); copy('invite-text', 'invite-hint', sent); });
+$('btn-share-link').addEventListener('click', () => { handOut(); share('invite-text'); });
+$('invite-text').addEventListener('focus', () => { if (invite) handOut(); });
+$('btn-invite-qr').addEventListener('click', () => toggleQR('invite'));
+
+$('btn-copy-answer').addEventListener('click', () => copy('answer-out', 'answer-hint', sent + ' Then come back to this page.'));
+$('btn-share-answer').addEventListener('click', () => share('answer-out'));
+$('btn-reply-qr').addEventListener('click', () => toggleQR('reply'));
+$('btn-copy-courier').addEventListener('click', () => copy('courier-code', 'courier-hint', 'Copied.'));
+
+$('answer-in').addEventListener('input', () => { if (parseCode($('answer-in').value)) useCode($('answer-in').value); });
+$('btn-connect').addEventListener('click', async () => {
+  let text = $('answer-in').value.trim();
+  if (!text) {
+    try { text = await navigator.clipboard.readText(); } catch (e) { $('answer-in').focus(); return; }   /* not allowed: they can paste */
+  }
+  useCode(text);
+});
+$('btn-scan').addEventListener('click', startScan);
+$('btn-scan').hidden = !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 $('btn-scan-cancel').addEventListener('click', stopScan);
-$('btn-reconn-invite').addEventListener('click', reconnectAsInviter);
-$('btn-reconn-scan').addEventListener('click', reconnectAsScanner);
-$('btn-copy-answer').addEventListener('click', () => copyText($('answer-out').value, $('btn-copy-answer'), 'Copied ✓'));
-$('btn-copy-courier').addEventListener('click', () => copyText($('courier-code').value, $('btn-copy-courier'), 'Copied ✓'));
 
-/* ---------- role selection on load ---------- */
+/* ---------- start ---------- */
 
-const mo = location.hash.match(/#o=([^&]+)/);
-const ma = location.hash.match(/#a=([^&]+)/);
-if (mo) {
-  answerInvite(mo[1]);
-} else if (ma) {
-  courierDeliver(ma[1]);
+/* fd?log=1 shows a live log of this page, to find out what happened on a phone (see oaustegard/experiments gpu-bridge) */
+if (new URLSearchParams(location.search).has('log')) {
+  loadScript('https://experiments.austegard.com/gpu-bridge/web/relay.js')
+    .then(() => Relay.start({ page: 'fd', build: 'v' + VERSION })).catch(() => {});
+}
+
+const opened = parseCode(location.hash);
+if (opened && opened.kind === 'reply') {
+  passOn(opened);
 } else {
-  console.log('[init] sender mode - create an invite to begin');
+  waitForHandOver();
+  if (opened) {
+    answer(opened, /&q=1/.test(location.hash)).catch((e) => showErr('Could not use that invite: ' + e.message));
+    history.replaceState(null, '', location.pathname + location.search);   /* a reload must not answer a used invite */
+  } else {
+    makeInvite();
+  }
 }

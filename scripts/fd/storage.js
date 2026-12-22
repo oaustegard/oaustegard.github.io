@@ -1,17 +1,12 @@
-// StorageSink implementations for FileDrop (scripts/fd/PROTOCOL.md).
+// scripts/fd/storage.js
+// Where received bytes go (the StorageSink interface in PROTOCOL.md).
 //
-// Two sinks, one interface:
-//   MemorySink — accumulates bytes in RAM, closeFile() returns a Blob. Fallback
-//                path when the File System Access API isn't available.
-//   FsaSink    — streams verified chunks straight to disk via the File System
-//                Access API (showSaveFilePicker / showDirectoryPicker).
-//                closeFile() returns { blob: null } since bytes already landed
-//                on disk.
+//   MemorySink   collects each file in Blobs; closeFile() returns the finished Blob for a download.
+//   FsaSink      writes to disk as the bytes arrive, through the File System Access API.
 //
-// Pure ES module: no top-level access to `window`/`document`; the only FSA
-// globals referenced (`globalThis.showSaveFilePicker`, `showDirectoryPicker`)
-// are read lazily inside the default picker functions and `storageAvailable`,
-// so this module imports cleanly under Node where they don't exist.
+// Pure ES module: the two picker globals are read only when they are needed, so it also loads in Node.
+
+const FLUSH = 4 * 1024 * 1024;    // bytes gathered before they go to a Blob or to the disk
 
 function toUint8(data) {
   if (data instanceof Uint8Array) return data;
@@ -19,124 +14,129 @@ function toUint8(data) {
   return new Uint8Array(data);
 }
 
+/** Gathers small neighbouring writes and passes them on in large pieces through flush(offset, bytes). */
+class Gather {
+  constructor(flush) {
+    this._flush = flush;
+    this._parts = [];
+    this._start = 0;
+    this._length = 0;
+  }
+
+  async add(offset, data) {
+    const bytes = toUint8(data);
+    if (this._length && offset !== this._start + this._length) await this.flush();
+    if (!this._length) this._start = offset;
+    this._parts.push(bytes);
+    this._length += bytes.length;
+    if (this._length >= FLUSH) await this.flush();
+  }
+
+  async flush() {
+    if (!this._length) return;
+    const all = new Uint8Array(this._length);
+    let at = 0;
+    for (const p of this._parts) { all.set(p, at); at += p.length; }
+    const start = this._start;
+    this._parts = [];
+    this._length = 0;
+    await this._flush(start, all);
+  }
+}
+
 // --- MemorySink -------------------------------------------------------
+//
+// Blobs, because a browser can move them out of the page's memory. One array per file would need
+// the whole file as a single block of memory, and twice that while the download is prepared.
 
 export class MemorySink {
-  constructor() {
-    this._meta = null;
-    this._files = new Map(); // fid -> { meta, buf: Uint8Array }
+  async begin() {}
+
+  async openFile(meta) {
+    const pieces = [];
+    const gather = new Gather((offset, bytes) => { pieces.push({ offset, blob: new Blob([bytes]) }); });
+    return { meta, pieces, gather };
   }
 
-  async begin(collectionMeta) {
-    this._meta = collectionMeta;
+  async write(handle, offset, bytes) { await handle.gather.add(offset, bytes); }
+
+  async closeFile({ meta, pieces, gather }) {
+    await gather.flush();
+    pieces.sort((a, b) => a.offset - b.offset);
+    return { blob: new Blob(pieces.map((p) => p.blob), { type: meta.mime || 'application/octet-stream' }) };
   }
 
-  async openFile(fileMeta) {
-    const handle = { meta: fileMeta, buf: new Uint8Array(fileMeta.size) };
-    this._files.set(fileMeta.fid, handle);
-    return handle;
-  }
-
-  async write(fileHandle, offset, bytes) {
-    fileHandle.buf.set(toUint8(bytes), offset);
-  }
-
-  async closeFile(fileHandle) {
-    const blob = new Blob([fileHandle.buf], { type: fileHandle.meta.mime || 'application/octet-stream' });
-    return { blob };
-  }
-
-  async finish() {
-    const summary = { id: this._meta ? this._meta.id : undefined };
-    this._files.clear();
-    return summary;
-  }
-
-  async abort() {
-    this._files.clear();
-  }
+  async finish() {}
+  async abort() {}
 }
 
 // --- FsaSink ------------------------------------------------------------
 
-async function defaultPickSaveFile(suggestedName) {
-  return globalThis.showSaveFilePicker({ suggestedName });
-}
-
-async function defaultPickDirectory() {
-  return globalThis.showDirectoryPicker();
+/** Folder and file names for a path sent by the other side: never absolute, never pointing upwards. */
+export function safePath(name) {
+  const parts = String(name).split(/[\\/]+/)
+    .map((p) => p.replace(/[\u0000-\u001f<>:"|?*]/g, '_').replace(/[. ]+$/, ''))
+    .filter(Boolean);
+  return parts.length ? parts : ['file'];
 }
 
 export class FsaSink {
   constructor(opts = {}) {
-    this.pickSaveFile = opts.pickSaveFile || defaultPickSaveFile;
-    this.pickDirectory = opts.pickDirectory || defaultPickDirectory;
-    this.preferDirectory = !!opts.preferDirectory;
-    this._meta = null;
-    this._dirHandle = null;
-    this._useDirectory = false;
-    this._open = new Set(); // writables opened but not yet closed (for abort())
+    this.pickSaveFile = opts.pickSaveFile || ((suggestedName) => globalThis.showSaveFilePicker({ suggestedName }));
+    this.pickDirectory = opts.pickDirectory || (() => globalThis.showDirectoryPicker({ mode: 'readwrite' }));
+    this._dir = null;
+    this._single = null;
+    this._open = new Set();     // files being written, for abort()
   }
 
-  async begin(collectionMeta) {
-    this._meta = collectionMeta;
-    const files = collectionMeta.files || [];
-    const hasPaths = files.some((f) => typeof f.name === 'string' && f.name.includes('/'));
-    this._useDirectory = this.preferDirectory || hasPaths;
-    if (this._useDirectory && !this._dirHandle) {
-      this._dirHandle = await this.pickDirectory();
-    }
+  /* All questions are asked here, because a dialog may only open right after the click on Accept. */
+  async begin({ files }) {
+    if (files.length === 1 && !/[\\/]/.test(files[0].name)) this._single = await this.pickSaveFile(files[0].name);
+    else this._dir = await this.pickDirectory();
   }
 
-  async _resolveDirFileHandle(name) {
-    const parts = name.split('/');
+  async _fileIn(dir, path) {
+    const parts = safePath(path);
     const base = parts.pop();
-    let dir = this._dirHandle;
-    for (const part of parts) {
-      dir = await dir.getDirectoryHandle(part, { create: true });
-    }
+    for (const part of parts) dir = await dir.getDirectoryHandle(part, { create: true });
     return dir.getFileHandle(base, { create: true });
   }
 
-  async openFile(fileMeta) {
-    const fileHandle = this._useDirectory
-      ? await this._resolveDirFileHandle(fileMeta.name)
-      : await this.pickSaveFile(fileMeta.name);
-    const writable = await fileHandle.createWritable();
-    const handle = { meta: fileMeta, fileHandle, writable };
+  async openFile(meta) {
+    const file = this._single || await this._fileIn(this._dir, meta.name);
+    const writable = await file.createWritable();
+    const handle = { writable, writing: Promise.resolve(), gather: null };
+    /* one write runs while the next piece fills up */
+    handle.gather = new Gather(async (position, data) => {
+      await handle.writing;
+      handle.writing = writable.write({ type: 'write', position, data });
+      handle.writing.catch(() => {});     // surfaces at the next await
+    });
     this._open.add(handle);
     return handle;
   }
 
-  async write(fileHandle, offset, bytes) {
-    await fileHandle.writable.write({ type: 'write', position: offset, data: toUint8(bytes) });
-  }
+  async write(handle, offset, bytes) { await handle.gather.add(offset, bytes); }
 
-  async closeFile(fileHandle) {
-    await fileHandle.writable.close();
-    this._open.delete(fileHandle);
+  async closeFile(handle) {
+    await handle.gather.flush();
+    await handle.writing;
+    await handle.writable.close();
+    this._open.delete(handle);
     return { blob: null };
   }
 
-  async finish() {
-    return { id: this._meta ? this._meta.id : undefined };
-  }
+  async finish() {}
 
   async abort() {
-    for (const handle of this._open) {
-      try {
-        if (handle.writable.abort) await handle.writable.abort();
-        else await handle.writable.close();
-      } catch {
-        // best-effort; nothing more we can do here
-      }
+    for (const { writable } of this._open) {
+      try { await writable.abort(); } catch { /* the browser discards the partial file by itself */ }
     }
     this._open.clear();
   }
 }
 
-// --- capability check -----------------------------------------------------
-
-export function storageAvailable() {
-  return typeof globalThis.showSaveFilePicker === 'function' || typeof globalThis.showDirectoryPicker === 'function';
+/** Can this browser write straight to disk: one chosen 'file', or a chosen 'folder'? */
+export function storageAvailable(kind = 'file') {
+  return typeof globalThis[kind === 'folder' ? 'showDirectoryPicker' : 'showSaveFilePicker'] === 'function';
 }

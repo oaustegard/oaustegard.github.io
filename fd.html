@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FileDrop &#xB7; direct browser-to-browser transfer</title>
-<meta name="description" content="Send files directly between two browsers over an encrypted WebRTC connection — no server, no accounts. Connect by link, QR code, or sound.">
+<meta name="description" content="Send files directly between two browsers over an encrypted WebRTC connection: no server, no accounts. Swap a link, or scan a QR code.">
 <meta property="og:title" content="FileDrop">
-<meta property="og:description" content="Send files directly between two browsers over an encrypted WebRTC connection — no server, no accounts. Connect by link, QR code, or sound.">
+<meta property="og:description" content="Send files directly between two browsers over an encrypted WebRTC connection: no server, no accounts. Swap a link, or scan a QR code.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://austegard.com/fd">
 <meta property="og:image" content="https://austegard.com/images/fd-og.png">
@@ -14,12 +14,16 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="FileDrop">
-<meta name="twitter:description" content="Send files directly between two browsers over an encrypted WebRTC connection — no server, no accounts. Connect by link, QR code, or sound.">
+<meta name="twitter:description" content="Send files directly between two browsers over an encrypted WebRTC connection: no server, no accounts. Swap a link, or scan a QR code.">
 <meta name="twitter:image" content="https://austegard.com/images/fd-og.png">
-<!-- QR encode + decode, vendored inline (qrcode-generator 1.4.4, jsQR 1.4.0 from npm).
-     No CDN: the previous cdnjs jsQR URL 404'd, silently disabling the scan button. -->
-<script src="/scripts/vendor/qrcode-generator.js"></script>
-<script src="/scripts/vendor/jsqr.js"></script>
+<!-- The number after ?v= is shared by every script tag and import: see the note at the top of app.js.
+     The two QR libraries are not listed because app.js loads them when a QR code is asked for. -->
+<link rel="modulepreload" href="/scripts/fd/app.js?v=3">
+<link rel="modulepreload" href="/scripts/fd/signaling.js?v=3">
+<link rel="modulepreload" href="/scripts/fd/sdp-codec.js?v=3">
+<link rel="modulepreload" href="/scripts/fd/transfer.js?v=3">
+<link rel="modulepreload" href="/scripts/fd/storage.js?v=3">
+<link rel="modulepreload" href="/scripts/fd/rtc-channel.js?v=3">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%235d6d3b'/%3E%3Cpath d='M8 3v7M5 7l3 3 3-3' stroke='%23fff' stroke-width='1.8' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   :root {
@@ -39,10 +43,6 @@
       --err-bg: #2a1a1a; --err-border: #5a2e2e; --err-text: #e8b0b0;
     }
   }
-  .ac-ok { color: var(--ok); }
-  .ac-bad { color: var(--danger); }
-  .ac-busy { color: var(--warn); }
-  .ac-row { margin-top: 8px; }
   * { box-sizing: border-box; }
   body {
     margin: 0; font-family: "Segoe UI", system-ui, sans-serif;
@@ -71,7 +71,7 @@
   }
   .step p { margin: 4px 0 10px; font-size: 13px; color: var(--muted); }
   .step textarea {
-    width: 100%; min-height: 64px; font-family: Consolas, monospace; font-size: 11px;
+    width: 100%; min-height: 52px; font-family: Consolas, monospace; font-size: 11px;
     border: 1px solid var(--border); border-radius: 6px; padding: 8px;
     background: var(--bg); color: var(--text); resize: vertical; word-break: break-all;
   }
@@ -82,13 +82,13 @@
     background: var(--panel); color: var(--text); font-size: 13px; cursor: pointer;
   }
   button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  button:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button:disabled { background: var(--border); color: var(--muted); cursor: default; }
-  #transfer { display: none; }
-  #transfer.on { display: block; }
+  #transfer .hint { display: block; margin: -4px 0 12px; font-size: 12px; color: var(--muted); }
   .bcast {
     background: var(--panel); border: 2px dashed var(--border); border-radius: 8px;
     padding: 24px 16px; margin-bottom: 14px; display: flex; align-items: center;
-    gap: 12px; justify-content: center; color: var(--muted); font-size: 13px;
+    gap: 12px; justify-content: center; flex-wrap: wrap; color: var(--muted); font-size: 13px;
   }
   .bcast.hover { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
   .bcast b { color: var(--text); }
@@ -105,16 +105,16 @@
     color: var(--muted); margin-left: auto; text-align: right;
     font-variant-numeric: tabular-nums;
   }
-  .file-row .f-status.ok { color: var(--ok); }
-  .file-row .f-status.bad { color: var(--danger); }
-  .file-row .bar-wrap { height: 5px; background: var(--accent-soft); border-radius: 3px; overflow: hidden; }
-  .file-row .bar { height: 100%; width: 0%; background: var(--accent); transition: width .15s; }
-  .file-row.done .bar { background: var(--ok); }
+  .file-row.ok .f-status { color: var(--ok); }
+  .file-row.bad .f-status { color: var(--danger); }
+  .file-row a { color: inherit; }
+  .file-row progress { width: 100%; height: 6px; accent-color: var(--accent); }
+  .file-row.bad progress { opacity: .35; }
   #toast {
     position: fixed; bottom: 24px; right: 24px; background: var(--panel);
     border: 1px solid var(--border); border-left: 4px solid var(--accent);
     border-radius: 8px; padding: 14px 18px; box-shadow: 0 4px 18px rgba(0,0,0,.12);
-    display: none; max-width: 340px;
+    display: none; max-width: min(340px, calc(100vw - 48px)); z-index: 1;
   }
   #toast.on { display: block; }
   #toast .t-title { font-weight: 600; font-size: 14px; margin-bottom: 4px; }
@@ -160,216 +160,153 @@
 <body>
 <header>
   <h1>FileDrop</h1>
-  <span class="sub">p2p file share with no server; just a link or a QR scan</span>
-  <span id="status">Idle</span>
+  <span class="sub">Files go straight from your browser to theirs. No upload, no account.</span>
+  <span id="status" role="status">Not connected</span>
 </header>
-<div id="err"></div>
+<div id="err" role="alert"></div>
 <main>
 
-  <!-- SENDER PATH -->
+  <!-- shown above the pairing steps when a connection is lost or never came up -->
+  <div class="step" id="reconnect" hidden>
+    <h3><span class="n">!</span><span id="reconnect-title"></span></h3>
+    <p id="reconnect-text"></p>
+  </div>
+
+  <!-- INVITING SIDE -->
   <div id="sender-flow">
-    <div class="step" id="s-step1">
-      <h3><span class="n">1</span>Create an invite</h3>
-      <p>Generates a one-time connection offer and packs it into a link.</p>
+    <div class="step">
+      <h3><span class="n">1</span>Send them this link</h3>
+      <p>It works once, for one person. Keep this page open.</p>
       <div class="row">
-        <button class="primary" id="btn-create">Create invite</button>
-        <span class="hint" id="gather-hint" hidden>Gathering network candidates&#x2026;</span>
+        <button type="button" class="primary" id="btn-copy-link" disabled>Copy link</button>
+        <button type="button" class="primary" id="btn-share-link" disabled hidden>Share&#x2026;</button>
+        <button type="button" id="btn-invite-qr" aria-expanded="false" aria-controls="invite-qr-block" disabled>QR code</button>
+        <span class="hint" id="invite-hint" role="status"></span>
       </div>
-      <div class="row ac-row" id="ac-listen-invite-row">
-        <button id="btn-ac-listen-invite">Listen for an invite (sound)</button>
-        <span class="hint" id="ac-listen-invite-status">Someone nearby has FileDrop open? Receive their invite by sound instead of a link.</span>
-      </div>
-      <div id="invite-out" hidden>
-        <div class="row">
-          <button class="primary" id="btn-copy-link">Copy invite link</button>
-          <span class="hint">Send it over any channel you trust &#x2014; or have them scan the code.</span>
-        </div>
-        <textarea id="invite-text" readonly spellcheck="false"></textarea>
-        <span class="hint" id="invite-code-info"></span>
-        <div class="row ac-row" id="invite-ac">
-          <button id="btn-ac-play-invite">Play invite as sound</button>
-          <button id="btn-ac-listen-reply">Listen for their reply</button>
-          <span class="hint" id="ac-invite-status">In the same room? Send this invite as a sound, then listen for their reply the same way.</span>
-        </div>
-        <div class="qr-block" id="invite-qr-block" hidden>
-          <div class="qr-frame"><img id="invite-qr" alt="Invite QR code"></div>
-          <span class="hint">Have the other device scan this with its camera &#x2014; a phone,
-             or another computer with a webcam &#x2014; to open the reply page. Keep this screen awake.</span>
-        </div>
+      <div class="row"><textarea id="invite-text" readonly spellcheck="false" aria-label="Invite link"></textarea></div>
+      <div class="qr-block" id="invite-qr-block" hidden>
+        <div class="qr-frame"><img id="invite-qr" alt="QR code of the invite link"></div>
+        <span class="hint">Scan this with the other device's camera. It answers with a QR code of its own:
+          scan that one with <b>Scan their QR code</b> below.</span>
       </div>
     </div>
-    <div class="step" id="s-step2" hidden>
-      <h3><span class="n">2</span>Their reply</h3>
-      <p>Their page shows a reply &#x2014; a link and a QR code. To finish the
-         connection, tap <b>Scan reply</b> and hold their QR up to your camera.
-         On a laptop or desktop your <b>webcam</b> works too &#x2014; that is how
-         you send files between this computer and a phone. Same browser? Just
-         <b>click</b> their reply link. Otherwise paste it below.</p>
-      <textarea id="answer-in" spellcheck="false" placeholder="Paste reply link or code&#x2026;"></textarea>
+    <div class="step">
+      <h3><span class="n">2</span>Open the reply they send back</h3>
+      <p>Click their reply link in this browser, or paste it here. Did someone send <b>you</b> a link or
+         a code? Paste that here too.</p>
+      <textarea id="answer-in" spellcheck="false" aria-label="Link or code from the other person" placeholder="Paste a link or code&#x2026;"></textarea>
       <div class="row">
-        <button class="primary" id="btn-scan-reply" hidden>Scan reply with camera</button>
-        <button class="primary" id="btn-connect">Connect</button>
+        <button type="button" class="primary" id="btn-connect">Paste and connect</button>
+        <button type="button" id="btn-scan" hidden>Scan their QR code</button>
+      </div>
+      <div class="scanner" id="scanner">
+        <video id="scan-video" playsinline muted></video>
+        <div class="row">
+          <button type="button" id="btn-scan-cancel">Cancel</button>
+          <span class="scan-note">Point the camera at their QR code.</span>
+        </div>
       </div>
     </div>
   </div>
 
-  <!-- RECEIVER PATH (page opened via an invite link) -->
+  <!-- REPLYING SIDE (page opened through an invite link, or an invite pasted above) -->
   <div id="receiver-flow" hidden>
     <div class="step">
-      <h3><span class="n">1</span>Reply link</h3>
-      <p>You opened an invite. Send this reply link back to the person who
-         invited you &#x2014; when they click it, the connection completes.
-         Keep this page open.</p>
+      <h3><span class="n">1</span>Send this reply back</h3>
+      <p>Send it to the person who invited you. You are connected as soon as they open it. Keep this page
+         open, and on a phone keep it on screen.</p>
       <div class="row">
-        <button class="primary" id="btn-copy-answer" disabled>Copy reply link</button>
-        <span class="hint" id="answer-hint">Generating&#x2026;</span>
+        <button type="button" class="primary" id="btn-copy-answer" disabled>Copy reply link</button>
+        <button type="button" class="primary" id="btn-share-answer" disabled hidden>Share&#x2026;</button>
+        <button type="button" id="btn-reply-qr" aria-expanded="false" aria-controls="reply-qr-block" disabled>QR code</button>
+        <span class="hint" id="answer-hint" role="status"></span>
       </div>
-      <textarea id="answer-out" readonly spellcheck="false"></textarea>
-      <span class="hint" id="reply-code-info"></span>
-      <div class="row ac-row" id="reply-ac">
-        <button id="btn-ac-play-reply">Play reply as sound</button>
-        <span class="hint" id="ac-reply-status">Or send this reply back as a sound - they tap “Listen for their reply”.</span>
-      </div>
+      <div class="row"><textarea id="answer-out" readonly spellcheck="false" aria-label="Reply link"></textarea></div>
       <div class="qr-block" id="reply-qr-block" hidden>
-        <div class="qr-frame"><img id="reply-qr" alt="Reply QR code"></div>
-        <span class="hint">Or show this to the sender &#x2014; they tap &#x201C;Scan reply&#x201D;
-           and aim their camera here. Keep this screen awake.</span>
+        <div class="qr-frame"><img id="reply-qr" alt="QR code of the reply link"></div>
+        <span class="hint">On the device that invited you, choose <b>Scan their QR code</b> and point its camera here.</span>
       </div>
     </div>
   </div>
 
-  <!-- COURIER PATH (sender clicked a reply link: hand the answer to the
-       invite tab over BroadcastChannel, then this tab is disposable) -->
+  <!-- COURIER (a clicked reply link opens here: pass it to the tab that made the invite) -->
   <div id="courier-flow" hidden>
     <div class="step">
-      <h3><span class="n">&#x2713;</span><span id="courier-title">Delivering reply&#x2026;</span></h3>
-      <p id="courier-msg">Looking for your open FileDrop invite tab&#x2026;</p>
+      <h3><span class="n">&#x2713;</span><span id="courier-title">Passing the reply on&#x2026;</span></h3>
+      <p id="courier-msg">Looking for the FileDrop tab where you made the invite.</p>
       <div id="courier-fallback" hidden>
-        <p>No open invite tab was found in this browser. If your invite tab is
-           still open somewhere, paste this code into its
-           <b>Paste their reply</b> box:</p>
-        <textarea id="courier-code" readonly spellcheck="false"></textarea>
+        <p>Is that tab in another browser or on another device? Copy this link and paste it there, in step 2.</p>
+        <textarea id="courier-code" readonly spellcheck="false" aria-label="Reply link"></textarea>
         <div class="row">
-          <button class="primary" id="btn-copy-courier">Copy code</button>
+          <button type="button" class="primary" id="btn-copy-courier">Copy reply link</button>
+          <span class="hint" id="courier-hint" role="status"></span>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- SHARED SCANNER (reads a reply during setup, or a fresh invite on reconnect) -->
-  <div class="scanner" id="scanner">
-    <video id="scan-video" playsinline muted></video>
-    <div class="row">
-      <button id="btn-scan-cancel">Cancel</button>
-      <span class="scan-note" id="scan-hint">Hold their QR up to the camera&#x2026;</span>
-    </div>
-  </div>
-
-  <!-- RECONNECT (shown when an established connection dies, e.g. iOS app switch) -->
-  <div class="step" id="reconnect" hidden>
-    <h3><span class="n">&#x21BB;</span>Connection lost</h3>
-    <p>Usually from switching apps on a phone. Pair again without reloading:
-       <b>one</b> of you shows a fresh code; the other scans it &#x2014; or opens
-       the new link, which works from any device.</p>
-    <div class="row">
-      <button class="primary" id="btn-reconn-invite">Show a reconnect code</button>
-      <button class="primary" id="btn-reconn-scan" hidden>Scan their code</button>
-      <button id="btn-ac-reconn-listen" hidden>Listen for their code</button>
-    </div>
-  </div>
-
-  <!-- TRANSFER UI (both sides, once connected) -->
+  <!-- FILES (both sides, before and after connecting) -->
   <div id="transfer">
     <div class="bcast" id="dropzone">
-      <span><b>Send files or a folder</b> &#x2014; drop them here or</span>
-      <button id="btn-pick">Choose file(s)</button>
-      <button id="btn-pick-dir">Choose folder</button>
+      <span><b>Send files or a folder</b>: drop them on this page, or</span>
+      <button type="button" id="btn-pick">Choose files</button>
+      <button type="button" id="btn-pick-dir">Choose folder</button>
     </div>
+    <span class="hint" id="drop-hint">Add them now if you like. They are offered as soon as you are connected.</span>
     <div id="files"></div>
   </div>
 
 </main>
 <footer>
   <p class="what">
-    <b>FileDrop</b> sends a file <b>directly between two browsers</b>
-    over an encrypted peer-to-peer WebRTC channel &#x2014; <b>no server in the
-    middle, ever</b>. The connection is set up by a small code the two of you
-    exchange yourselves: as a link over any channel you already trust, by
-    scanning each other's QR codes, or as a short burst of sound between
-    nearby devices.
+    <b>FileDrop</b> sends files <b>directly between two browsers</b> over an encrypted connection.
+    <b>There is no server in the middle</b>, so the two of you set the connection up yourselves by
+    swapping two links: an invite and a reply.
   </p>
   <details>
     <summary>How it works</summary>
-    <h4>Copy-paste signaling</h4>
-    <p>Before a direct connection exists, each side must hand the other a
-    short description of how to reach it (WebRTC session-setup text, packed
-    here to a couple hundred characters). That exchange is the two of you:
-    the invite link carries the sender's offer in its <code>#fragment</code>
-    &#x2014; the part of a URL that browsers never send to any server &#x2014;
-    and the reply link carries the answer back the same way. When the sender
-    clicks the reply link, the newly opened tab hands the answer to the
-    still-open invite tab over a same-origin <code>BroadcastChannel</code>
-    and can then be closed &#x2014; two clicks, one connection. This requires
-    both clicks to happen in the same browser; otherwise scan, or paste the
-    code. Each side waits until it has finished mapping its network routes
-    before producing its code, so a single code carries everything and the
-    exchange happens exactly once per side.</p>
-    <h4>Phone-to-phone by QR</h4>
-    <p>Because a format-2 code is only a few hundred characters, the invite
-    and reply links fit in a scannable QR. The sender shows the invite QR; the
-    recipient scans it with their <b>camera app</b>, which opens the reply page;
-    that page shows a reply QR; the sender taps <b>Scan reply</b> to open an
-    in-page camera preview (<code>getUserMedia</code>) and reads it, feeding the
-    answer straight to the connection &#x2014; no second tab, no
-    <code>BroadcastChannel</code>. Decoding uses the browser's native
-    <code>BarcodeDetector</code> where present and falls back to a bundled
-    decoder on Safari. Laptops have cameras too; a camera-less desktop keeps the
-    link/paste paths, which never go away.</p>
-    <h4>Same-room by sound</h4>
-    <p>The same codes can travel as audio: <b>Play invite as sound</b> encodes
-    the code into a few seconds of tones (4.5&#x2013;7.3&#xA0;kHz, four tones at
-    a time, with error correction and a checksum), and the other device's
-    <b>Listen</b> button decodes it from the microphone &#x2014; works speaker to
-    mic between any two devices in the same room, in either direction, one at a
-    time. A received signal identifies itself as an invite or a reply, so the
-    listener always routes it correctly. Like every path here, sound only
-    carries the setup code; the file itself still moves over the encrypted
-    WebRTC channel.</p>
-    <h4>Peer-to-peer transfer</h4>
-    <p>Files stream over the resulting data channel, DTLS-encrypted, in
-    64&#xA0;KB chunks with backpressure. Every file is SHA-256 hashed before
-    sending and verified on arrival; a mismatch is discarded. Transfers are
-    capped at 2&#xA0;GB (assembled in memory). Incoming files must be accepted
-    before any bytes flow.</p>
-    <p>On a phone the 2&#xA0;GB cap is theoretical: mobile Safari's per-tab
-    memory ceiling makes a few hundred&#xA0;MB the practical limit for a single
-    file, since the receiver holds the whole thing in RAM before saving. The
-    page also requests a <b>screen wake lock</b> while a QR is showing or a
-    transfer is running (Safari&#xA0;16.4+, Chrome, others) so the display does
-    not sleep mid-scan or mid-transfer; if the lock is refused, just keep the
-    screen on manually.</p>
-    <h4>Scope and trust</h4>
-    <p>No peer discovery, no rooms, one connection per page: you connect to
-    exactly the person you exchanged codes with &#x2014; the trust boundary is
-    whatever channel carried the code. One caution: the code contains your
-    machine's network addresses, so only send invites to people you would
-    tell your IP address.</p>
+    <h4>Two links make a connection</h4>
+    <p>Before two browsers can talk directly, each needs to know how to reach the other. The invite link
+    carries that for you, and the reply link carries it for them. The details sit in the part of the link
+    after the <code>#</code>, which browsers never send to a website, so only the people you give a link
+    to can read it. When you click the reply, the new tab hands it to the tab that made the invite.</p>
+    <p>Take your time with the reply: both pages keep trying until the other one is there. The invite is
+    tied to the open page, so closing or reloading that page means starting again with a new link.</p>
+    <h4>QR codes</h4>
+    <p>For two devices side by side, the same links can be shown as QR codes and read with a camera, a
+    laptop's webcam included. Reading a code happens on your device.</p>
+    <h4>The transfer</h4>
+    <p>No file is sent until the other side accepts it. Every piece of a file is checked against its SHA-256
+    fingerprint when it arrives. If the connection drops, pair the same two pages again and the transfer
+    carries on where it stopped.</p>
+    <p>In Chrome and Edge, folders and files above 256&#xA0;MB are written to disk as they arrive, so size
+    is limited by your disk. Other browsers hold a file until it is complete, which on a phone can be too
+    much for files of several hundred megabytes.</p>
+    <h4>When it cannot connect</h4>
+    <p>Some company networks, VPNs and mobile networks do not allow direct connections. A service with
+    servers would pass your files along in that case; FileDrop has none, so it can only tell you. Putting
+    both devices on the same Wi-Fi usually helps.</p>
+    <h4>Privacy</h4>
+    <p>A link contains your network addresses, so send it only to people you would tell your IP address.
+    To find that address, your browser asks a public lookup service run by Google or Cloudflare. They see
+    that you asked, and nothing about your files or the person you connect to.</p>
   </details>
 </footer>
-<div id="toast">
+<div id="toast" role="alert">
   <div class="t-title" id="toast-title"></div>
   <div class="t-file" id="toast-file"></div>
-  <button class="primary" id="accept-btn">Accept</button>
-  <button id="decline-btn">Decline</button>
+  <button type="button" class="primary" id="accept-btn">Accept</button>
+  <button type="button" id="decline-btn">Decline</button>
 </div>
-<input type="file" id="file-input" style="display:none" multiple>
-<input type="file" id="dir-input" style="display:none" webkitdirectory multiple>
+<input type="file" id="file-input" hidden multiple aria-label="Files to send">
+<input type="file" id="dir-input" hidden webkitdirectory multiple aria-label="Folder to send">
+<template id="file-row">
+  <div class="file-row">
+    <div class="f-line"><span class="f-name"></span><span class="f-size"></span><span class="f-status"></span></div>
+    <progress max="1" value="0"></progress>
+  </div>
+</template>
 
-<!-- acoustic link: signal core (pure fns) + browser glue. Both classic
-     scripts so their globals (AcousticModem, FDAcoustic) exist before the
-     module below runs. Sound carries the SDP code only; WebRTC moves files. -->
-<script src="/scripts/fd/acoustic-modem.js"></script>
-<script src="/scripts/fd/fd-acoustic.js"></script>
-<script type="module" src="/scripts/fd/app.js"></script>
+<script type="module" src="/scripts/fd/app.js?v=3"></script>
 </body>
 </html>

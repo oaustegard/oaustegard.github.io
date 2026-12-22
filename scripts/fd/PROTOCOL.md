@@ -1,247 +1,135 @@
-# FileDrop transfer protocol v2
+# FileDrop transfer protocol v3
 
-Iroh/sendme-inspired verified streaming over a serverless WebRTC DataChannel.
-No relay, no TURN, no signaling server — the tiny SDP ticket still rides the
-link / QR / acoustic transports unchanged. Everything here happens **in-band**
-over the already-established channel, so the ticket size budget (~130 bytes) is
-untouched.
+How `/fd` pairs two browsers and moves files between them over one WebRTC data channel. There is
+no signaling server and no relay: two people carry the connection details in links.
+`scripts/fd/tests/*.test.mjs` and `tests/fd.spec.js` check what is written here.
 
-This document is the contract. `scripts/fd/tests/*.test.mjs` pins it. Modules
-must satisfy the tests, not just the prose.
-
-## Design goals mapped to sendme/iroh techniques
-
-1. **Verified streaming** — per-chunk SHA-256 manifest sent as the first in-band
-   frame; every chunk verified on arrival (not whole-file-at-the-end).
-2. **Resume** — receiver reports what it already has on reconnect; sender resends
-   only the gap.
-3. **Stream to disk** — verified chunks written straight to a storage sink
-   (File System Access API) instead of buffered whole in RAM; memory fallback.
-4. **Content addressing** — a collection has a stable content-derived id; per-file
-   `root` anchors integrity independent of transport.
-5. **Collections** — a directory / multi-file send is one logical transfer with
-   one id and one accept gate.
-
-Explicitly **out of scope: #6 relay/TURN**. STUN-only, stays serverless.
-
-## Layering (module boundaries)
+## Modules
 
 ```
-transfer.js   transport-agnostic protocol: Sender, Receiver. No DOM, no WebRTC,
-              no QR. Talks to an injected ChannelAdapter + StorageSink.
-storage.js    StorageSink implementations: MemorySink, FsaSink.
-sdp-codec.js  pure SDP <-> compact-code functions (extracted verbatim).
-signaling.js  WebRTC lifecycle + manual code exchange; yields an open channel.
-app.js        DOM glue: wires signaling + transfer + storage to the UI.
+signaling.js    the WebRTC connection: invites, replies, retries. Yields an open channel.
+sdp-codec.js    SDP <-> compact code (about 85 bytes with one address)
+rtc-channel.js  RTCDataChannel -> ChannelAdapter
+transfer.js     Sender and Receiver. No DOM, WebRTC or file system.
+storage.js      where received bytes go: MemorySink, FsaSink
+app.js          the page
 ```
 
-`transfer.js` is the piece reused by other tools (e.g. Bsky/filedrop). It must
-depend on **nothing** but the two injected interfaces below and Web Crypto
-(`crypto.subtle`, present in Node via `node:crypto`.webcrypto and in browsers on
-secure origins).
+`scripts/tabletop/net.js` also pairs through `Signaling`, for the poker and mahjong tables. It calls
+`createInvite`, `applyAnswer`, `answerInvite`, `resetPeer` and `checkAfterResume`, and shows the names of
+the `statechange` kinds to players.
+
+In FileDrop, every import and script tag carries the same `?v=N`. Raise it in all of them with every change:
+GitHub Pages lets browsers cache files for ten minutes, and mixed versions do not work together.
+
+## Pairing
+
+| link | carries |
+|---|---|
+| `/fd?b=<time>#o=<code>` | the invite. `&q=1` asks the page that opens it to show its reply as a QR code |
+| `/fd?b=<time>#a=<code>&i=<tag>` | the reply. `tag` is a hash of the invite it answers |
+
+- The invite is made when the page opens and replaced every 60 s until it is copied, shared or shown.
+- A code is ready 250 ms after a public address turned up, or after 3 s at most.
+- A reply with another invite's tag is refused, because applying it would use up the pending invite.
+- A reply link opened in the inviting browser passes the reply to the tab that made the invite: by
+  BroadcastChannel, and through `localStorage` for a tab that is frozen in the background.
+- **Slow replies.** The replying browser starts trying as soon as it has answered, and Chromium stops
+  after about 15 s. The routers in between then drop the inviter's packets, so a reply opened later
+  would never connect. While waiting, a page hands the other side's addresses to its connection
+  again, each with a new `foundation` (browsers ignore an exact copy). The replying side does this
+  for 15 minutes and the inviting side for 3.
+
+There is no TURN relay, so two networks that both block direct connections cannot be paired.
 
 ## Interfaces
 
-### ChannelAdapter
-
-A minimal duplex message channel, RTCDataChannel-shaped so the WebRTC adapter is
-a thin pass-through, but mockable for tests.
-
 ```
-interface ChannelAdapter {
-  send(data)                       // data: string (control) | ArrayBuffer/Uint8Array (binary)
-  onMessage(cb)                    // cb(data): string for control, ArrayBuffer for binary
-  onClose(cb)                      // cb(): channel died
-  bufferedAmount: number           // bytes queued but not yet sent
-  bufferedAmountLowThreshold: number
-  onBufferedAmountLow(cb)          // cb(): buffer drained below threshold
-  readonly maxMessageSize: number  // may be Infinity in tests; adapters clamp chunkSize to this
+ChannelAdapter {
+  send(data)                    // string (control) or ArrayBuffer (chunk)
+  onMessage(cb)                 // cb(string | ArrayBuffer)
+  onClose(cb)
+  bufferedAmount, bufferedAmountLowThreshold, onBufferedAmountLow(cb)
+  maxMessageSize                // the chunk size is reduced to fit
+}
+
+StorageSink {
+  async begin(offer)            // ask where to save; an AbortError declines the offer
+  async openFile(meta) -> handle
+  async write(handle, offset, bytes)
+  async closeFile(handle) -> { blob }   // null when the file is already on disk
+  async finish()
+  async abort()                 // throw away unfinished files
 }
 ```
 
-Binary frames received MUST be delivered to `onMessage` as an `ArrayBuffer`
-(not a Blob). Control frames as `string`.
+Files are opened one at a time, when their first byte arrives.
 
-### StorageSink
+## Messages
 
-Where verified bytes land. One sink instance per collection.
+Control messages are JSON strings. `HELLO` goes both ways as soon as the channel opens; if none
+arrives within 5 s, or its `v` differs, the page asks for a reload on both sides.
 
-```
-interface StorageSink {
-  async begin(collectionMeta)               // collectionMeta = COLLECTION_OFFER payload
-  async openFile(fileMeta) -> fileHandle    // fileMeta = one entry of files[]
-  async write(fileHandle, offset, bytes)    // write verified chunk at byte offset
-  async closeFile(fileHandle) -> result     // finalize one file; result may carry {blob} for MemorySink
-  async finish() -> summary                 // finalize collection
-  async abort()                             // discard partials
-}
-```
+| from | message | meaning |
+|---|---|---|
+| both | `HELLO { v }` | the version this page speaks |
+| sender | `OFFER { v, id, resume, totalSize, chunkSize, nfiles, files }` | the collection, with the first part of its file list |
+| sender | `FILES { id, files }` | more of the list. No message holds more than about 40,000 characters of it |
+| receiver | `ACCEPT { id, fid, index }` | send from this chunk on. Also sent mid-transfer, to go back |
+| receiver | `DECLINE { id }` | |
+| receiver | `ACK { id, bytes }` | bytes checked and handed to the sink so far, after every 128 KB |
+| receiver | `DONE { id }` | everything is stored |
+| both | `ABORT { id, from, reason }` | |
 
-`MemorySink.closeFile` returns `{ blob }` so the app can offer a download link.
-`FsaSink.closeFile` returns `{ blob: null }` (already on disk). Offsets may
-arrive out of order in principle; sinks must honor `offset` (FsaSink via
-`WritableStream` seek or per-file handle). For v1 the ordered DataChannel
-delivers chunks in order, but do not *rely* on it in the sink.
+An entry in `files` is `{ fid, name, size, mime }`, where `name` can contain folders. `id` is a hash of
+names, sizes and dates, so offering does not require reading the files.
 
-## Chunking and hashing
-
-- **Hash:** SHA-256 everywhere (Web Crypto, no WASM, preserves single-file /
-  zero-dependency ethos). 32-byte digests.
-- **Adaptive chunk size:** choose so a file splits into at most `MAX_CHUNKS`
-  chunks, with a floor of `MIN_CHUNK`:
-
-  ```
-  MIN_CHUNK = 64 * 1024
-  MAX_CHUNKS = 4096
-  chunkSize(size) = max(MIN_CHUNK, ceilTo64K(ceil(size / MAX_CHUNKS)))
-  ceilTo64K(n) = Math.ceil(n / 65536) * 65536
-  nchunks(size) = size === 0 ? 0 : Math.ceil(size / chunkSize(size))
-  ```
-
-  Consequence: manifest is at most `MAX_CHUNKS * 32 = 128 KiB`, regardless of
-  file size; small files use 64 KiB chunks. `chunkSize` is carried per-file in
-  the offer so the receiver never recomputes it.
-
-- **Per-file manifest:** the concatenation of each chunk's 32-byte SHA-256, in
-  order. `manifestBytes` length = `nchunks * 32`.
-- **Per-file root:** `root = SHA-256(manifestBytes)`, hex-encoded (64 chars). A
-  zero-length file has `nchunks = 0`, `manifestBytes` empty, `root =
-  SHA-256("")`.
-- **Collection id (content address):** hex SHA-256 over the concatenation, for
-  each file in `files[]` order, of: the 32 raw bytes of that file's root
-  (i.e. hex-decoded `root`). Depends only on content, so identical content ⇒
-  identical id (dedup / idempotent), any content change ⇒ different id.
-
-Helpers live in transfer.js and are individually exported for testing:
-`chunkSizeFor(size)`, `chunkCountFor(size)`, `buildManifest(file)` →
-`{ chunkSize, nchunks, manifestBytes, root }`, `collectionId(roots[])`.
-
-## Wire format
-
-Two frame classes on the channel, disambiguated by JS type at `onMessage`:
-
-- **Control frames:** `string`, a JSON object with a `type` field.
-- **Binary frames:** `ArrayBuffer`, a 6-byte little-endian header + payload:
-
-  ```
-  offset 0  u8   kind     0 = MANIFEST, 1 = CHUNK
-  offset 1  u8   fid      file index within the collection (0..255)
-  offset 2  u32  index    chunk index (0 for MANIFEST)
-  offset 6  ...  payload  MANIFEST: manifestBytes ; CHUNK: chunk bytes
-  ```
-
-  Self-describing `(fid, index)` is what makes resume and out-of-order robust;
-  6 bytes on a 64 KiB chunk is 0.009% overhead.
-
-### Control messages
-
-Sender → Receiver:
-```
-COLLECTION_OFFER {
-  type:"COLLECTION_OFFER", v:2, id, totalSize,
-  files:[ { fid, name, size, mime, chunkSize, nchunks, root } ]
-}
-FILE_BEGIN   { type:"FILE_BEGIN", fid }
-FILE_END     { type:"FILE_END", fid }
-COLLECTION_END { type:"COLLECTION_END", id }
-```
-
-Receiver → Sender:
-```
-COLLECTION_ACCEPT {
-  type:"COLLECTION_ACCEPT", id,
-  need:[ { fid, from } ]        // from = first chunk index still needed (0 = whole file)
-}                                // files omitted from need[] are already complete
-COLLECTION_DECLINE { type:"COLLECTION_DECLINE", id }
-CHUNK_NACK  { type:"CHUNK_NACK", fid, index }   // verification failed; resend this chunk
-FILE_OK     { type:"FILE_OK", fid }              // file fully received + verified
-COLLECTION_OK { type:"COLLECTION_OK", id }
-```
-
-`need[].from` is a single contiguous watermark (the ordered channel guarantees a
-contiguous verified prefix). Out-of-order holes are handled reactively by
-`CHUNK_NACK`. A future bitmap extension may replace `from`; keep the field name.
-
-## Sender state machine
-
-1. For each input file, `buildManifest(file)` (streaming: slice → digest, never
-   load the whole file). Assemble `COLLECTION_OFFER`; compute `id`.
-2. Send `COLLECTION_OFFER`; await `COLLECTION_ACCEPT` (or `DECLINE`).
-3. For each file with a `need` entry (default all, `from:0`):
-   - `FILE_BEGIN`
-   - MANIFEST binary frame (kind 0)
-   - CHUNK frames from `need.from` to `nchunks-1`, honoring backpressure:
-     if `bufferedAmount >= BUF_HIGH`, wait for `onBufferedAmountLow` before
-     continuing (thresholds below).
-   - `FILE_END`
-4. On `CHUNK_NACK`, resend that one `(fid,index)` chunk.
-5. After all files, `COLLECTION_END`; await `COLLECTION_OK`.
-6. On channel close mid-transfer: stop; on a fresh `COLLECTION_ACCEPT` for the
-   same `id` (post-reconnect), resume from the new `need` watermarks —
-   **resending only the gap**, never chunks below `from`.
-
-## Receiver state machine
-
-1. On `COLLECTION_OFFER`: surface to app for accept/decline. On accept, open the
-   sink (`begin` + `openFile` per file), compute per-file `need.from` from any
-   bytes already durably written (0 on a fresh transfer), send
-   `COLLECTION_ACCEPT`.
-2. On MANIFEST frame for `fid`: verify `SHA-256(manifestBytes) === files[fid].root`;
-   reject the file if not. Store manifest for chunk verification.
-3. On CHUNK frame `(fid,index)`: verify `SHA-256(chunk) === manifest[index]`. If
-   ok, `sink.write(handle, index*chunkSize, chunk)`, advance watermark. If bad,
-   send `CHUNK_NACK{fid,index}` and do not advance.
-4. When a file reaches `nchunks` verified: `sink.closeFile`, send `FILE_OK`.
-5. When all files done: `sink.finish`, send `COLLECTION_OK`.
-6. Resume: receiver tracks `received[fid]` = count of contiguous verified chunks
-   (in memory; survives the reconnect because the page survives). On a new
-   channel it re-sends `COLLECTION_ACCEPT` with `from = received[fid]`.
-
-## Constants
+A chunk is one binary message:
 
 ```
-MIN_CHUNK   = 64 * 1024
-MAX_CHUNKS  = 4096
-BUF_HIGH    = 4 * 1024 * 1024      // pause sending above this bufferedAmount
-BUF_LOW     = 1 * 1024 * 1024      // resume sending below this
-MAX_FILE_BYTES default = 8 * 1024 * 1024 * 1024   // FsaSink lifts the old 2 GiB RAM cap; MemorySink keeps 2 GiB
+offset 0   u8   kind = 2       (v2 used 0 and 1)
+offset 1   u8   unused
+offset 2   u16  fid            little-endian
+offset 4   u32  index          little-endian
+offset 8   32 bytes            SHA-256 of the payload
+offset 40  payload             chunkSize bytes (128 KB), fewer at the end of a file
 ```
 
-## Public API (transfer.js)
+The hash travels with its chunk, so the first byte leaves as soon as the offer is accepted. It catches
+damage and programming errors. Encryption and protection against tampering come from WebRTC (DTLS).
 
-```
-export function chunkSizeFor(size): number
-export function chunkCountFor(size): number
-export async function buildManifest(file): { chunkSize, nchunks, manifestBytes, root }
-export function collectionId(rootsHex: string[]): string        // hex
+## Transfer
 
-export class Sender {
-  constructor(channel: ChannelAdapter, opts?)
-  async send(files: Array<File | {file:File, path:string}>): Promise<{id}>
-  resume(channel: ChannelAdapter)         // rebind to a fresh channel, await new ACCEPT
-  on(event, cb)   // 'progress'({id,fid,index,nchunks,sentBytes,totalBytes}), 'done', 'declined', 'error'
-}
+The receiver keeps one position `(fid, index)`: everything before it is stored. Chunks are hashed in
+parallel and stored in order.
 
-export class Receiver {
-  constructor(channel: ChannelAdapter, sink: StorageSink, opts?)
-  onOffer(cb)     // cb(offer, accept, decline) — app decides; accept()/decline() resolve it
-  resume(channel: ChannelAdapter)
-  on(event, cb)   // 'progress', 'file'({fid,blob?}), 'done'({id,summary}), 'error'
-}
-```
+- A chunk before the position is ignored. A chunk after it, or one that fails its hash, makes the
+  receiver send `ACCEPT` with its position, once, and the sender goes back there. The
+  transfer stops when the same chunk still fails after going back five times.
+- **After a lost connection** both ends keep their state. On the new channel the sender repeats its
+  offer with `resume: true`; the receiver recognises the `id` and answers with its position, or with
+  `DONE` if only that message was lost. Nobody is asked to accept again.
 
-`progress` events drive the existing per-file UI rows. Event payloads are part of
-the contract (tests assert `progress` fires with monotonic `index`).
+### Send limit
 
-## Notes for implementers
+The sender limits the bytes that have been sent and not acknowledged. The limit starts at 256 KB. Each
+measured round trip then sets it to 1.3 times what the link delivers in its shortest round trip,
+between 256 KB and 16 MB. This also holds the sender back when the receiver's disk is slow.
 
-- Use `crypto.subtle.digest('SHA-256', bytes)` — in Node tests import
-  `webcrypto` from `node:crypto` and expose as `globalThis.crypto` if absent;
-  transfer.js must reference `crypto.subtle` (works in both).
-- Never load a whole file to hash it: slice `file.slice(o, o+chunkSize)` and
-  digest each slice. This fixes the current sender-side whole-file `arrayBuffer`
-  memory spike as a side effect.
-- Hex encode/decode helpers must be constant and shared (root/id are hex, header
-  index is binary).
-- Keep transfer.js free of `RTCDataChannel`, `document`, `window`,
-  `showSaveFilePicker` — those belong to adapters/sinks/app.
+The low start matters. Chromium sends whatever it is given as fast as it can; the burst overflows a
+queue along the way, and its congestion control then recovers by about one packet per round trip.
+Measured with a simulated link (100 Mbit/s, 40 ms round trip, 512 KB queue): 1 MB at the start gave
+60 KB/s, 256 KB gave 10 MB/s. A factor of 1.5 or 2 in place of 1.3 brought the losses back on some links.
+
+## Saving
+
+A single file up to 256 MB goes to the browser's downloads. Larger files and folders are written to disk
+as they arrive where the browser has the File System Access API (Chrome and Edge). Elsewhere files are
+collected in Blobs and downloaded when complete. `safePath` keeps received names inside the chosen folder.
+
+## Changes from v2
+
+v2 hashed every file before offering it, numbered files with one byte (a 257th file broke the transfer),
+used chunks above WebRTC's message limit for files over 768 MB, and lost its place when the connection
+dropped with a full buffer or when a second collection was sent. It could also pair by sound; that is
+gone from FileDrop, and the modem lives on at `/modem`.
