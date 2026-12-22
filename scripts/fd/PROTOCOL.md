@@ -1,7 +1,7 @@
 # FileDrop protocol, version 3
 
-How FileDrop (`fd.html`, served at `/fd`) pairs two browsers and moves files between them over one WebRTC data channel. There is
-no signaling server and no relay: two people carry the connection details in links.
+How FileDrop (`fd.html`, served at `/fd`) pairs two browsers and moves files between them over one WebRTC data channel. The
+pages find each other through a small lobby server. The files never pass through a server.
 Two test suites check what is written here:
 
 ```
@@ -12,7 +12,8 @@ npx playwright test tests/fd.spec.js        # two pages in a real browser
 ## Modules
 
 ```
-signaling.js    the WebRTC connection: invites, replies, retries. Yields an open channel.
+meeting.js      finds the other page through the lobby, again and again if needed. No DOM.
+signaling.js    the WebRTC connection: offers, invites, replies, retries. Yields an open channel.
 sdp-codec.js    WebRTC's session description <-> the code in a link (format described there)
 rtc-channel.js  RTCDataChannel -> ChannelAdapter
 transfer.js     Sender and Receiver. No DOM, WebRTC or file system.
@@ -30,20 +31,52 @@ N is separate from the protocol version that the pages send each other.
 
 ## Pairing
 
-One person opens `/fd`, which makes an invite link, and sends it. The other opens it, and that page makes a
-reply link to send back. When the first person opens the reply, the data channel opens.
+One person opens `/fd`, which shows a link, and sends it. The other opens it, and the two pages connect.
 
 | link | carries |
 |---|---|
-| `/fd?b=<time>#o=<code>` | the invite. `&q=1` asks the page that opens it to show its reply as a QR code |
-| `/fd?b=<time>#a=<code>&i=<tag>` | the reply. `tag` is a hash of the invite it answers |
+| `/fd?b=<time>#r=<secret>` | the normal link. `secret` is 128 random bits |
+| `/fd?b=<time>#o=<code>` | an invite, for pairing by hand (below). `&q=1` asks the page that opens it to show its reply as a QR code |
+| `/fd?b=<time>#a=<code>&i=<tag>` | the reply to an invite. `tag` is a hash of the invite it answers |
 
-`<code>` holds what the other browser needs to connect, including the network addresses of the browser that made it. It sits after the `#`, which
-browsers do not send to the website. `<time>`
-only makes each link unique, so that no cached page is used.
+Browsers do not send the part after `#` to the website. `<time>` only makes each link unique, so that no cached
+page is used. A page opened with `?log=1` shows its log and puts `log=1` into its links as well.
 
-- The invite is made when the page opens. Until someone copies, shares or selects it, or shows its QR
-  code, it is replaced every 60 s, because addresses go stale.
+### Through the lobby
+
+`workers/rally-lobby` is a small Cloudflare Worker that passes messages between the pages in a room and
+stores nothing. The Tilt Rally game uses it too. `meeting.js` derives two things from the secret with SHA-256: the
+name of the room, and an AES-GCM key. The lobby sees the room name and `{ t: 'fd', to, x }`, where `x` is
+an encrypted message:
+
+| message | meaning |
+|---|---|
+| `here { who, device, up }` | sent on entering the room, when the direct connection is lost, after a failed attempt, and as an answer. `who` is the page (kept through a reload), `device` the browser, `up` the page it is connected to |
+| `offer { n, sdp, who, device }`, `answer { n, sdp }`, `addr { n, c }` | the WebRTC descriptions and addresses of attempt `n`. Addresses follow as the browser finds them |
+| `busy` | this page is connected to someone else |
+
+- Of two pages that hear each other, the one with the higher lobby id makes the offer. It does not matter who made
+  the link, so the person who sent it can also tap it to get back to FileDrop.
+- An attempt that has not connected after 12 s is replaced by a new one, with growing pauses. After the
+  second the page says that the network may block direct connections, and goes on trying.
+- The pages stay in the room while they are connected. When the connection is lost, both say `here`
+  and make a new one, and the transfer goes on.
+- **Phones.** iOS suspends the browser when someone switches to another app, for example to send the link, and
+  its network connections are gone for good while the page still reports them as open. When the page is on screen
+  again it sends a `PING` over the data channel. Without a sign of life within 3 s it enters the room again and pairs anew.
+- A room connects two pages. A third gets `busy`, and its turn when one of them leaves. A tab of the same browser
+  gives way to another device, unless files are moving.
+- The page that made the link keeps the secret in `sessionStorage`, and the page that opened it keeps it in its address.
+  Both find each other again after a reload, but an unfinished transfer is lost.
+
+### By hand
+
+When the lobby does not answer within 5 s, the page makes an invite link instead, and the page that opens it makes a
+reply link to send back. When the first person opens the reply, the data channel opens. The poker and mahjong games pair this way too.
+`<code>` holds what the other browser needs to connect, including the network addresses of the browser that made it.
+
+- Until someone copies, shares or selects the invite, or shows its QR code, it is replaced every 60 s, because
+  addresses go stale.
 - To learn its public address, the browser asks a STUN server (Google's or Cloudflare's). The code is
   ready 250 ms after that address arrives, or after 3 s without one.
 - A reply with another invite's tag is refused, because applying it would use up the pending invite.
@@ -54,11 +87,12 @@ only makes each link unique, so that no cached page is used.
   therefore restarts the attempt: it passes the other side's addresses to `addIceCandidate()` again, each
   with a new `foundation` (the candidate's id), because browsers ignore an exact copy.
 - The replying page keeps trying for 15 minutes after it made the reply, and the inviting page for 3
-  minutes after it received the reply.
-  Then the page says that there is no connection and offers a new link.
+  minutes after it received the reply. Then the page says that there is no connection and offers a new link.
+- Pairing by hand cannot survive iOS suspending either page, because the addresses in the links are then dead. The
+  lobby exists for that reason.
 
-Some networks block direct connections. Those cannot be paired, because there is no relay (TURN) to
-pass the data along.
+Some networks block direct connections. Those cannot be paired either way, because there is no relay (TURN) to
+pass the files along.
 
 ## Interfaces
 
@@ -95,7 +129,8 @@ Files are opened one at a time, when their turn comes. An empty file is opened a
 ## Messages
 
 Control messages are JSON strings. `HELLO` goes both ways as soon as the channel opens; if none
-arrives within 5 s, or its `v` differs, the page asks for a reload on both sides.
+arrives within 5 s, or its `v` differs, the page asks for a reload on both sides. `signaling.js` handles `PING`, `PONG` and
+the `ICE_*` messages, which restart a connection over its own channel, and `transfer.js` ignores them.
 
 | from | message | meaning |
 |---|---|---|
@@ -133,8 +168,8 @@ parallel and stored in order.
 - A chunk before the position is ignored. A chunk after it, or one that fails its hash, makes the
   receiver send `ACCEPT` with its position, and the sender goes back there. It does not repeat the
   request while it waits for that chunk. When the same chunk arrives damaged a sixth time, the transfer stops.
-- **After a lost connection** both pages keep their state in memory, so a reload loses it. The two
-  people pair the same pages again with a new link. On the new channel the sender repeats its
+- **After a lost connection** both pages keep their state in memory, so a reload loses it. Pages that met in
+  the lobby connect again by themselves; pages paired by hand need a new link. On the new channel the sender repeats its
   offer with `resume: true`; the receiver recognises the `id` and answers with its position, or with
   `DONE` if only that message was lost. Nobody is asked to accept again.
 

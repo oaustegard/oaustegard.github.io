@@ -1,8 +1,9 @@
 /* ============================================================
    scripts/fd/signaling.js
 
-   WebRTC connection lifecycle and the exchange of connection codes by
-   hand: one code out (the invite), one code back (the reply).
+   WebRTC connection lifecycle, and two ways to set a connection up:
+   descriptions that meeting.js passes on at once through the lobby, or
+   codes that people carry: one out (the invite), one back (the reply).
 
    DOM-free: depends only on sdp-codec.js and browser globals
    (RTCPeerConnection, location). app.js wires its events to the page
@@ -11,7 +12,7 @@
    See scripts/fd/PROTOCOL.md for the module boundaries.
    ============================================================ */
 
-import { encodeBlob, decodeBlob } from './sdp-codec.js?v=3';
+import { encodeBlob, decodeBlob } from './sdp-codec.js?v=4';
 
 const GATHER_CAP       = 3000;    /* ms: longest wait for network addresses before a code is made */
 const GATHER_SETTLE    = 250;     /* ms: no new address for this long after a public one = good enough */
@@ -146,6 +147,8 @@ export class Signaling {
     this.deadTimer     = null;    /* pending declare-dead fallback */
     this._applying     = null;    /* the pc whose reply is being applied */
     this._retry        = null;    /* { pc, until, round, timer } while a first connection is attempted */
+    this._early        = [];      /* addresses that arrived before the description they belong to */
+    this._heard        = new Set();   /* probes waiting for any sign of life on the data channel */
 
     this._listeners = {};
   }
@@ -161,6 +164,16 @@ export class Signaling {
     for (const cb of cbs) {
       try { cb(...args); } catch (e) { console.error('[signaling] listener error:', e); }
     }
+  }
+
+  /** True while the data channel is open and nothing says that the connection is gone. */
+  get isUp() {
+    return !!(this.wasConnected && !this.reconnPending && this.dc && this.dc.readyState === 'open');
+  }
+
+  /** The largest message the other browser takes, up to the 256 KB that every browser handles. */
+  get maxMessageSize() {
+    return Math.min(262144, (this.pc && this.pc.sctp && this.pc.sctp.maxMessageSize) || 262144);
   }
 
   /** True while an invite is out and its reply has not been applied. */
@@ -217,9 +230,11 @@ export class Signaling {
       this._connectionDead();
     });
     channel.addEventListener('message', (ev) => {
+      for (const heard of this._heard) heard();
       if (typeof ev.data !== 'string') return;
       let msg;
       try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (msg && msg.type === 'PING') { try { channel.send('{"type":"PONG"}'); } catch (e) { /* closing */ } }
       if (msg && /^ICE_(NUDGE|RESTART_OFFER|RESTART_ANSWER)$/.test(msg.type)) this._handleIceRestartMsg(msg);
     });
   }
@@ -232,6 +247,79 @@ export class Signaling {
     if (n === 0) console.warn('[ice] ' + label + ' has no addresses - it cannot connect');
     return pc.localDescription.sdp;
   }
+
+  /* ---------- with a path to the other page (meeting.js) ----------
+     Descriptions go out at once and the addresses follow as the browser finds them, so nothing waits
+     for a slow STUN server. `send` takes { k: 'offer' | 'answer', sdp } and { k: 'addr', c }. */
+
+  async startOffer(send) {
+    this.resetPeer();
+    this.isInviter = true;
+    const pc = this.pc = this._newPC();
+    this._bindChannel(pc.createDataChannel(this.channelLabel, { ordered: true }));
+    await this._describe(pc, 'offer', send);
+  }
+
+  async takeOffer(sdp, send) {
+    this.resetPeer();
+    this.isInviter = false;
+    const pc = this.pc = this._newPC();
+    pc.ondatachannel = (ev) => { if (!this._stale(pc)) this._bindChannel(ev.channel); };
+    await pc.setRemoteDescription({ type: 'offer', sdp });
+    if (this._stale(pc)) return;
+    this._flushEarly();
+    await this._describe(pc, 'answer', send);
+  }
+
+  async takeAnswer(sdp) {
+    if (!this.awaitingReply) return;
+    const pc = this.pc;
+    await pc.setRemoteDescription({ type: 'answer', sdp });
+    if (!this._stale(pc)) this._flushEarly();
+  }
+
+  takeAddress(candidate) {
+    if (!this.pc) return;
+    if (!this.pc.remoteDescription) { this._early.push(candidate); return; }
+    this.pc.addIceCandidate(candidate).catch((e) => console.log('[ice] address not used:', e.message));
+  }
+
+  _flushEarly() {
+    for (const candidate of this._early.splice(0)) this.takeAddress(candidate);
+  }
+
+  async _describe(pc, kind, send) {
+    /* the description has to leave first: addresses found while it is being set wait for it */
+    let waiting = [];
+    pc.addEventListener('icecandidate', ({ candidate }) => {
+      if (!candidate || !candidate.candidate || this._stale(pc)) return;
+      const msg = { k: 'addr', c: { candidate: candidate.candidate, sdpMid: candidate.sdpMid, sdpMLineIndex: candidate.sdpMLineIndex } };
+      if (waiting) waiting.push(msg); else send(msg);
+    });
+    const made = kind === 'offer' ? await pc.createOffer() : await pc.createAnswer();
+    if (this._stale(pc)) return;
+    await pc.setLocalDescription(made);
+    if (this._stale(pc)) return;
+    send({ k: kind, sdp: made.sdp });
+    for (const msg of waiting) send(msg);
+    waiting = null;
+  }
+
+  /** After a pause: is the other page still at the end of this connection? iOS kills the sockets of a suspended
+      page and goes on reporting an open channel, so ask, and take any message as a yes. */
+  probe(ms = 3000) {
+    if (!this.isUp) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const done = (alive) => { clearTimeout(timer); this._heard.delete(heard); resolve(alive); };
+      const heard = () => done(true);
+      const timer = setTimeout(() => done(false), ms);
+      this._heard.add(heard);
+      try { this.dc.send('{"type":"PING"}'); } catch (e) { done(false); }
+    });
+  }
+
+  /** The caller knows that the connection is gone (a probe went unanswered). */
+  declareDead() { this._connectionDead(); }
 
   /* ---------- inviting side ---------- */
 
@@ -254,10 +342,16 @@ export class Signaling {
   async applyAnswer(input) {
     const parsed = typeof input === 'string' ? parseCode(input) : input;
     if (!parsed) throw new Error('there is no code in that text.');
-    if (!this.awaitingReply) throw new Error('this tab is not waiting for a reply.');
     if (parsed.tag && parsed.tag !== this.inviteTag) {
       throw new Error('it answers a different invite than the one on this page. Send them the link shown here.');
     }
+    if (this.pc && this._applying === this.pc && !this.wasConnected) {
+      /* this reply is in use already: a second click or paste means "try again" */
+      this._emit('statechange', { kind: 'connecting' });
+      this._tryAgain();
+      return;
+    }
+    if (!this.awaitingReply) throw new Error('this page has no invite waiting for a reply. Send them the link shown here.');
     const pc = this.pc;
     const msg = await readCode(parsed);
     if (msg.t !== 'a') throw new Error('that is an invite, not a reply.');
@@ -363,6 +457,7 @@ export class Signaling {
     this._stopTrying();
     const { dc, pc } = this;
     this.dc = null; this.pc = null;       /* first, so that events from the old pair are ignored */
+    this._early = [];
     this.inviteTag = null; this.wasConnected = false; this.reconnPending = false;
     try { if (dc) dc.close(); } catch (e) {}
     try { if (pc) pc.close(); } catch (e) {}
