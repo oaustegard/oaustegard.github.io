@@ -25,7 +25,7 @@ for anything older (the bootstrap, or a gap of more than a week between runs) it
 feed (posts and replies, no reposts) back to the time needed.
 
 usage: refresh.py OUT [--n 100000] [--model bsky/embedders/models/ettin] [--mu bsky/embedders/index/ettin/index.json]
-needs numpy, onnxruntime, tokenizers, remex==2.1.0
+needs numpy, onnxruntime, tokenizers==0.23.3, remex==2.1.0
 """
 import argparse, gzip, hashlib, json, sys, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor

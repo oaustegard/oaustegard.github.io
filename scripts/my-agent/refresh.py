@@ -4,7 +4,7 @@ Fetches every day from a week before the snapshot date through yesterday
 (UTC), classifies the posts with the shipped weights in my-agent-model.json
 and the MiniLM embedding (the same rule as the page), and replaces those
 days' counts. The week of overlap picks up posts Bluesky indexed late.
-Needs numpy, onnxruntime and tokenizers for embed.py.
+Needs numpy, onnxruntime and tokenizers==0.23.3 for embed.py.
 
 usage: refresh.py [SITE_BSKY_DIR=bsky] [MINILM_DIR=minilm]
 """
