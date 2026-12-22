@@ -14,17 +14,17 @@ it. The OpenStreetMap-derived data in them is a derived database, shared under t
 
 The folder `flatoy/` has the files for Flatøy, an island north of Bergen, and the floating bridge that leads there. Each file there has the
 same sources from Kartverket, OpenStreetMap and Copernicus Sentinel as the file of the same name for the centre of Bergen, listed
-above. `hill.webp` exists only in `flatoy/`. The paragraph above on combined files applies to these files too. They contain nothing from the two photographs.
+above. `hill.webp`, which exists only in `flatoy/`, shows the ground on Håøy, the hill on the island. The paragraph above on combined files applies to these files too. They contain nothing from the two photographs.
 
 The folder `region/` has the rest of the land on the page, as far north as Mongstad, cut into squares of 2 km. A file such as `-7_14.bin.gz` holds one
-square: ground, roofs, trees, lakes, bridges, street lamps and boats. `wide.bin.gz` has the hills beyond them, `homes.bin.gz` the houses
+square, named by its column and row counted from the centre of Bergen: ground, roofs, trees, lakes, bridges, street lamps and boats. `wide.bin.gz` has the hills beyond them, `homes.bin.gz` the houses
 as seen from far away, `roads.bin.gz` the main roads, and `index.json` the list of squares and the place names.
 `rail.bin.gz` has the railway and light rail tracks from OpenStreetMap, with the wagons, containers and coaches that the survey shows on them.
 `trips.bin.gz` has the roads and stops of four bus trips from Entur, laid on the roads of OpenStreetMap at the heights of the survey.
 `runs.json` has the routes of the three ski runs, worked out from the survey and from the buildings, water and railway of OpenStreetMap. Terrain, roofs and
 trees are from Kartverket; footprints, roads, water, lamps and place names are from OpenStreetMap; ground colours and tree types are
-from Copernicus Sentinel. The files in `region/` have the same licences as the files above. In `region/`, too, the colours of some houses
+from Copernicus Sentinel. Each file in `region/` carries the licences that the table gives for its sources. In `region/`, too, the colours of some houses
 near the centre of Bergen were sampled from "View of Bergen from Fløyen".
 
-The weather is not in this folder. The page asks [MET Norway](https://www.met.no) for it. MET Norway publishes its forecasts under
+The page fetches the weather from [MET Norway](https://www.met.no), which publishes its forecasts under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
