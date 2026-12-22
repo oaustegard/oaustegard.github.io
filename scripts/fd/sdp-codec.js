@@ -1,12 +1,9 @@
 /* ============================================================
    scripts/fd/sdp-codec.js
 
-   Pure SDP <-> compact-code functions, extracted verbatim from
-   fd.html's inline module. No DOM, no WebRTC objects - just byte
-   plumbing over SDP strings, plus the outer JSON<->code codec used
-   for both invite and reply payloads.
-
-   See scripts/fd/PROTOCOL.md ("Layering") for the module boundary.
+   Pure SDP <-> compact-code functions. No DOM, no WebRTC objects -
+   just byte plumbing over SDP strings, plus the outer JSON<->code
+   codec used for both invite and reply payloads.
    ============================================================ */
 
 /* ---------- blob codec: JSON -> deflate-raw -> base64url ----------
