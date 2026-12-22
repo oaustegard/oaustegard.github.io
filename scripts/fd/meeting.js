@@ -74,7 +74,7 @@ export class Meeting {
     this.ws = null;
     this.id = null;            /* what the lobby calls this page. New with every lobby connection */
     this.partner = null;       /* { id, who, device } of the page this one is connected or connecting to */
-    this.attempt = null;       /* { n, at } of the connection being made */
+    this.attempt = null;       /* { n, heard } of the connection being made. heard: the other page has taken part in it */
     this.failures = 0;
     this.lostAt = 0;
     this.drops = 0;            /* lobby connections lost in a row */
@@ -195,7 +195,7 @@ export class Meeting {
       if (this.partner && this.partner.id === msg.id && !this.signaling.isUp) {
         this._endAttempt();
         this.failures = 0;
-        this.partner.id = null;
+        this.partner = { ...this.partner, id: null };
         this._say();
       }
     } else if (msg.t === 'fd') {
@@ -257,11 +257,12 @@ export class Meeting {
     if (msg.k === 'offer') {
       if (!this._free(page)) { this._send({ k: 'busy' }, from); return; }
       this._begin(page, msg.n);
-      await this.signaling.takeOffer(msg.sdp, (m) => this._send({ ...m, n: msg.n }, from));
+      this.attempt.heard = true;
+      await this.signaling.takeOffer(msg.sdp, this._sender(msg.n, from));
       return;
     }
     if (!this.attempt || msg.n !== this.attempt.n) return;       /* belongs to an attempt that was replaced */
-    if (msg.k === 'answer') await this.signaling.takeAnswer(msg.sdp);
+    if (msg.k === 'answer') { this.attempt.heard = true; await this.signaling.takeAnswer(msg.sdp); }
     if (msg.k === 'addr') this.signaling.takeAddress(msg.c);
   }
 
@@ -280,7 +281,8 @@ export class Meeting {
     if (!this._free(page)) { this._send({ k: 'busy' }, page.id); return; }
     if (this.partner && this.partner.who === page.who) {
       if (this.signaling.isUp && up === this.who) { this.partner.id = page.id; return; }    /* only its lobby connection is new */
-      if (this.attempt && this.partner.id === page.id) return;                              /* being connected right now */
+      /* being connected right now, unless it was part of that already: then it has given up on it */
+      if (this.attempt && this.partner.id === page.id && !this.attempt.heard) return;
     }
     if (page.device === this.device && !this.signaling.isUp) {
       this._after('sameDevice', SAME_DEVICE_WAIT, () => { if (!this.signaling.isUp && !this.attempt) this._pair(page); });
@@ -294,11 +296,17 @@ export class Meeting {
     if (this.id < page.id) { this._say(page.id); return; }       /* the other page makes the offer */
     const n = newSecret();
     this._begin(page, n);
-    this.signaling.startOffer((m) => this._send(m.k === 'offer' ? { ...m, n, ...this._me() } : { ...m, n }, page.id))
+    const send = this._sender(n, page.id);
+    this.signaling.startOffer((m) => send(m.k === 'offer' ? { ...m, ...this._me() } : m))
       .catch((e) => console.log('[meeting] no offer:', e.message));
   }
 
   /* ---------- one attempt at a direct connection ---------- */
+
+  /** Making an offer takes a while. What belongs to an attempt that has been replaced by then is not sent. */
+  _sender(n, to) {
+    return (m) => { if (this.signaling.isUp || (this.attempt && this.attempt.n === n)) this._send({ ...m, n }, to); };
+  }
 
   _begin(page, n) {
     this._endAttempt();

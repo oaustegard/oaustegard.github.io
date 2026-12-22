@@ -12,7 +12,7 @@
    See scripts/fd/PROTOCOL.md for the module boundaries.
    ============================================================ */
 
-import { encodeBlob, decodeBlob } from './sdp-codec.js?v=5';
+import { encodeBlob, decodeBlob } from './sdp-codec.js?v=6';
 
 const GATHER_CAP       = 3000;    /* ms: longest wait for network addresses before a code is made */
 const GATHER_SETTLE    = 250;     /* ms: no new address for this long after a public one = good enough */

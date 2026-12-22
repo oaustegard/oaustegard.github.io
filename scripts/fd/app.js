@@ -13,11 +13,11 @@
    all of them together (tests/page.test.mjs checks that they agree).
    ============================================================ */
 
-import { Signaling, parseCode, codeKind, readCode } from './signaling.js?v=5';
-import { Meeting, newSecret, parseMeeting } from './meeting.js?v=5';
-import { Sender, Receiver, VERSION } from './transfer.js?v=5';
-import { MemorySink, FsaSink, storageAvailable } from './storage.js?v=5';
-import { wrapRtcChannel } from './rtc-channel.js?v=5';
+import { Signaling, parseCode, codeKind, readCode } from './signaling.js?v=6';
+import { Meeting, newSecret, parseMeeting } from './meeting.js?v=6';
+import { Sender, Receiver, VERSION } from './transfer.js?v=6';
+import { MemorySink, FsaSink, storageAvailable } from './storage.js?v=6';
+import { wrapRtcChannel } from './rtc-channel.js?v=6';
 
 const $ = (id) => document.getElementById(id);
 const setText = (id, text) => { $(id).textContent = text; };
@@ -823,7 +823,7 @@ $('btn-scan-cancel').addEventListener('click', stopScan);
 if (logging) {
   /* before anything else happens, so that the log is complete */
   await loadScript('https://experiments.austegard.com/gpu-bridge/web/relay.js')
-    .then(() => Relay.start({ page: 'fd', build: 'v5' })).catch(() => {});
+    .then(() => Relay.start({ page: 'fd', build: 'v6' })).catch(() => {});
 }
 
 /* iMessage fetches a link to draw its preview, under these names: that is not the other person */

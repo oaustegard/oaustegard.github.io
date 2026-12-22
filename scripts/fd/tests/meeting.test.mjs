@@ -196,6 +196,36 @@ test('a page that waits for the rest of a transfer comes before another one that
   assert.equal(phone.meeting.partner.who, a.meeting.who);
 });
 
+test('a phone that comes back under a new id while an offer to the old one is being made', async () => {
+  const lobby = relay(), secret = newSecret(), phone = page(lobby), laptop = page(lobby);
+  const { startOffer } = laptop.signaling;
+  laptop.signaling.startOffer = (send) => startOffer((m) => setTimeout(send, 60, m));
+  await phone.meeting.join(secret);
+  await calm();
+  await laptop.meeting.join(secret);
+  while (!laptop.meeting.attempt) await pause(1);
+  phone.meeting._connect();
+  await calm();
+  assert.ok(phone.signaling.isUp && laptop.signaling.isUp);
+  assert.deepEqual([phone.signaling.log, laptop.signaling.log], [['offers'], ['offers', 'answers']]);
+  for (const data of lobby.wire) assert.notEqual(JSON.parse(data).to, null);
+});
+
+test('when one page gives up on an attempt, the other one does not sit it out', async () => {
+  for (const quitter of [0, 1]) {
+    const lobby = relay(), secret = newSecret(), both = [page(lobby), page(lobby)];
+    for (const p of both) { p.connect = p.signaling.connect; p.signaling.connect = () => {}; }     /* nothing comes up */
+    for (const p of both) await p.meeting.join(secret);
+    await calm();
+    assert.ok(both.every((p) => p.meeting.attempt));
+    for (const p of both) p.signaling.connect = p.connect;
+    both[quitter].meeting._endAttempt();
+    both[quitter].meeting._say();
+    await calm();
+    assert.ok(both.every((p) => p.signaling.isUp), 'quitter ' + quitter);
+  }
+});
+
 test('failed attempts with one page do not count against the next one', async () => {
   const lobby = relay(), secret = newSecret(), a = page(lobby), b = page(lobby);
   await a.meeting.join(secret);
