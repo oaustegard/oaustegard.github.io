@@ -9,6 +9,9 @@ node --test scripts/fd/tests/*.test.mjs     # the modules
 npx playwright test tests/fd.spec.js        # two pages in a real browser
 ```
 
+A third check needs Linux and root, so it does not run by itself: `scripts/fd/tests/lab/phone.mjs` puts the two browsers behind
+simulated home routers and suspends one of them, as a phone does. Run it before a change to `meeting.js` or `signaling.js` goes out.
+
 ## Modules
 
 ```
