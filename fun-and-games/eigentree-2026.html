@@ -20,7 +20,7 @@
 <script src="https://austegard.com/web-utilities/agent-log.js"></script>
 <script src="/experiments/gpu-bridge/web/relay.js"></script>
 <script>
-const BUILD = window.BUILD = "202612220314";   // keep equal to eigentree-2026.build.json
+const BUILD = window.BUILD = "202612220320";   // keep equal to eigentree-2026.build.json
 window.relay = (window.Relay || { start() { return this; }, log() {}, warn() {}, error() {} }).start({ page: "eigentree-2026", build: BUILD });
 // A phone can keep a cached copy after a deploy: build.json is fetched past every cache.
 fetch("eigentree-2026.build.json", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(b => {
@@ -73,7 +73,8 @@ dialog p { margin: 8px 0; color: #d3d9e6; text-wrap: pretty; } dialog a { color:
 dialog .eq { display: block; margin: 10px 0; padding: 9px 12px; border-radius: 8px; background: rgb(255 255 255 / .06); overflow-x: auto; }
 dialog .top { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
 #nogl { display: none; position: fixed; inset: 0; place-content: center; text-align: center; padding: 24px; } .nogl #nogl { display: grid; } .nogl footer { display: none; }
-@media (max-width: 560px) { nav { flex-direction: column-reverse; align-items: end; } header { right: calc(var(--r) + 104px); } h1 { font-size: 23px; } header p { font-size: 13.5px; } .spec { height: 48px; } button, select { padding-inline: 11px; } .bar { gap: 6px; } .pair select { width: 128px; padding-inline: 8px 4px; } }
+@media (max-width: 560px) { nav { flex-direction: column-reverse; align-items: end; } header { right: calc(var(--r) + 104px); } h1 { font-size: 23px; } header p { font-size: 13.5px; } .spec { height: 48px; } button, select { padding-inline: 9px; } .bar { gap: 6px; } .bar { flex-wrap: nowrap; } .bar > button { flex: none; } .pair select { width: min(139px, calc(100vw - 254px)); padding-inline: 8px 2px; text-overflow: ellipsis; } }
+@media (max-width: 560px) and (max-height: 760px) { header p { display: none; } }   /* the star is there */
 @media (max-height: 460px) { header p { display: none; } footer { gap: 4px; padding-top: 20px; } .spec { height: 40px; } }
 </style>
 </head>
@@ -1111,7 +1112,8 @@ function motion(dt) {
 }
 
 /* ---------- Growing, snow, light ---------- */
-let grown = 0, growRate = 1 / 7;
+const SLOW = 1 / 7, QUICK = 1 / 1.6;                                   // grow in 7 s, or in 1.6 s once a song starts
+let grown = 0, growRate = SLOW;
 function growth(dt) {
   grown = Math.min(1.7, grown + dt * growRate * 1.7);
   for (let i = 0; i < E.TRUNK; i++) sc[i] = Math.max(.0001, smooth((grown - i / E.TRUNK * .72) / .22));
@@ -1334,7 +1336,7 @@ function branchFor(midi) {                                           // of the s
 const now = () => Sound.ctx ? Sound.ctx.currentTime : performance.now() / 1000;
 function play(id) {
   stop(); if (!M) return; Sound.open(); leaveMode(); const A = arrange(id); song = { id, ...A, at: 0, t0: 0 };
-  Sound.warm(new Set(A.notes.map(n => branchFor(n[1])))); turn.fill(0); song.t0 = now() + .35; if (grown < 1.7) grown = 1.7;
+  Sound.warm(new Set(A.notes.map(n => branchFor(n[1])))); turn.fill(0); song.t0 = now() + .35; growRate = QUICK;
   $('play').textContent = 'Stop'; $('play').setAttribute('aria-pressed', 'true'); log.log('play', { song: id, notes: A.notes.length });
 }
 function stop() { if (!song) return; song = null; queue.length = 0; $('play').textContent = 'Play'; $('play').setAttribute('aria-pressed', 'false'); }
@@ -1441,7 +1443,7 @@ function plant(s) {
   worker.onerror = e => { log.error('worker', { message: e.message }); say('The solver stopped: ' + e.message); };
   worker.onmessage = ({ data: d }) => {
     if (d.kind === 'tree') {
-      tree = d.tree; look = d.look; S = null; solvedAt = 0; grown = params.has('grown') ? 1.7 : 0; tipsReady = false; bobs = null; bulbs = null; q.fill(0); vel.fill(0); acc.fill(0); glow.fill(0); poke.length = 0; Sound.reset(); recent.clear();
+      tree = d.tree; look = d.look; S = null; solvedAt = 0; growRate = SLOW; grown = params.has('grown') ? 1.7 : 0; tipsReady = false; bobs = null; bulbs = null; q.fill(0); vel.fill(0); acc.fill(0); glow.fill(0); poke.length = 0; Sound.reset(); recent.clear();
       const R = E.rng(seed + 3); tree.k2 = new Float64Array(N); tree.branches.forEach(b => { b.hue = hueOf(b.midi); });
       for (let i = 0; i < N; i++) { snow[i] = i < E.TRUNK ? .85 : .62 + .33 * R(); grit[i] = 5 + 9 * R(); below[i] = -1; }
       const end = i => [0, 1, 2].map(c => tree.pos[3 * i + c] + tree.dir[3 * i + c] * tree.len[i]); const ends = Array.from({ length: N }, (_, i) => end(i));
