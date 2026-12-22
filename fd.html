@@ -18,13 +18,13 @@
 <meta name="twitter:image" content="https://austegard.com/images/fd-og.png">
 <!-- The number after ?v= is shared by every script tag and import: see the note at the top of app.js.
      The two QR libraries are not listed because app.js loads them when a QR code is asked for. -->
-<link rel="modulepreload" href="/scripts/fd/app.js?v=4">
-<link rel="modulepreload" href="/scripts/fd/meeting.js?v=4">
-<link rel="modulepreload" href="/scripts/fd/signaling.js?v=4">
-<link rel="modulepreload" href="/scripts/fd/sdp-codec.js?v=4">
-<link rel="modulepreload" href="/scripts/fd/transfer.js?v=4">
-<link rel="modulepreload" href="/scripts/fd/storage.js?v=4">
-<link rel="modulepreload" href="/scripts/fd/rtc-channel.js?v=4">
+<link rel="modulepreload" href="/scripts/fd/app.js?v=6">
+<link rel="modulepreload" href="/scripts/fd/meeting.js?v=6">
+<link rel="modulepreload" href="/scripts/fd/signaling.js?v=6">
+<link rel="modulepreload" href="/scripts/fd/sdp-codec.js?v=6">
+<link rel="modulepreload" href="/scripts/fd/transfer.js?v=6">
+<link rel="modulepreload" href="/scripts/fd/storage.js?v=6">
+<link rel="modulepreload" href="/scripts/fd/rtc-channel.js?v=6">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%235d6d3b'/%3E%3Cpath d='M8 3v7M5 7l3 3 3-3' stroke='%23fff' stroke-width='1.8' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   :root {
@@ -181,7 +181,8 @@
       <h3><span class="n two-links">1</span>Send them this link</h3>
       <p class="one-link">When they open it, the two pages connect. Keep this page open: on a phone, come back to it
          after sending the link.</p>
-      <p class="two-links">It works once, for one person. They get a reply link to send back to you. Keep this page open.</p>
+      <p class="two-links">It works once, for one person. They get a reply link to send back to you. Keep this page open and on the screen until you
+         are connected. On a phone, use the QR code if you can: switching to another app can stop this page from connecting.</p>
       <div class="row">
         <button type="button" class="primary" id="btn-copy-link" disabled>Copy link</button>
         <button type="button" class="primary" id="btn-share-link" disabled hidden>Share&#x2026;</button>
@@ -220,9 +221,9 @@
   <!-- OPENING SIDE (page opened through a link, or a link pasted above) -->
   <div id="opener-flow" hidden>
     <div class="step">
-      <h3>Connecting to the other page</h3>
+      <h3 id="opener-title">Connecting&#x2026;</h3>
       <p id="opener-text" role="status"></p>
-      <div class="row"><button type="button" id="btn-new-link">Make a link of my own instead</button></div>
+      <div class="row"><button type="button" id="btn-new-link">Leave this link and make a new one</button></div>
     </div>
   </div>
 
@@ -231,8 +232,8 @@
     <div class="step">
       <h3><span class="n">1</span>Send this reply back</h3>
       <p>Someone invited you to swap files, straight between your browser and theirs. Send them this reply.
-         You are connected as soon as they open it, and then both of you can send. Keep this page open: on a
-         phone, come back to it after sending the reply.</p>
+         When they open it, the two pages connect, and then both of you can send. Keep this page open and on the screen until
+         then. On a phone, use the QR code if you can: switching to another app can stop this page from connecting.</p>
       <div class="row">
         <button type="button" class="primary" id="btn-copy-answer" disabled>Copy reply link</button>
         <button type="button" class="primary" id="btn-share-answer" disabled hidden>Share&#x2026;</button>
@@ -242,7 +243,7 @@
       <div class="row"><textarea id="answer-out" readonly spellcheck="false" aria-label="Reply link"></textarea></div>
       <div class="qr-block" id="reply-qr-block" hidden>
         <div class="qr-frame"><img id="reply-qr" alt="QR code of the reply link"></div>
-        <span class="hint">On the device that invited you, choose <b>Scan their QR code</b> and point its camera here.</span>
+        <span class="hint">On the device that invited you, choose <b>Scan their QR code</b> and point its camera at this code.</span>
       </div>
     </div>
   </div>
@@ -284,29 +285,46 @@
     <summary>How it works</summary>
     <h4>One link makes a connection</h4>
     <p>Before two browsers can talk directly, each needs to know the network address of the other. Both pages go to a
-    meeting place on this site's server, which passes a few short messages between them. The messages are encrypted with a key
+    meeting place, a small server that this site runs at Cloudflare, which passes a few short messages between them. The messages are encrypted with a key
     that is part of the link, after the <code>#</code>, and browsers never send that part to a server. The meeting place stores
     nothing and cannot read the messages.</p>
-    <p>The link works for as long as the page that made it stays open. If a phone switches apps, or a page is
-    reloaded, the two pages connect again by themselves once both are open. Only two pages are connected at a time.</p>
-    <h4>If the meeting place cannot be reached</h4>
-    <p>FileDrop then works with two links that you swap yourselves: an invite, and a reply that comes back. Both pages
-    have to stay open in the meantime.</p>
+    <p>If a phone switches apps, or a page is reloaded, the two pages connect again by themselves once both are
+    open. If you closed the page, open the link you sent: it works for both of you and has no end date. A third person
+    who opens it while you are connected is told that it is in use.</p>
+    <h4>Without the meeting place</h4>
+    <p>When the meeting place cannot be reached, FileDrop switches to two links that you swap yourselves: an invite, and a
+    reply that comes back and that you open or paste. Both pages have to stay open and on the screen until you are connected, so this suits two computers better than
+    phones. If you prefer to connect without the meeting place, open
+    <a href="/fd#nolobby" target="_blank" rel="noopener">austegard.com/fd#nolobby</a>.</p>
     <h4>The transfer</h4>
     <p>No file is sent until the other side accepts it. Every piece of a file is checked against its SHA-256
     fingerprint when it arrives. If the connection drops in the middle, the transfer carries on where it stopped as
-    soon as the pages are connected again, unless one of them was reloaded.</p>
+    soon as the pages are connected again. If a page was reloaded in between, the transfer has to start over.</p>
     <p>What matters for large files is the browser that receives them. In Chrome and Edge, a single file above 256&#xA0;MB, a folder, or several files sent together are
     written to disk as they arrive, so size is limited by the disk. Other browsers hold a file in memory until it is complete, which on a phone can be too
     much for files of several hundred megabytes.</p>
+    <h4>Check that your files stay off the server</h4>
+    <p>Once two pages are connected, they stay in touch with the meeting place so that they can find each other again, but
+    nothing about your files goes there. To see this in Chrome or Edge on a computer, open FileDrop, open the developer tools
+    (F12, or Cmd+Option+I on a Mac) and choose <b>Network</b>. Reload the page and connect. Then select the entry with the type
+    <b>websocket</b> and open its <b>Messages</b>. The first ones are the encrypted messages that made the connection. Now send a
+    large file: all that is added is a short <code>ping</code> and <code>pong</code> about every 25 seconds. The file itself
+    does not show up anywhere under Network, because the tools do not list direct connections between browsers.</p>
+    <p>To see that the connection is direct, connect two computers on the same Wi-Fi, unplug the router's internet cable but
+    leave the router on, and send a file without reloading either page. It should arrive although neither computer can reach the
+    internet. If it does not, the Wi-Fi may keep its devices apart, as guest networks often do.</p>
     <h4>When it cannot connect</h4>
-    <p>Some company networks, VPNs and mobile networks do not allow direct connections, and FileDrop never sends
-    files through a server instead. Switching off a VPN or changing networks can help, and putting both
-    devices on the same Wi-Fi usually helps.</p>
+    <p>Some company networks, VPNs and mobile networks do not allow direct connections, and FileDrop has no other way to
+    send a file, with or without the meeting place. The page then says that there is no direct connection yet, and keeps trying. Switching off a VPN or changing
+    networks can help, and putting both devices on the same Wi-Fi usually helps.</p>
     <h4>Privacy</h4>
-    <p>Anyone who has the link can connect to the page while it waits, so send it only to the person you mean. The two
-    browsers learn each other's IP address. To find your address, your browser asks a public lookup service run by Google or
-    Cloudflare. They see that you asked, and nothing about your files or the person you connect to.</p>
+    <p>Anyone who has the link can connect in place of the person you sent it to, and would then get the files you send. So
+    send it only to the person you mean. To exchange files with someone else, open FileDrop in a new tab, which makes
+    another link. When someone offers you files, you
+    first see the name of the file, or how many there are, and the total size. Nothing is saved until you accept.</p>
+    <p>The two browsers learn each other's IP address. The meeting place sees both addresses and when you connect. A direct
+    connection also needs the port that your router uses for it, and for that your browser asks a separate public lookup service run by
+    Google or Cloudflare. They see that you asked, and nothing about your files or the person you connect to.</p>
   </details>
 </footer>
 <div id="toast" role="alert">
@@ -324,6 +342,6 @@
   </div>
 </template>
 
-<script type="module" src="/scripts/fd/app.js?v=4"></script>
+<script type="module" src="/scripts/fd/app.js?v=6"></script>
 </body>
 </html>

@@ -205,7 +205,7 @@ export class Sender extends Endpoint {
     this._end('failed', reason);
   }
 
-  cancel() { this._fail('cancelled by the sender'); }
+  cancel(reason = 'cancelled by the sender') { this._fail(reason); }
 
   _onData(data) {
     if (typeof data !== 'string') return;
@@ -327,6 +327,12 @@ export class Receiver extends Endpoint {
   resume(channel) {
     this._incoming = null;
     this._bind(channel);
+  }
+
+  /** Give up on what is arriving or on offer. */
+  cancel(reason) {
+    if (this._shown) this._onAbort({ id: this._shown.id });
+    if (this._job) this._drop(this._job, reason);
   }
 
   _onData(data) {
