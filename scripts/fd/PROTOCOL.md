@@ -1,16 +1,21 @@
 # FileDrop protocol, version 3
 
 How FileDrop (`fd.html`, served at `/fd`) pairs two browsers and moves files between them over one WebRTC data channel. The
-pages find each other through a small lobby server. The files never pass through a server.
-Two test suites check what is written here:
+pages find each other through a small server, the lobby (the page calls it the meeting place). The files never pass through a server.
+Two test suites check what is written here. Run them from the root of the repository before every push; nothing runs them for you:
 
 ```
 node --test scripts/fd/tests/*.test.mjs     # the modules
 npx playwright test tests/fd.spec.js        # two pages in a real browser
 ```
 
-A third check needs Linux and root, so it does not run by itself: `scripts/fd/tests/lab/phone.mjs` puts the two browsers behind
-simulated home routers and suspends one of them, as a phone does. Run it before a change to `meeting.js` or `signaling.js` goes out.
+Before a push that changes `meeting.js` or `signaling.js`, also run the lab, which needs Linux and root. It puts the two browsers
+behind simulated home routers and suspends one of them, as a phone does:
+
+```
+cd scripts/fd/tests/lab
+bash lab.sh up 1; NODE_PATH=$(npm root -g) node phone.mjs 1 phone-makes; bash lab.sh down 1
+```
 
 ## Modules
 
@@ -48,59 +53,67 @@ page is used. A page opened with `?log=1` shows its log and puts `log=1` into it
 ### Through the lobby
 
 `workers/rally-lobby` is a small Cloudflare Worker that passes messages between the pages in a room and
-stores nothing. The Tilt Rally game uses it too. `meeting.js` derives two things from the secret with SHA-256: the
-name of the room, and an AES-GCM key. The lobby sees the room name and `{ t: 'fd', to, x }`, where `x` is
-an encrypted message:
+stores nothing. The Tilt Rally game runs on the same Worker, so a change to it affects both. The lobby gives every connection
+an id, which is new each time a page comes back. `meeting.js` derives two things from the secret in the link with SHA-256: the
+name of the room, and an AES-GCM key. The lobby sees the room name and `{ t: 'fd', to, x }`: the type that all of FileDrop's
+messages have, the lobby id of the page it is for (nobody named: everyone in the room), and an encrypted message, one of these:
 
 | message | meaning |
 |---|---|
-| `here { who, device, up }` | sent on entering the room, when the direct connection is lost, after a failed attempt, and as an answer. `who` is the page (kept through a reload), `device` the browser, `up` the page it is connected to |
-| `offer { n, sdp, who, device }`, `answer { n, sdp }`, `addr { n, c }` | the WebRTC descriptions and addresses of attempt `n`. Addresses follow as the browser finds them |
+| `here { who, device, up, keeps }` | sent on entering the room, when the direct connection is lost, after a failed attempt, and in reply to another page's `here`. `who` is a random id of the page (kept in `sessionStorage`, so it survives a reload), `device` one of the browser (kept in `localStorage`), `up` the `who` of the page it is connected to, `keeps` the `device` it holds the place for (below) |
+| `offer { n, sdp, who, device, keeps }`, `answer { n, sdp }`, `addr { n, c }` | the WebRTC descriptions and addresses of attempt `n`. Addresses follow as the browser finds them |
 | `busy` | this page is connected to someone else |
 
-- Of two pages that hear each other, the one with the higher lobby id makes the offer. It does not matter who made
-  the link, so the person who sent it can also tap it to get back to FileDrop.
-- An attempt that has not connected after 12 s is replaced by a new one, with growing pauses. After the
-  second the page says that the network may block direct connections, and goes on trying.
+- Of two pages that hear each other, the one with the higher lobby id makes the offer. Who made the link plays no
+  part, so both people can use the link to get back to FileDrop.
+- An attempt that has not connected after 12 s is given up. The next one follows after a pause that grows from 1 s to
+  30 s, for as long as the page is open. After two failed attempts the page says that the network may block direct connections.
+- A page that hears `here` from its partner after the partner has taken part in the attempt starts a new one at once,
+  because the partner has given up on it.
 - The pages stay in the room while they are connected. When the connection is lost, both say `here`
   and make a new one, and the transfer goes on.
 - **Phones.** iOS suspends the browser when someone switches to another app, for example to send the link, and
   its network connections are gone for good while the page still reports them as open. When the page is on screen
-  again it sends a `PING` over the data channel. Without a sign of life within 3 s it enters the room again and pairs anew.
-- A room connects two pages. A third gets `busy`, and its turn when one of them leaves. A tab of the same browser
-  gives way to another device, unless files are moving. When the connection is lost in the middle of a transfer, the place
-  is kept for the same `device` for 2 minutes. `keeps` in `here` and `offer` names that device, and a page on it takes such a
-  partner before any other, also when it has just been reloaded and knows nothing about the transfer.
-- Unfinished and queued files are never offered to another `device` than the one they were chosen for. They stop with a message.
+  again it sends a `PING` over the data channel. Without a sign of life within 3 s (6 s during a transfer) it enters the room again
+  and pairs anew.
+- A room connects two pages. A third page is sent `busy`. It connects when one of the two leaves.
+- Two tabs of one browser can be connected to each other, for example when someone opens their own link. When a page with
+  another `device` arrives, it replaces one of the two tabs, unless files are moving between them.
+- When the connection is lost in the middle of a transfer, the page holds the place for the lost `device` for 2 minutes, and
+  sends `busy` to all others. It names the device in `keeps`. A page on that device prefers a partner that holds its place to any
+  other partner. That matters after a reload: the page has forgotten the transfer, but the sender offers it the files again.
+- Unfinished and queued files are only ever offered to the `device` they were chosen for. If another one connects, they stop with a message.
 - `who` has to be unique. A duplicated tab starts with a copy of the `sessionStorage`, so each page holds a Web Lock
-  named after its `who`, and a page that finds the lock taken gets a new `who` and a new link.
+  named after its `who`. A page that finds the lock taken gets a new `who`, and forgets the secret of the link that the first tab made.
 - The page that made the link keeps the secret in `sessionStorage`, and the page that opened it keeps it in its address.
-  Both find each other again after a reload, but an unfinished transfer is lost.
+  Both find each other again after a reload, but an unfinished transfer does not carry on: it starts over if the receiving page
+  was reloaded, and stops if the sending page was.
 
 ### By hand
 
-When the lobby does not answer within 5 s, or the page was opened as `/fd#nolobby`, the page makes an invite link instead, and the page that opens it makes a
-reply link to send back. When the first person opens the reply, the data channel opens. The poker and mahjong games pair this way too.
-`<code>` holds what the other browser needs to connect, including the network addresses of the browser that made it.
+When the lobby does not answer within 5 s, or the page was opened as `/fd#nolobby`, people pair with two links, the invite (`#o=`)
+and the reply (`#a=`) in the table above. The first page makes the invite, and the page that opens it makes a reply to send
+back. When the first person opens the reply, the data channel opens. The `<code>` in both links holds what the other browser needs to
+connect, including the network addresses of the browser that made it. The poker and mahjong games pair only this way.
 
 - Until someone copies, shares or selects the invite, or shows its QR code, it is replaced every 60 s, because
   addresses go stale.
 - To learn its public address, the browser asks a STUN server (Google's or Cloudflare's). The code is
   ready 250 ms after that address arrives, or after 3 s without one.
-- A reply with another invite's tag is refused, because applying it would use up the pending invite.
+- A reply whose `i=<tag>` belongs to another invite is refused, because applying it would use up the pending invite.
 - A reply link opened in the inviting browser passes the reply to the tab that made the invite: by
   BroadcastChannel, and through `localStorage` for a tab that is frozen in the background.
-- Chromium stops trying to connect about 15 s after the reply is made. Home routers let packets in only
-  from addresses their own side is sending to, so a reply opened later would never connect. The page
-  therefore restarts the attempt: it passes the other side's addresses to `addIceCandidate()` again, each
-  with a new `foundation` (the candidate's id), because browsers ignore an exact copy.
+- While it waits, a page restarts the attempt to connect again and again: it passes the other side's addresses to
+  `addIceCandidate()` once more, each with a new `foundation` (the candidate's id), because browsers ignore an exact copy. Without
+  this, a reply opened late would never connect: home routers let packets in only from addresses their own side is
+  sending to, and Chromium stops sending about 15 s after the reply is made.
 - The replying page keeps trying for 15 minutes after it made the reply, and the inviting page for 3
   minutes after it received the reply. Then the page says that there is no connection and offers a new link.
-- Pairing by hand cannot survive iOS suspending either page, because the addresses in the links are then dead. The
-  lobby exists for that reason.
+- When iOS suspends either page, this way of pairing fails, because the addresses in the links are then dead.
 
-Some networks block direct connections. Those cannot be paired either way, because there is no relay (TURN) to
-pass the files along.
+### Networks that block direct connections
+
+Two pages on such networks cannot be paired in either way, because there is no relay (TURN) to pass the files along.
 
 ## Interfaces
 
