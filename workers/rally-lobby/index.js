@@ -2,6 +2,7 @@
 // same room hears everyone else. The room relays small JSON messages: the WebRTC handshake (offer, answer, ICE
 // candidates, addressed with `to`) and, for a pair whose direct connection never comes up, the race traffic itself.
 // It stores nothing: a room exists while someone is connected to it.
+// FileDrop (/fd, scripts/fd/meeting.js) pairs its pages here as well, with messages of type "fd" that only they can read.
 
 const ORIGINS = /^(https:\/\/(austegard\.com|oaustegard\.github\.io)|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?)$/;
 const MAX_PEERS = 8, MAX_MESSAGE = 16384;

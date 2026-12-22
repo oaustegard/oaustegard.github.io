@@ -1,10 +1,11 @@
 /* ============================================================
    FileDrop app.js (DOM glue)
 
-   signaling.js owns the WebRTC connection and its codes, transfer.js the
-   file protocol, storage.js where received bytes land. This module wires
-   them to the page: the invite and reply links, the optional QR codes, the
-   hand-over between tabs, file rows, and picking files.
+   meeting.js finds the other page through the lobby, signaling.js owns the
+   WebRTC connection and its codes, transfer.js the file protocol, storage.js
+   where received bytes land. This module wires them to the page: the links,
+   the optional QR codes, the hand-over between tabs, file rows, and picking
+   files.
 
    Every import carries ?v=N, and so do the script tags in fd.html. GitHub
    Pages lets browsers keep a file for ten minutes, so without the number a
@@ -12,10 +13,11 @@
    all of them together (tests/page.test.mjs checks that they agree).
    ============================================================ */
 
-import { Signaling, parseCode, codeKind } from './signaling.js?v=3';
-import { Sender, Receiver, VERSION } from './transfer.js?v=3';
-import { MemorySink, FsaSink, storageAvailable } from './storage.js?v=3';
-import { wrapRtcChannel } from './rtc-channel.js?v=3';
+import { Signaling, parseCode, codeKind } from './signaling.js?v=4';
+import { Meeting, newSecret, parseMeeting } from './meeting.js?v=4';
+import { Sender, Receiver, VERSION } from './transfer.js?v=4';
+import { MemorySink, FsaSink, storageAvailable } from './storage.js?v=4';
+import { wrapRtcChannel } from './rtc-channel.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 const setText = (id, text) => { $(id).textContent = text; };
@@ -61,30 +63,112 @@ function releaseAwake() {
 }
 
 /* ================================================================
-   Pairing: this page always has an invite ready, and one box that
-   takes whatever the other side sends.
+   Pairing. Normally one link does it: both pages go to the same room of
+   the lobby (meeting.js) and connect. When the lobby cannot be reached,
+   the page falls back to two links that people carry, an invite and a
+   reply (signaling.js). `byHand` says which of the two is on screen.
    ================================================================ */
 
-const signaling = new Signaling();
+/* with ?log=1 this page shows its log, and the links it makes ask the other page to do the same */
+const logging = new URLSearchParams(location.search).get('log') === '1';
+const pageUrl = () => location.origin + location.pathname.replace(/\.html$/, '') + '?b=' + Date.now().toString(36) + (logging ? '&log=1' : '');
+
+const signaling = new Signaling({ pageUrl });
 const INVITE_MAX_AGE = 60000;    /* ms: an invite nobody has seen is replaced when it gets older */
 
-let invite = null;               /* { code, link, tag, isPublic, at } */
-let handedOut = false;           /* the link on screen may be on its way to someone: do not replace it */
+/** A random id that stays the same for as long as the storage does. */
+function keptId(storage, key) {
+  try {
+    const known = storage.getItem(key);
+    if (known) return known;
+    const made = newSecret();
+    storage.setItem(key, made);
+    return made;
+  } catch (e) { return newSecret(); }     /* storage is switched off */
+}
 
-/* The invite is made when the page opens, so the link is there before anyone asks for it. */
+const meeting = new Meeting(signaling, {
+  who: keptId(sessionStorage, 'filedrop:page'),
+  device: keptId(localStorage, 'filedrop:browser'),
+  transferring: () => !!(sending || receiving),
+});
+
+let byHand = false;
+let invite = null;               /* { code, link, tag, isPublic, at }, by hand only */
+let handedOut = false;           /* the invite on screen may be on its way to someone: do not replace it */
+let opener = false;              /* this page was opened with someone's link */
+
+function showLink(link, hint) {
+  $('invite-text').value = link;
+  for (const id of ['btn-copy-link', 'btn-share-link', 'btn-invite-qr']) $(id).disabled = !link;
+  setText('invite-hint', hint);
+}
+
+function setByHand(on) {
+  byHand = on;
+  document.body.classList.toggle('by-hand', on);     /* fd.html holds both versions of the text */
+}
+
+/** Make a link of this page's own, or show the same one again after a reload: it may be on its way to someone. */
+async function openRoom(secret = keptId(sessionStorage, 'filedrop:room')) {
+  opener = false;
+  setByHand(false);
+  hideQR('invite');
+  showLink('', 'Making the link…');
+  if (await meeting.join(secret)) { showLink(pageUrl() + '#r=' + secret, ''); return; }
+  if (meeting.secret !== secret) return;             /* they pasted a link in the meantime */
+  console.log('[filedrop] no lobby: pairing by hand');
+  meeting.leave();
+  makeInvite();
+}
+
+/** Go to the room of the link that this page was opened with, or that was pasted into it. */
+async function joinRoom(secret) {
+  opener = true;
+  setByHand(false);
+  history.replaceState(null, '', location.pathname + location.search + '#r=' + secret);   /* a reload goes back to the same room */
+  $('sender-flow').hidden = true;
+  $('opener-flow').hidden = false;
+  setStatus('Connecting…');
+  setText('opener-text', 'Looking for the page that made this link…');
+  await meeting.join(secret);
+}
+
+/* What the page says while there is no direct connection. Each function gets whether this page opened a link. */
+const GONE = 'Both pages have to be open, and on a phone FileDrop has to be on the screen. They connect by themselves.';
+const PAIRING_TEXT = {
+  alone: () => [opener || sender ? 'Waiting for the other page' : 'Waiting for them to open the link',
+    'The other page is not there right now. ' + GONE],
+  pairing: () => ['Connecting…', 'Found the other page. Connecting…'],
+  busy: () => ['The link is in use', 'The page that made this link is connected to someone else. This page connects when that ends.'],
+  offline: () => ['Offline, trying again…', 'FileDrop cannot reach the server where the two pages meet. Check your internet connection. ' +
+    'This page keeps trying.'],
+  blocked: () => ['Still trying to connect', 'The two pages found each other, but a direct connection does not come up. Some ' +
+    'company networks, VPNs and mobile networks block it. Put both devices on the same Wi-Fi, or switch off a VPN. The pages keep trying.'],
+};
+for (const [event, text] of Object.entries(PAIRING_TEXT)) {
+  meeting.on(event, () => {
+    const [status, more] = text();
+    setStatus(status);
+    setText('opener-text', more);
+    if (event === 'blocked') notice('No direct connection yet', more);
+    else if (!$('reconnect').hidden && !lostText) $('reconnect').hidden = true;
+  });
+}
+
+/* ---------- by hand ---------- */
+
 async function makeInvite() {
   invite = null;
   handedOut = false;
-  for (const id of ['btn-copy-link', 'btn-share-link', 'btn-invite-qr']) $(id).disabled = true;
+  setByHand(true);
   hideQR('invite');
-  setText('invite-hint', 'Making the link…');
+  showLink('', 'Making the link…');
   try {
     const made = await signaling.createInvite();
     if (!made) return;
     invite = { ...made, at: Date.now() };
-    $('invite-text').value = invite.link;
-    for (const id of ['btn-copy-link', 'btn-share-link', 'btn-invite-qr']) $(id).disabled = false;
-    setText('invite-hint', reachHint(invite));
+    showLink(invite.link, reachHint(invite));
     takeFromMailbox();
   } catch (e) {
     setText('invite-hint', '');
@@ -104,17 +188,27 @@ const reachHint = (made) => (made.isPublic || location.hash.includes('nostun') ?
 function handOut() {
   handedOut = true;
   keepAwake();
-  setStatus('Waiting for their reply');
+  setStatus(byHand ? 'Waiting for their reply' : 'Waiting for them to open the link');
 }
 
-/** Take a link or code of either kind: pasted, scanned or picked up from another tab. */
+/** Is there a FileDrop link or code in this text? */
+const isLink = (text) => !!(parseMeeting(text) || parseCode(text));
+
+/** Take a link or code of any kind: pasted, scanned or picked up from another tab. */
 async function useCode(text) {
   clearErr();
+  const secret = parseMeeting(text);
+  if (secret) {
+    if (secret === meeting.secret) { showErr('That is the link of this page. Send it to the other person.'); return false; }
+    $('answer-in').value = '';
+    await joinRoom(secret);
+    return true;
+  }
   const parsed = parseCode(text);
   if (!parsed) { showErr('There is no FileDrop link or code in that text.'); return false; }
   if (invite && parsed.code === invite.code) { showErr('That is your own link. Send it to the other person.'); return false; }
   try {
-    if (await codeKind(parsed) === 'invite') await answer(parsed);
+    if (await codeKind(parsed) === 'invite') { meeting.leave(); await answer(parsed); }
     else await signaling.applyAnswer(parsed);
     $('answer-in').value = '';
     return true;
@@ -126,6 +220,7 @@ async function useCode(text) {
 
 async function answer(parsed, showCode) {
   invite = null;
+  setByHand(true);
   $('sender-flow').hidden = true;
   $('receiver-flow').hidden = false;
   setStatus('Making the reply…');
@@ -157,7 +252,7 @@ signaling.on('statechange', ({ kind }) => {
       if (signaling.isInviter) setStatus('Still trying. Their page has to be open, and on a phone it has to be on screen.');
       break;
     case 'failed':
-      pairAgain('No connection', 'The two devices could not reach each other. Some company networks, VPNs and ' +
+      pairByHand('No connection', 'The two devices could not reach each other. Some company networks, VPNs and ' +
         'mobile networks block direct connections. Try the same Wi-Fi on both, or switch off a VPN, and send a new link.');
       break;
     case 'connected': setStatus('Connected ✓', true); break;
@@ -169,36 +264,56 @@ signaling.on('statechange', ({ kind }) => {
 });
 
 /* ---------- a lost connection ----------
-   Both pages go back to the pairing steps with their transfer state intact. Either side can send its
-   new link; the other pastes it. */
+   Both pages keep their transfer state. Pages that met in the lobby find each other there again. After pairing
+   by hand, either side sends its new link and the other pastes it. */
 
-function pairAgain(title, text) {
-  setStatus('Not connected');
+let lostText = false;            /* the notice on screen is about a lost connection */
+
+function notice(title, text, lost = false) {
+  lostText = lost;
   setText('reconnect-title', title);
   setText('reconnect-text', text);
+  if (!$('reconnect').hidden) return;
   $('reconnect').hidden = false;
+  $('reconnect').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function pairByHand(title, text) {
+  setStatus('Not connected');
+  notice(title, text, true);
   $('receiver-flow').hidden = true;
   $('sender-flow').hidden = false;
   makeInvite();
-  $('reconnect').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function onConnectionDead() {
   releaseAwake();
   const unfinished = sending || receiving;
   for (const batch of [sending, receiving]) if (batch) batch.pause('Interrupted');
-  pairAgain('Connection lost', 'Switching apps on a phone often does this. One of you sends the new link below and the ' +
-    'other pastes it into the box on this page.' + (unfinished ? ' The transfer then carries on where it stopped.' : ''));
+  const goesOn = unfinished ? ' The transfer then carries on where it stopped.' : '';
+  if (meeting.secret) {
+    setStatus('Reconnecting…');
+    notice('Connection lost', GONE + goesOn + ' If the other page was closed, open the same link again there.', true);
+    showLink(pageUrl() + '#r=' + meeting.secret, '');
+    $('sender-flow').hidden = false;
+    $('opener-flow').hidden = true;
+  } else {
+    pairByHand('Connection lost', 'Switching apps on a phone often does this. One of you sends the new link below and the ' +
+      'other pastes it into the box on this page.' + goesOn);
+  }
 }
 
-/* iOS freezes a hidden page, so look at the connection when it comes back. */
+/* A phone suspends a hidden page and its connections, so look at them when it comes back. */
+let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
-  if (!visible()) return;
+  if (!visible()) { hiddenAt = Date.now(); return; }
   if (wakeWanted) keepAwake();
+  if (meeting.secret) { meeting.wake(Date.now() - hiddenAt); return; }
   refreshInvite();
   takeFromMailbox();
   setTimeout(() => signaling.checkAfterResume(), 1200);   /* give a surviving connection time to report itself */
 });
+window.addEventListener('online', () => meeting.wake(Infinity));
 
 /* Tell the other side at once instead of letting it time out. */
 window.addEventListener('pagehide', (ev) => { if (!ev.persisted) signaling.resetPeer(); });
@@ -436,12 +551,12 @@ function warnOutdated() {
 signaling.on('channelopen', (dc) => {
   clearErr();
   setStatus('Connected ✓', true);
-  for (const id of ['sender-flow', 'receiver-flow', 'reconnect']) $(id).hidden = true;
+  for (const id of ['sender-flow', 'receiver-flow', 'opener-flow', 'reconnect']) $(id).hidden = true;
   stopScan();
   keepAwake();
   setText('drop-hint', 'Either of you can send, as often as you like.');
 
-  const channel = wrapRtcChannel(dc);
+  const channel = wrapRtcChannel(dc, signaling.maxMessageSize);
   const noHello = setTimeout(warnOutdated, 5000);
   channel.onMessage((data) => {
     if (typeof data !== 'string' || !data.startsWith('{"type":"HELLO"')) return;
@@ -524,7 +639,7 @@ async function toggleQR(which) {
   const button = $('btn-' + which + '-qr');
   if (button.getAttribute('aria-expanded') === 'true') { hideQR(which); return; }
   /* &q=1 tells the page that opens it to show its reply as a QR code too */
-  const link = which === 'invite' ? invite.link + '&q=1' : $('answer-out').value;
+  const link = which === 'invite' ? $('invite-text').value + (byHand ? '&q=1' : '') : $('answer-out').value;
   if (which === 'invite') handOut();
   try {
     if (typeof qrcode !== 'function') await loadScript('/scripts/vendor/qrcode-generator.js');
@@ -564,7 +679,7 @@ async function startScan() {
   keepAwake();
   while (run === scanning) {
     const text = video.videoWidth ? await read(video).catch(() => null) : null;
-    if (text && run === scanning && parseCode(text)) { stopScan(); await useCode(text); return; }
+    if (text && run === scanning && isLink(text)) { stopScan(); await useCode(text); return; }
     await new Promise((resolve) => setTimeout(resolve, 120));
   }
 }
@@ -622,7 +737,16 @@ if (canShare) { for (const id of ['btn-copy-link', 'btn-copy-answer']) $(id).cla
 const sent = 'Copied. Paste it into a chat or an email.';
 $('btn-copy-link').addEventListener('click', () => { handOut(); copy('invite-text', 'invite-hint', sent); });
 $('btn-share-link').addEventListener('click', () => { handOut(); share('invite-text'); });
-$('invite-text').addEventListener('focus', () => { if (invite) handOut(); });
+$('invite-text').addEventListener('focus', () => { if ($('invite-text').value) handOut(); });
+$('btn-new-link').addEventListener('click', () => {
+  const secret = newSecret();
+  try { sessionStorage.setItem('filedrop:room', secret); } catch (e) { /* switched off: the link then lasts until a reload */ }
+  $('opener-flow').hidden = true;
+  $('sender-flow').hidden = false;
+  setStatus('Not connected');
+  history.replaceState(null, '', location.pathname + location.search);
+  openRoom(secret);
+});
 $('btn-invite-qr').addEventListener('click', () => toggleQR('invite'));
 
 $('btn-copy-answer').addEventListener('click', () => copy('answer-out', 'answer-hint', sent + ' Then come back to this page.'));
@@ -630,7 +754,7 @@ $('btn-share-answer').addEventListener('click', () => share('answer-out'));
 $('btn-reply-qr').addEventListener('click', () => toggleQR('reply'));
 $('btn-copy-courier').addEventListener('click', () => copy('courier-code', 'courier-hint', 'Copied.'));
 
-$('answer-in').addEventListener('input', () => { if (parseCode($('answer-in').value)) useCode($('answer-in').value); });
+$('answer-in').addEventListener('input', () => { if (isLink($('answer-in').value)) useCode($('answer-in').value); });
 $('btn-connect').addEventListener('click', async () => {
   let text = $('answer-in').value.trim();
   if (!text) {
@@ -645,20 +769,27 @@ $('btn-scan-cancel').addEventListener('click', stopScan);
 /* ---------- start ---------- */
 
 /* fd?log=1 shows a live log of this page, to find out what happened on a phone (see oaustegard/experiments gpu-bridge) */
-if (new URLSearchParams(location.search).has('log')) {
+if (logging) {
   loadScript('https://experiments.austegard.com/gpu-bridge/web/relay.js')
-    .then(() => Relay.start({ page: 'fd', build: 'v' + VERSION })).catch(() => {});
+    .then(() => Relay.start({ page: 'fd', build: 'v4' })).catch(() => {});
 }
 
+/* messaging apps fetch a link to draw its preview, some of them with a real browser: that is not the other person */
+const isPreview = /facebookexternalhit|twitterbot|bot\b/i.test(navigator.userAgent);
+
 const opened = parseCode(location.hash);
+const meetAt = parseMeeting(location.hash);
 if (opened && opened.kind === 'reply') {
   passOn(opened);
-} else {
+} else if (!isPreview) {
   waitForHandOver();
-  if (opened) {
+  window.addEventListener('hashchange', () => { if (isLink(location.hash)) location.reload(); });
+  if (meetAt) {
+    joinRoom(meetAt);
+  } else if (opened) {
     answer(opened, /&q=1/.test(location.hash)).catch((e) => showErr('Could not use that invite: ' + e.message));
     history.replaceState(null, '', location.pathname + location.search);   /* a reload must not answer a used invite */
   } else {
-    makeInvite();
+    openRoom();
   }
 }
