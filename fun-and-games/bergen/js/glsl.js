@@ -3,12 +3,12 @@ import * as T from "../vendor/three-lite.js";
 const v3 = (x = 0, y = 0, z = 0) => ({ value: new T.Vector3(x, y, z) }), f = (v = 0) => ({ value: v }), tex = () => ({ value: null });
 export const U = {
   uTime: f(), uNight: f(), uWet: f(), uExp: f(1), uClip: f(-1e4), uCloud: f(.4), uFog: f(4e-5), uSun: v3(0, 0, 1), uSunC: v3(1, 1, 1), uAmbU: v3(), uAmbD: v3(), uHaze: v3(),
-  uSky: tex(), uNoise: tex(), uLamp: tex(), uGB: tex(), uCore: v3(-1500, 1500, 3200), uS0: tex(), uS1: tex(), uS2: tex(), uM0: { value: new T.Matrix4() }, uM1: { value: new T.Matrix4() }, uM2: { value: new T.Matrix4() }, uShadowOn: f(1), uRaw: f(0), uWinter: f(0), uFall: f(0), uSpring: f(0), uAA: f(1), uFlag: f(1),
+  uSky: tex(), uNoise: tex(), uLamp: tex(), uGB: tex(), uCore: v3(-1500, 1500, 3200), uS0: tex(), uS1: tex(), uS2: tex(), uM0: { value: new T.Matrix4() }, uM1: { value: new T.Matrix4() }, uM2: { value: new T.Matrix4() }, uShadowOn: f(1), uRaw: f(0), uWinter: f(0), uFall: f(0), uSpring: f(0), uAA: f(1), uFlag: f(1), uSnow: f(), uFarB: { value: new T.Vector4(-36000, 60000, 68000, 80000) },
 };
 export const HEAD = /* glsl */`
 precision highp float; precision highp int; precision highp sampler2DShadow;
 uniform mat4 viewMatrix, projectionMatrix, modelMatrix; uniform vec3 cameraPosition;
-uniform float uTime, uNight, uWet, uExp, uClip, uCloud, uFog, uShadowOn, uRaw, uWinter, uFall, uSpring, uAA, uFlag; uniform vec3 uSun, uSunC, uAmbU, uAmbD, uHaze;
+uniform float uTime, uNight, uWet, uExp, uClip, uCloud, uFog, uShadowOn, uRaw, uWinter, uFall, uSpring, uAA, uFlag, uSnow; uniform vec3 uSun, uSunC, uAmbU, uAmbD, uHaze;
 #define PI 3.14159265
 float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float hash3(vec3 p){ return hash(p.xy + p.z * 17.17); }
@@ -41,7 +41,9 @@ float cloudShade(vec3 w){ vec2 p = w.xy + uSun.xy / max(uSun.z, .18) * 900.; ret
 vec2 coreUV(vec2 p){ return vec2(p.x - uCore.x, uCore.y - p.y) / uCore.z; }
 vec3 lamps(vec2 p, float h){ if (uNight < .01) return vec3(0); vec2 u = coreUV(p); if (any(greaterThan(abs(u - .5), vec2(.5)))) return vec3(0); return texture(uLamp, u).r * vec3(1., .62, .3) * uNight * .42 * exp(-max(h, 0.) * .16); }
 // albedo, normal, world position, direction to the eye, sky visibility, gloss 0..1, height above the ground
+float noSnow = 0.;     // where snow does not stay, set before lit() is called
 vec3 lit(vec3 alb, vec3 N, vec3 w, vec3 V, float ao, float gloss, float h){
+  if (uSnow > .5) { float k = smoothstep(.4, .78, N.z) * (1. - noSnow) * (.8 + .2 * smoothstep(.35, .6, texture(uNoise, w.xy * .09).r)); alb = mix(alb, vec3(.62, .65, .70), k * .92); gloss *= 1. - k; }
   float nl = max(dot(N, uSun), 0.), s = nl > 0. ? shadow(w, N) * cloudShade(w) : 0.;
   vec3 c = alb * (uSunC * nl * s + mix(uAmbD, uAmbU, N.z * .5 + .5) * ao + lamps(w.xy, h));
   if (gloss > 0.) { vec3 H = normalize(V + uSun); float p = exp2(2. + 8. * gloss), F = .04 + .96 * pow(1. - max(dot(N, V), 0.), 5.); c += uSunC * s * nl * pow(max(dot(N, H), 0.), p) * (p + 2.) * .02 * gloss; vec3 R = reflect(-V, N); c += sky(R) * F * gloss * ao * smoothstep(-.2, .3, R.z); }

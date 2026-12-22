@@ -1,5 +1,5 @@
 // Reads the packed files written by pipeline/export.py: gzip → JSON header + typed arrays, some split into byte planes and stored as differences.
-const T = { uint8: Uint8Array, int8: Int8Array, int16: Int16Array, int32: Int32Array, float32: Float32Array };
+const T = { uint8: Uint8Array, int8: Int8Array, uint16: Uint16Array, int16: Int16Array, int32: Int32Array, float32: Float32Array };
 export async function bytes(url, onBytes) {
   const r = await fetch(url); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
   if (!r.body) return new Uint8Array(await r.arrayBuffer());

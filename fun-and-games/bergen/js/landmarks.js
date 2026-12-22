@@ -7,7 +7,7 @@ const mix = (a, b, k) => a + (b - a) * k, R = Math.PI / 180, TAU = Math.PI * 2, 
 // Where the survey took a statue, a canopy or a spire for a tree.
 export const CLEAR = [[145, -418, 7], [277, -129, 6], [198, -235, 11], [205, -454, 8], [229, -415, 5], [182, -261.5, 9], [102, -391, 7], [-1013, 600, 4], [122, 359, 4], [182, 43, 4], [246, -65, 9], [240, -80, 9], [234, -92, 9]];
 // One point inside each surveyed building that a model below replaces, and buildings that only change colour.
-export const REPLACED = [[-105, 420], [-150, 495], [174.3, 389.3], [553, -195], [389, -71], [-391, 219], [-115, -749], [335, 45], [205.3, -454.1], [199, -233]];
+export const REPLACED = [[-105, 420], [-150, 495], [174.3, 389.3], [553, -195], [389, -71], [-391, 219], [-115, -749], [335, 45], [205.3, -454.1], [199, -233], [753, -686], [765, -678]];
 // the low arcades along Torgallmenningen, glazed all the way
 const ARCADE = { wall: [.43, .40, .34], roof: [.19, .235, .21], style: 2 };
 export const RECOLOUR = [...[[138.6, -292.1], [168.4, -242.1], [175.6, -313.4], [204.4, -265.7]].map((at) => ({ at, ...ARCADE })), { at: [-74, -300], wall: [.50, .49, .46], roof: [.13, .15, .14], style: 1 }, { at: [422, -701], wall: [.80, .79, .76], roof: [.2, .21, .2] }, { at: [330, -790], wall: [.105, .058, .038], roof: [.27, .27, .26], style: 2 },

@@ -42,7 +42,7 @@ function atmosphere(sz) {
 }
 const lum = (c) => c[0] * .2126 + c[1] * .7152 + c[2] * .0722, sm = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
 export const NIGHT = [.0035, .0055, .011];
-export function setSky(dir, weather) {   // weather: 0 fair, 1 overcast, 2 rain
+export function setSky(dir, weather, cloud = .55, mist = 0) {   // weather: 0 fair, 1 overcast, 2 rain, 3 snow; cloud: how much of a fair sky; mist: 0 to 1
   const [sx, sy, sz] = dir; atmosphere(sz); const cov = weather === 0 ? 0 : weather === 1 ? .88 : 1, tr = trans(0, sz, [0, 0, 0]);
   let avg = [0, 0, 0], n = 0; for (let j = 0; j < H; j++) { const el = (j / (H - 1)) ** 2 * Math.PI / 2, w = Math.cos(el) * j; for (let i = 0; i < W; i++) { const p = (j * W + i) * 3, u = w * i; for (let k = 0; k < 3; k++) avg[k] += lut[p + k] * u; n += u; } } avg = avg.map((v) => v / n);
   const sunE = tr.map((v) => v * E0 / Math.PI * Math.max(sz, 0)), grey = (lum(avg) * .8 + lum(sunE) * .22);
@@ -50,11 +50,11 @@ export function setSky(dir, weather) {   // weather: 0 fair, 1 overcast, 2 rain
   for (let j = 0; j < H; j++) { const el = (j / (H - 1)) ** 2 * Math.PI / 2, w = Math.cos(el) * Math.sin(el) * Math.max(j, .5); for (let i = 0; i < W; i++) {
     const p = (j * W + i), u = w * (i + .5); for (let k = 0; k < 3; k++) { let v = lut[p * 3 + k] + NIGHT[k] * (1.2 - .5 * Math.sin(el)); const g = grey * [.93, .98, 1.05][k] * (.62 + .5 * Math.sin(el)); v = v * (1 - cov) + (g + NIGHT[k] * 1.6) * cov; half[p * 4 + k] = T.DataUtils.toHalfFloat(Math.min(v, 6e4)); up[k] += v * u; if (j < 5) hz[k] += v * (i + .5); } un += u; half[p * 4 + 3] = 15360; } }
   let hn = 0; for (let i = 0; i < W; i++) hn += 5 * (i + .5); tex.needsUpdate = true;
-  const direct = weather === 0 ? 1 : weather === 1 ? .1 : .015, sc = tr.map((v) => v * E0 / Math.PI * direct * sm(-.012, .02, sz)), amb = up.map((v) => v / un);
+  const direct = weather === 0 ? 1 : weather === 1 ? .1 : .02, sc = tr.map((v) => v * E0 / Math.PI * direct * sm(-.012, .02, sz)), amb = up.map((v) => v / un);
   U.uSun.value.set(sx, sy, Math.max(sz, .0)).normalize(); U.uSunC.value.set(...sc); U.uAmbU.value.set(...amb.map((v) => v * 1.4));
   U.uAmbD.value.set(...amb.map((v, k) => v * .45 + sc[k] * Math.max(sz, 0) * .1)); U.uHaze.value.set(...hz.map((v) => v / hn));
-  U.uNight.value = sm(.075, -.07, sz) * 1 + (1 - sm(.075, -.07, sz)) * (weather === 2 ? .12 : 0); U.uWet.value = weather === 2 ? 1 : 0; U.uCloud.value = weather === 0 ? .55 : 0; U.uFog.value = [2.6e-5, 6e-5, 2.1e-4][weather];
-  const L = lum(sc) * Math.max(sz, .06) * .5 + lum(amb); U.uExp.value = (weather ? .39 : .47) / (L * .72 + .19);
+  U.uNight.value = sm(.075, -.07, sz) * 1 + (1 - sm(.075, -.07, sz)) * (weather > 1 ? .12 : 0); U.uSnow.value = +(weather === 3); U.uWet.value = weather === 2 ? 1 : 0; U.uCloud.value = weather === 0 ? cloud : 0; U.uFog.value = [2.6e-5, 6e-5, 2.1e-4, 4.2e-4][weather] * (1 + mist * 12);
+  const L = lum(sc) * Math.max(sz, .06) * .5 + lum(amb); U.uExp.value = (weather === 3 ? .56 : weather ? .39 : .47) / (L * .72 + .19);
   return { night: U.uNight.value, elevation: Math.asin(sz) * 180 / Math.PI };
 }
 // Tileable noise: R clouds, G fine grain, BA slopes of a rippled surface.

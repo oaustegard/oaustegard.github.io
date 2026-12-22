@@ -69,9 +69,9 @@ function bus() {
 export function insides(movers) {
   const made = {}, get = (k, f) => made[k] ??= prop(f(), [1, 1, 1], 0); let on = null; const show = (m, v) => { if (m) m.visible = m.twin.visible = v; };
   return { hide(ride, chase, north) { const id = ride && !chase ? ride.id : ""; movers.cars.hide = id === "bus" ? ride.key : null; if (north) north.cars.hide = id === "nhb" ? north.bus : null; }, update(ride, chase) {
-    const id = ride && !chase ? ride.id : "", outer = id === "fun0" ? movers.fun.cars[0] : id === "fun1" ? movers.fun.cars[1] : id === "cab0" ? movers.cable.cars[0] : null;
+    const id = ride && !chase ? ride.trip ? "nhb" : ride.id : "", outer = id === "fun0" ? movers.fun.cars[0] : id === "fun1" ? movers.fun.cars[1] : id === "cab0" ? movers.cable.cars[0] : null;
     const m = outer ? get(id, () => id === "fun0" ? funicular(0x9c2b2e) : id === "fun1" ? funicular(0x2b4d8c) : cabin(0xc98a1e)) : id === "bus" || id === "nhb" ? get("bus", bus) : null;
     if (on && on.m !== m) { show(on.m, false); if (on.outer) show(on.outer, true); } on = m ? { m, outer } : null; if (!m) return; show(m, true); if (outer) { show(outer, false); m.position.copy(outer.position); m.rotation.copy(outer.rotation); } else { const q = ride.get(); m.position.set(q.x, q.y, q.z); m.rotation.set(0, -q.p, q.a, "ZYX"); } m.updateMatrixWorld(true);
-    m.material.uniforms.uTint.value.w = id === "fun0" ? movers.fun.q[0].dark : id === "fun1" ? movers.fun.q[1].dark : 0;
+    m.material.uniforms.uTint.value.w = id === "fun0" ? movers.fun.q[0].dark : id === "fun1" ? movers.fun.q[1].dark : ride.trip ? ride.get().dark : 0;
   } };
 }
