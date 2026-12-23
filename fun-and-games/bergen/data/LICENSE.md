@@ -12,6 +12,9 @@
 `buildings.bin.gz` and `scene.json` combine several sources. Anyone reusing one of them whole should credit every source listed for
 it. The OpenStreetMap-derived data in them is a derived database, shared under the ODbL.
 
+`uci.json` has the courses of the road race and the men's time trial of the 2017 UCI Road World Championships. It holds the streets of OpenStreetMap that the races followed, at heights from Kartverket's survey, and carries the licences that the table gives for OpenStreetMap and Kartverket.
+Which streets those are was found with the traces on cyclingstage.com, which are not in the file.
+
 The folder `flatoy/` has the files for Flatøy, an island north of Bergen, and the floating bridge that leads there. Each file there has the
 same sources from Kartverket, OpenStreetMap and Copernicus Sentinel as the file of the same name for the centre of Bergen, listed
 above. `hill.webp`, which exists only in `flatoy/`, shows the ground on Håøy, the hill on the island. The paragraph above on combined files applies to these files too. They contain nothing from the two photographs.
@@ -21,8 +24,8 @@ square, named by its column and row counted from the centre of Bergen: ground, r
 as seen from far away, `roads.bin.gz` the main roads, and `index.json` the list of squares and the place names.
 `rail.bin.gz` has the railway and light rail tracks from OpenStreetMap, with the wagons, containers and coaches that the survey shows on them.
 `trips.bin.gz` has the roads and stops of four bus trips from Entur, laid on the roads of OpenStreetMap at the heights of the survey.
-`uci.json`, in this folder, has the courses of the road race and the men's time trial of the 2017 UCI Road World Championships, laid on the streets of OpenStreetMap at the heights of Kartverket's survey, and it carries the licences of both.
-`runs.json` in `region/` has the routes of the three ski runs, worked out from the survey and from the buildings, water and railway of OpenStreetMap. Terrain, roofs and
+`runs.json` has the routes of the two ski runs and of the path down Håøy, worked out from the survey and from the buildings, water, paths and railway of OpenStreetMap.
+In all the files of `region/`, terrain, roofs and
 trees are from Kartverket; footprints, roads, water, lamps and place names are from OpenStreetMap; ground colours and tree types are
 from Copernicus Sentinel. Each file in `region/` carries the licences that the table gives for its sources. In `region/`, too, the colours of some houses
 near the centre of Bergen were sampled from "View of Bergen from Fløyen".
