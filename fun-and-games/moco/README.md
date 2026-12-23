@@ -1,0 +1,26 @@
+# Montgomery County and Washington
+
+This page shows southern Montgomery County, Maryland, from Bethesda west to Poolesville and White's Ferry and north to Sugarloaf Mountain, together with Northwest Washington, D.C., in 3D, to walk, fly or cycle
+through. Live at https://austegard.com/fun-and-games/moco/
+
+It needs a browser with WebGL 2. W, A, S and D move, E and Q go up and down, dragging looks around, and F switches between walking and flying. A touch screen gets an on-screen stick. The Places menu
+jumps to landmarks. The Light menu sets the hour, season and weather. The Ride menu, or G, starts a road bike from where you are.
+
+## Rides
+
+The Ride menu also takes a ride of your own: a GPX, TCX or JSON file (`{"name": ..., "points": [[lat, lon, metres], ...]}`, GeoJSON or Strava streams), a file dropped on the page, or a pasted track (GPX, JSON or an encoded polyline). The bike then follows the ride and keeps to the right side of the
+road. W pedals, Space keeps pedalling, A and D steer, S brakes, + and − change the power, and C switches between the view from behind and from the saddle. The speed comes from that power, the slope, the air and the tyres. Rides are kept in the browser's local storage and are not sent anywhere. `js/rides.js` reads the
+formats, and `js/ride.js` moves the bike. Smart trainers are not supported yet. The `input` function of the class `Rider` in `js/ride.js` returns watts, steering and brake, and is the place to connect one.
+
+A link that ends in `#ride=...` carries a whole ride. Browsers do not send that part of an address to the server, and the page removes it before its logging scripts run, so the ride stays private. `python3 rides.py link NAME` in the experiments repository's `moco/pipeline/` makes one.
+
+## Files
+
+`data/index.json` lists the blocks of 1 km² with the hash in each file name. The blocks themselves are in a public bucket, at the address in the `base` field of `index.json`, and load as the camera comes near.
+`data/wide.bin.gz` and `data/sat.webp` are the coarse land outside the blocks, `data/homes.bin.gz` the houses seen from far away, and `data/roads.bin.gz` the routes of the moving cars. Sources and licences are in [`data/LICENSE.md`](data/LICENSE.md).
+The scripts that build all of it, and the write-up, are in the [experiments repository](https://github.com/oaustegard/experiments/tree/main/moco).
+
+To run the page locally, serve the root of this repository (`python3 -m http.server 8000`) and open `/fun-and-games/moco/`. Use port 8000: the bucket refuses most others, and then no blocks load.
+
+Every published change needs a new build id, such as `2026-12-23-b`, in `build.json` and in the two places in `index.html` that contain the old one. A cached copy of the page reloads itself when its build id
+differs from the one in `build.json`.
