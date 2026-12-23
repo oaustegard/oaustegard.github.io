@@ -46,23 +46,23 @@ function ground(D) {
 export function heightAt(hg, x, y) { const u = Math.max(0, Math.min(399.999, (x + H) / STEP)), v = Math.max(0, Math.min(399.999, (y + H) / STEP)), c = u | 0, r = v | 0, f = u - c, g = v - r, i = r * G + c; let s = 0, w = 0; for (const [z, k] of [[hg[i], (1 - f) * (1 - g)], [hg[i + 1], f * (1 - g)], [hg[i + G], (1 - f) * g], [hg[i + G + 1], f * g]]) if (z > SEA) { s += z * (k + 1e-6); w += k + 1e-6; } return w ? s / w : SEA; }
 
 const FLOOR = [2.75, 3.5, 3.45, 4.5, 6, 3];
-function houses(D, gone) {
-  if (!D.hv) return null;
+function houses(D) {
+  if (!D.hv) return null; const gone = new Set(D.meta.gone || []);      // landmarks.js draws these; they still stand in the way
   const V = join16(D.hv), nv = V.length / 3, nb = D.hn.length / 3, zb = join16(D.hz), rows = Math.ceil(nb / 512), bt = new Float32Array(2048 * rows * 4), P = new Int16Array(nv * 4), N = new Float32Array(nv * 3), tall = new Int16Array(125 * 125).fill(SEA), solid = new Uint8Array(C * C / 8);
   let nw = 0, nf = 0; for (let b = 0; b < nb; b++) { nw += D.hn[nb + b]; nf += D.hn[2 * nb + b]; }
   const ri = new Uint32Array(nf * 3), wp = new Int16Array(nw * 16), wf = new Int16Array(nw * 16), wn = new Int8Array(nw * 16), wi = new Uint32Array(nw * 6); let v = 0, w = 0, f = 0, m = 0, sx = 0, sy = 0, rt = 0, wt = 0;
   for (let b = 0; b < nb; b++) {
-    const n = D.hn[b], k = D.hn[nb + b], t = D.hn[2 * nb + b], z0 = zb[b] / 16, st = D.hc[b]; let x = sx, y = sy, z = 0, top = 0, cx = 0, cy = 0;
-    for (let i = 0; i < n; i++) { if (i) { x += V[v + i]; y += V[v + i + nv]; } else { sx = x = (x + V[v]) << 16 >> 16; sy = y = (y + V[v + nv]) << 16 >> 16; } z += V[v + i + 2 * nv]; const o = (v + i) * 4, h = (z0 + z / 16 - Z0) * Q; P[o] = Math.max(-32700, Math.min(32700, x)); P[o + 1] = Math.max(-32700, Math.min(32700, y)); P[o + 2] = h; P[o + 3] = b; top = Math.max(top, z / 16); cx += x / n; cy += y / n; const c = Math.floor((x + H) / 256), r = Math.floor((y + H) / 256); if (c >= 0 && r >= 0 && c < 125 && r < 125) tall[r * 125 + c] = Math.max(tall[r * 125 + c], h); }
-    const o = (Math.floor(b / 512) * 512 + b % 512) * 16; for (let q = 0; q < 3; q++) { bt[o + q] = sq(D.hc[(1 + q) * nb + b]); bt[o + 4 + q] = sq(D.hc[(4 + q) * nb + b]); } const low = z0 - D.hb[b] / 8; bt[o + 3] = st; bt[o + 7] = (b * .61803399) % 1; bt[o + 8] = z0; bt[o + 9] = low; bt[o + 10] = z0 + top; bt[o + 11] = FLOOR[st];
-    if (!gone.some((g) => Math.hypot(g[0] * Q - cx, g[1] * Q - cy) < g[2] * Q)) {
+    const n = D.hn[b], k = D.hn[nb + b], t = D.hn[2 * nb + b], z0 = zb[b] / 16, st = D.hc[b]; let x = sx, y = sy, z = 0, top = 0;
+    for (let i = 0; i < n; i++) { if (i) { x += V[v + i]; y += V[v + i + nv]; } else { sx = x = (x + V[v]) << 16 >> 16; sy = y = (y + V[v + nv]) << 16 >> 16; } z += V[v + i + 2 * nv]; const o = (v + i) * 4, h = (z0 + z / 16 - Z0) * Q; P[o] = Math.max(-32700, Math.min(32700, x)); P[o + 1] = Math.max(-32700, Math.min(32700, y)); P[o + 2] = h; P[o + 3] = b; top = Math.max(top, z / 16); const c = Math.floor((x + H) / 256), r = Math.floor((y + H) / 256); if (c >= 0 && r >= 0 && c < 125 && r < 125) tall[r * 125 + c] = Math.max(tall[r * 125 + c], h); }
+    const o = (Math.floor(b / 512) * 512 + b % 512) * 16; for (let q = 0; q < 3; q++) { bt[o + q] = sq(D.hc[(1 + q) * nb + b]); bt[o + 4 + q] = sq(D.hc[(4 + q) * nb + b]); } const low = z0 - D.hb[b] / 8; bt[o + 3] = st; bt[o + 7] = (b * .61803399) % 1; bt[o + 8] = z0; bt[o + 9] = low; bt[o + 10] = z0 + top; bt[o + 11] = FLOOR[st]; if (D.hx) { const e = (q) => D.hx[q * nb + b]; bt[o + 12] = e(0); bt[o + 13] = e(2) * 65536 + e(3) * 256 + e(4); bt[o + 14] = e(5) / 255 * 6.28319; bt[o + 15] = e(6) * 256 + e(7); if (e(1)) bt[o + 11] = e(1) / 50; }
+    {
       for (let i = 0; i < t; i++) {
-        let a = v + D.hf[f + i], e = v + D.hf[f + t + i], c = v + D.hf[f + 2 * t + i]; const [A, B, K] = [a * 4, e * 4, c * 4], x1 = P[B] - P[A], y1 = P[B + 1] - P[A + 1], z1 = P[B + 2] - P[A + 2], x2 = P[K] - P[A], y2 = P[K + 1] - P[A + 1], z2 = P[K + 2] - P[A + 2]; let nx = y1 * z2 - z1 * y2, ny = z1 * x2 - x1 * z2, nz = x1 * y2 - y1 * x2; if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; } for (const q of [a, e, c]) { N[q * 3] += nx; N[q * 3 + 1] += ny; N[q * 3 + 2] += nz; } ri[rt++] = a; ri[rt++] = e; ri[rt++] = c;
+        let a = v + D.hf[f + i], e = v + D.hf[f + t + i], c = v + D.hf[f + 2 * t + i]; const [A, B, K] = [a * 4, e * 4, c * 4], x1 = P[B] - P[A], y1 = P[B + 1] - P[A + 1], z1 = P[B + 2] - P[A + 2], x2 = P[K] - P[A], y2 = P[K + 1] - P[A + 1], z2 = P[K + 2] - P[A + 2]; let nx = y1 * z2 - z1 * y2, ny = z1 * x2 - x1 * z2, nz = x1 * y2 - y1 * x2; if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; } for (const q of [a, e, c]) { N[q * 3] += nx; N[q * 3 + 1] += ny; N[q * 3 + 2] += nz; } if (!gone.has(b)) { ri[rt++] = a; ri[rt++] = e; ri[rt++] = c; }
         raster((P[A] + H) / Q - .5, (P[A + 1] + H) / Q - .5, (P[B] + H) / Q - .5, (P[B + 1] + H) / Q - .5, (P[K] + H) / Q - .5, (P[K + 1] + H) / Q - .5, C, (c, r) => { const q = r * C + c; solid[q >> 3] |= 128 >> (q & 7); });
       }
-      const next = new Uint8Array(k), len = new Float32Array(k), u0 = new Float32Array(k), tot = new Float32Array(k); let ring = 0; for (let i = 0; i < k; i++) { if (D.hk[m + i] & 2) ring = i; next[i] = i + 1 < k && !(D.hk[m + i + 1] & 2) ? i + 1 : ring; len[i] = Math.hypot(P[(v + next[i]) * 4] - P[(v + i) * 4], P[(v + next[i]) * 4 + 1] - P[(v + i) * 4 + 1]); }
+      if (!gone.has(b)) { const next = new Uint8Array(k), len = new Float32Array(k), u0 = new Float32Array(k), tot = new Float32Array(k); let ring = 0; for (let i = 0; i < k; i++) { if (D.hk[m + i] & 2) ring = i; next[i] = i + 1 < k && !(D.hk[m + i + 1] & 2) ? i + 1 : ring; len[i] = Math.hypot(P[(v + next[i]) * 4] - P[(v + i) * 4], P[(v + next[i]) * 4 + 1] - P[(v + i) * 4 + 1]); }
       for (let i = 0; i < k;) { let j = i, s = 0; do { u0[j] = s; s += len[j++]; } while (j < k && !D.hk[m + j]); for (let q = i; q < j; q++) tot[q] = s; i = j; }
-      const bot = Math.max(-32700, (low - Z0) * Q); for (let i = 0; i < k; i++) { const a = (v + i) * 4, c = (v + next[i]) * 4, L = len[i] || 1, x0 = P[a], y0 = P[a + 1], t0 = P[a + 2], x1 = P[c], y1 = P[c + 1], t1 = P[c + 2], sl = Math.max(-8, Math.min(8, (t1 - t0) / L)) * 3000, nx = (y1 - y0) / L * 127, ny = -(x1 - x0) / L * 127; [[x0, y0, bot, u0[i], t0], [x1, y1, bot, u0[i] + L, t1], [x1, y1, t1, u0[i] + L, t1], [x0, y0, t0, u0[i], t0]].forEach(([X, Y, Z, u, T], j) => { const q = (w * 4 + j) * 4; wp[q] = X; wp[q + 1] = Y; wp[q + 2] = Z; wp[q + 3] = b; wf[q] = Math.min(32000, u); wf[q + 1] = Math.min(32000, tot[i]); wf[q + 2] = T; wf[q + 3] = sl; wn[q] = nx; wn[q + 1] = ny; }); const q = w * 4; wi[wt++] = q; wi[wt++] = q + 1; wi[wt++] = q + 2; wi[wt++] = q; wi[wt++] = q + 2; wi[wt++] = q + 3; w++; }
+      const bot = Math.max(-32700, (low - Z0) * Q); for (let i = 0; i < k; i++) { const a = (v + i) * 4, c = (v + next[i]) * 4, L = len[i] || 1, x0 = P[a], y0 = P[a + 1], t0 = P[a + 2], x1 = P[c], y1 = P[c + 1], t1 = P[c + 2], sl = Math.max(-8, Math.min(8, (t1 - t0) / L)) * 3000, nx = (y1 - y0) / L * 127, ny = -(x1 - x0) / L * 127; [[x0, y0, bot, u0[i], t0], [x1, y1, bot, u0[i] + L, t1], [x1, y1, t1, u0[i] + L, t1], [x0, y0, t0, u0[i], t0]].forEach(([X, Y, Z, u, T], j) => { const q = (w * 4 + j) * 4; wp[q] = X; wp[q + 1] = Y; wp[q + 2] = Z; wp[q + 3] = b; wf[q] = Math.min(32000, u); wf[q + 1] = Math.min(32000, tot[i]); wf[q + 2] = T; wf[q + 3] = sl; wn[q] = nx; wn[q + 1] = ny; }); const q = w * 4; wi[wt++] = q; wi[wt++] = q + 1; wi[wt++] = q + 2; wi[wt++] = q; wi[wt++] = q + 2; wi[wt++] = q + 3; w++; } }
     }
     v += n; f += 3 * t; m += k;
   }
@@ -82,6 +82,26 @@ function trees(D, hg, i0, j0) {
   const N = B.reduce((m, b) => m + b.length, 0), A = new Int16Array(N * 4), K = new Uint8Array(N * 4), at = [0]; let o = 0;
   for (const b of B) { b.sort((p, q) => hash(p[0], p[1]) - hash(q[0], q[1])); b.forEach((q, k) => { A.set(q.slice(0, 4), o * 4); const h = q[3] / Q; K[o * 4] = Math.min(255, (q[4] === 1 ? 1.1 + h * .15 : 1.3 + h * .19) * 20); K[o * 4 + 1] = q[4]; K[o * 4 + 2] = q[5] * 255; K[o * 4 + 3] = k / b.length * 255; o++; }); at.push(o); }
   return { A, K, at, cover, n: N };
+}
+// Doors with their steps, porches, garage doors and chimneys of the houses whose records are known: boxes, each a matrix and a colour. Brick chimneys go into a list of their own.
+const DOORS = [[.2, .025, .02], [.02, .02, .022], [.03, .07, .045], [.03, .055, .12], [.7, .69, .65], [.17, .085, .04]], WHITE = [.72, .71, .68], STONE = [.36, .35, .32], GARAGE = [[.7, .69, .65], [.48, .42, .33], [.3, .31, .31]];
+function kit(D, hg) {
+  if (!D.hq) return null; const V = join16(D.hq), n = V.length / 8, ox = D.meta.cell[0] * C + C / 2, oy = D.meta.cell[1] * C + C / 2, box = [], brick = [];
+  for (let i = 0; i < n; i++) {
+    const [k, X, Y, Zb, A, a, b, c] = [0, 1, 2, 3, 4, 5, 6, 7].map((q) => V[q * n + i]), x = X / Q, y = Y / Q, z = Zb / 16, t = (A + 16000) / 5000, u = [Math.cos(t), Math.sin(t)], v = [-u[1], u[0]], next = i + 1 < n && V[i + 1] === 1 ? [5, 6, 7].map((q) => V[q * n + i + 1] / 100) : null;
+    // a box: middle along the wall, distance from the wall, foot; then width, depth and height
+    const put = (l, d, h, sx, sy, sz, col, to = box) => { if (sz > .01) to.push([u[0] * sx, u[1] * sx, 0, 0, v[0] * sy, v[1] * sy, 0, 0, 0, 0, sz, 0, ox + x + u[0] * l + v[0] * d, oy + y + u[1] * l + v[1] * d, h, 1, ...col, 0]); };
+    const land = (l, d) => { const h = heightAt(hg, (x + u[0] * l + v[0] * d) * Q, (y + u[1] * l + v[1] * d) * Q); return h > SEA + 1 ? h / Q + Z0 : z; };
+    if (k === 0) {
+      const g = land(0, 1.2), s = Math.max(z + .4, g + .12), deep = next ? next[1] : 1.15; put(0, 0, s - .06, 1.32, .06, 2.4, WHITE); put(0, 0, s, .96, .1, 2.08, DOORS[a / 100 % 6 | 0]); put(.36, .1, s + 1, .06, .04, .06, [.5, .4, .15]);
+      if (!next) put(0, 0, g - .5, 1.6, deep, s - g + .5, STONE); for (let q = 1, h = s - .18; q < 7 && h > land(0, deep + q * .3) + .04; q++, h -= .18) put(0, deep, h - 1, 1.35, q * .3, 1, STONE);
+    } else if (k === 1) {
+      const w = a / 100, d = b / 100, s = Math.max(z + .4, land(0, 1.2) + .12), top = Math.max(z + c / 100, s + 2.25), m = w > 3.8 ? 4 : 2; put(0, 0, s - 1.4, w, d, 1.4, STONE); put(0, 0, top, w + .3, d + .2, .2, WHITE); put(0, 0, top + .2, w + .4, d + .25, .06, [.09, .09, .095]); for (let q = 0; q < m; q++) put((q / (m - 1) - .5) * (w - .22), d - .2, s, .14, .14, top - s, WHITE);
+    } else if (k === 2) {
+      const w = a / 100, h = b / 100, g = Math.max(land(0, .5), land(0, 1.6)), col = GARAGE[c / 100 | 0]; put(0, 0, g - .3, w + .26, .05, h + .43, WHITE); put(0, 0, g - .3, w, .08, h + .3, col); for (let q = 1; q < 4; q++) put(0, 0, g + h * q / 4, w, .085, .03, col.map((e) => e * .45));
+    } else { const h = a / 100; put(0, -.3, z, .95, .6, h, [1, 1, 1], brick); put(0, -.35, z + h, 1.05, .7, .1, STONE); put(0, -.12, z + h, .26, .26, .4, [.2, .08, .05]); }
+  }
+  const cut = (L, a, b) => Float32Array.from(L.flatMap((q) => q.slice(a, b))); return { n: box.length, m: cut(box, 0, 16), t: cut(box, 16, 20), bn: brick.length, bm: cut(brick, 0, 16), bt: cut(brick, 16, 20) };
 }
 // Light on the ground under the street lamps, 2.5 m to a pixel.
 function glow(D) {
@@ -113,10 +133,10 @@ function stripes(D, hg) {
   }
   return { mp: new Float32Array(p), mi: p.length / 4 < 65536 ? new Uint16Array(ix) : new Uint32Array(ix), ways: new Float32Array(ways) };
 }
-async function cell({ url, gone, px }) {
-  const D = await unpack(url), t0 = performance.now(), pic = new Blob([D.g], { type: "image/webp" }), [ga, mid] = await Promise.all([image(pic, px), image(D.c)]), [i, j] = D.meta.cell, g = ground(D), t = trees(D, g.hg, i, j), h = houses(D, gone || []), l = glow(D);
+async function cell({ url, px }) {
+  const D = await unpack(url), t0 = performance.now(), pic = new Blob([D.g], { type: "image/webp" }), [ga, mid] = await Promise.all([image(pic, px), image(D.c)]), [i, j] = D.meta.cell, g = ground(D), t = trees(D, g.hg, i, j), h = houses(D), l = glow(D), kt = kit(D, g.hg);
   const w = water(D), m = stripes(D, g.hg);
-  const out = { meta: D.meta, pic, ga, mid, g, t, h, w, m, signals: D.s ? { at: join16(D.s), a: D.sa, r: D.sr } : null, ...l, ms: Math.round(performance.now() - t0) }, tr = [ga, mid]; for (const o of [g, t, h || {}, w || {}, m || {}, l]) for (const v of Object.values(o)) if (ArrayBuffer.isView(v)) tr.push(v.buffer); return [out, [...new Set(tr)]];
+  const out = { meta: D.meta, pic, ga, mid, g, t, h, w, m, signals: D.s ? { at: join16(D.s), a: D.sa, r: D.sr } : null, ...l, kit: kt, ms: Math.round(performance.now() - t0) }, tr = [ga, mid]; for (const o of [g, t, h || {}, w || {}, m || {}, l, kt || {}]) for (const v of Object.values(o)) if (ArrayBuffer.isView(v)) tr.push(v.buffer); return [out, [...new Set(tr)]];
 }
 
 // The coarse hills: one small mesh for each 1 km square, its surface at the treetops, with an apron so that no gap shows at its edges.

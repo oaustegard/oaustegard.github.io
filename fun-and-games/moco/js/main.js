@@ -5,6 +5,7 @@ import { unpack, bitmap } from "./data.js";
 import { scene, shadowScene, texture } from "./world.js";
 import { rainfall, snowfall, nearby } from "./props.js";
 import { C, Crew, Region } from "./cells.js";
+import { landmarks } from "./landmarks.js";
 import { weatherNow } from "./weather.js";
 import { setSky, sunDir, flagTime, noiseTexture, skyDome } from "./sky.js";
 import { Nav, EYE } from "./nav.js";
@@ -25,7 +26,7 @@ async function start() {
   const small = touch || Q.get("detail") === "low", crew = new Crew(small ? 1 : Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 4) - 2))), index = await fetch(DATA + "index.json", { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error("index.json: HTTP " + r.status); return r.json(); }), part = (k) => () => { state.progress.value += k; };
   const wide = crew.ask("wide", { url: `${DATA}wide.bin.gz?${index.tag}` }).then((w) => { part(.25)(); return w; }); wide.catch(() => {}); let got = 0; const sat = texture(await bitmap(`${DATA}sat.webp?${index.tag}`, (n) => { got += n; state.progress.value = Math.max(state.progress.value, Math.min(.3, got / 2.6e6 * .3)); }, small ? 1600 : 0));
   U.uNoise.value = noiseTexture(); const dot = (v) => Object.assign(new T.DataTexture(new Uint8Array(v), 1, 1, T.RGBAFormat), { needsUpdate: true }); U.uGB.value = dot([0, 0, 255, 255]); U.uLamp.value = dot([0, 0, 0, 0]);
-  const region = new Region({ index, crew, sat, small, log, base: index.base || DATA }), ground = region; region.covers = ([x, y]) => `${Math.floor(x / C)}_${Math.floor(y / C)}` in index.cells; state.region3d = region; state.stage.value = "Laying out the hills"; region.setWide(await wide); scene.add(skyDome()); const rain = rainfall(), snow = snowfall();
+  const region = new Region({ index, crew, sat, small, log, base: index.base || DATA }), ground = region; region.covers = ([x, y]) => `${Math.floor(x / C)}_${Math.floor(y / C)}` in index.cells; state.region3d = region; state.stage.value = "Laying out the hills"; region.setWide(await wide); landmarks(); scene.add(skyDome()); const rain = rainfall(), snow = snowfall();
 
   // ---- light and time ----
   let night = 0; const DAYS = { spring: [3, 12, -240], summer: [5, 21, -240], autumn: [9, 26, -240], winter: [0, 20, -300] };   // month, day and minutes ahead of UTC

@@ -19,6 +19,16 @@ Smart trainers are not supported yet. The `input` function of the class `Rider` 
 
 A link that ends in `#ride=...` carries a whole ride. Browsers do not send that part of an address to the server, and the page removes it before its logging scripts run, so the ride stays private. `python3 rides.py link NAME` in the experiments repository's `moco/pipeline/` makes one.
 
+## Houses and landmarks
+
+Most houses have the outline and roof that were measured from the air, with made-up walls. In four blocks between Bethesda and Kensington they also follow public records: property assessments for brick or boards, storeys, porches and garages, an aerial photo for the colours of roofs, and county maps for driveways and front walks. Some chimneys were seen by the laser and the rest are guesses.
+The blocks are `13_-4`, `14_-4`, `13_-5` and `14_-5`, named by the kilometres east and north of the map's origin.
+Owners, prices and addresses are not in the data. The colours of bricks, boards, doors and shutters are made up.
+
+In the code, the function `kit` in `js/cellwork.js` places doors, porches and chimneys, and the shader `WFS` in `js/world.js` draws brick, boards, stone and stucco.
+
+`js/landmarks.js` holds nine landmarks built by hand: the Capitol, the White House, the Washington Monument, the Lincoln Memorial, the Kennedy Center, the National Cathedral, the Basilica of the National Shrine, the Washington D.C. Temple and the tower of the naval hospital in Bethesda. The laser survey leaves out the Capitol and the White House, so their heights and details are approximate.
+
 ## Files
 
 `data/index.json` lists the blocks of 1 km² with the hash (a code computed from the contents) in each file name. The blocks themselves are in a public bucket, at the address in the `base` field of `index.json`, and load as the camera comes near.

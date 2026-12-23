@@ -3,6 +3,7 @@ export const PLACES = [
   {"head": "Bethesda and Chevy Chase", "id": "bethesda", "name": "Downtown Bethesda", "mode": "fly", "p": [13323, -8441, 317], "look": [13585, -7879, 127]},
   {"id": "chevychase", "name": "Chevy Chase Circle", "mode": "fly", "p": [15224, -10042, 238], "look": [15059, -9756, 108]},
   {"id": "nih", "name": "National Institutes of Health", "mode": "fly", "p": [13174, -6667, 327], "look": [12935, -6010, 107]},
+  {"id": "temple", "name": "Washington D.C. Temple", "mode": "fly", "p": [16048, -4441, 163], "look": [16163, -4640, 123]},
   {"head": "Along the Potomac", "id": "glenecho", "name": "Glen Echo Park", "mode": "fly", "p": [9918, -10073, 171], "look": [9728, -9744, 46]},
   {"id": "greatfalls", "name": "Great Falls", "mode": "fly", "p": [29, -6477, 158], "look": [-106, -5975, 38]},
   {"id": "potomac", "name": "Potomac Village", "mode": "fly", "p": [4090, -4180, 260], "look": [3793, -3883, 110]},
@@ -15,4 +16,7 @@ export const PLACES = [
   {"id": "rockcreek", "name": "Rock Creek at Peirce Mill", "mode": "fly", "p": [17269, -13167, 140], "look": [17156, -12857, 20]},
   {"id": "dupont", "name": "Dupont Circle", "mode": "fly", "p": [18123, -16556, 187], "look": [17826, -16259, 27]},
   {"id": "lincoln", "name": "Lincoln Memorial", "mode": "fly", "p": [17601, -18452, 106], "look": [17185, -18510, 31]},
+  {"id": "monument", "name": "Washington Monument", "mode": "fly", "p": [17971, -18609, 102], "look": [18483, -18519, 82]},
+  {"id": "whitehouse", "name": "White House", "mode": "fly", "p": [18311, -17823, 74], "look": [18390, -17606, 27]},
+  {"id": "capitol", "name": "United States Capitol", "mode": "fly", "p": [20457, -18393, 112], "look": [20756, -18533, 62]},
 ];
