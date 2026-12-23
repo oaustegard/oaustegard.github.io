@@ -13,20 +13,20 @@ export const nearFlatoy = (x, y) => gap(FLATOY.core, x, y), nearTown = (x, y) =>
 
 // One ground for the camera and the walker: each question goes to the detailed square it falls in, to the cell loaded there, or to the coarse hills.
 export class Lands {
-  constructor(first, region) { this.all = [[first, [TOWN.core]]]; this.first = first; this.region = region; }
+  constructor(first, region, low) { this.low = low; this.all = [[first, [TOWN.core]]]; this.first = first; this.region = region; }
   add(g, boxes) { this.all.push([g, boxes]); }
   of(x, y) { for (const [g, B] of this.all) if (B.some((b) => inBox(b, x, y))) return g; return this.region.cell(x, y)?.ground || this.all.find(([g]) => inBox(g.m.mid.box, x, y))?.[0]; }
   hills(x, y) { return this.region.hill(x, y); }
   at(x, y) { const g = this.of(x, y); return g ? g.at(x, y) : this.hills(x, y); }
-  top(x, y, z) { const g = this.of(x, y); return g ? g.top(x, y, z) : this.hills(x, y); }
+  top(x, y, z) { const f = this.low.find(x, y, z); if (f?.o > 0) return f.z; const g = this.of(x, y); return g ? g.top(x, y, z) : this.hills(x, y); }
   roof(x, y) { const g = this.of(x, y); return g ? g.roof(x, y) : Math.max(0, this.hills(x, y)) + 25; }
   isLand(x, y) { const g = this.of(x, y); return g ? g.isLand(x, y) : this.hills(x, y) > .5; }
   wet(x, y) { const g = this.of(x, y); return !this.isLand(x, y) || !!g?.lake?.(x, y); }
-  over(x, y, z) { const g = this.of(x, y); let d = g?.over(x, y, z) ?? null; for (const [h] of this.all) if (d === null && h !== g) d = h.beyond(x, y, z); return d; }
-  tube(x, y, z) { for (const [g] of this.all) { const d = g.tube(x, y, z); if (d !== null) return d; } return null; }
+  over(x, y, z) { const f = this.low.floor(x, y, z); if (f !== null) return f; const g = this.of(x, y); let d = g?.over(x, y, z) ?? null; for (const [h] of this.all) if (d === null && h !== g) d = h.beyond(x, y, z); return d; }
+  tube(x, y, z) { const f = this.low.find(x, y, z); if (f && Math.abs(f.z - z) < 1.6 && this.at(x, y) - f.z > 1.2) return f.o; for (const [g] of this.all) { const d = g.tube(x, y, z); if (d !== null) return d; } return null; }
   // The deck of a bridge that carries a road.
-  lane(x, y, z) { const d = this.over(x, y, z); return d === null || this.of(x, y)?.footway(x, y) || this.all.some(([g]) => g.footway(x, y)) ? null : d; }
-  step(x, y, z) { const g = this.of(x, y); for (const [h] of this.all) if (h !== g && h.out.size) { const d = h.beyond(x, y, z); if (d !== null) return d; } if (g) return g.step(x, y, z); const h = this.hills(x, y); return h > .5 ? h : null; }
+  lane(x, y, z) { const d = this.over(x, y, z); return d === null || this.low.footway(x, y, z) || this.of(x, y)?.footway(x, y) || this.all.some(([g]) => g.footway(x, y)) ? null : d; }
+  step(x, y, z) { const g = this.of(x, y), f = this.low.find(x, y, z); if (f && Math.abs(f.z - z) < 1.6) { if (f.o > 0) return f.z; if (this.at(x, y) - z > 1.2) return null; } for (const [h] of this.all) if (h !== g && h.out.size) { const d = h.beyond(x, y, z); if (d !== null) return d; } if (g) return g.step(x, y, z); const h = this.hills(x, y); return h > .5 ? h : null; }
 }
 // Run a builder and gather everything it put into the scene, so that the whole lot can be shown or hidden at once.
 export function gather(f) {
