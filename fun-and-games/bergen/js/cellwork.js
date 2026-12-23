@@ -4,7 +4,7 @@ import Delaunator from "../vendor/delaunator.js";
 import { unpack, join16, join32, cumsum } from "./data.js";
 const Q = 32, Z0 = 480, C = 2000, H = C / 2 * Q, G = 801, STEP = 80, SEA = (-3 - Z0) * Q;     // height grid: 801 x 801 points, 2.5 m apart
 const sq = (v) => (v / 255) ** 2, hash = (a, b) => { let h = Math.imul(a, 374761393) + Math.imul(b, 668265263) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
-const image = (a) => createImageBitmap(new Blob([a], { type: "image/webp" }), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+const image = (a, width) => createImageBitmap(a instanceof Blob ? a : new Blob([a], { type: "image/webp" }), { colorSpaceConversion: "none", premultiplyAlpha: "none", ...(width ? { resizeWidth: width, resizeHeight: width, resizeQuality: "medium" } : {}) });
 
 // Which of the triangles lie on land: all that touch a point inside it, and those between outline points whose middle is inside the outline.
 export function onLand(tri, X, no, rings) {
@@ -25,7 +25,7 @@ function raster(x0, y0, x1, y1, x2, y2, n, f) {
 export function outline(D) {
   const O = join32(D.o), no = O.length / 3, V = join16(D.v), ni = V.length / 3, X = new Float64Array(2 * (no + ni)), Z = new Float64Array(no + ni); let k = 0;
   for (const n of D.on) { let x = 0, y = 0, z = 0; for (let i = 0; i < n; i++, k++) { X[2 * k] = x += O[k]; X[2 * k + 1] = y += O[k + no]; Z[k] = z += O[k + 2 * no]; } }
-  let x = 0, y = 0, z = 0; for (let i = 0; i < ni; i++) { X[2 * (no + i)] = (x += V[i]) * 8; X[2 * (no + i) + 1] = (y += V[i + ni]) * 8; Z[no + i] = (z += V[i + 2 * ni]) * 4; }
+  let x = 0, y = 0, z = 0; for (let i = 0; i < ni; i++) { X[2 * (no + i)] = (x += V[i]) * 8; X[2 * (no + i) + 1] = (y += V[i + ni]) * 8; Z[no + i] = (z += V[i + 2 * ni]) * 2; }
   return { X, Z, no, ni, coast: (i) => D.ok[i >> 3] >> (7 - (i & 7)) & 1 };
 }
 function ground(D) {
@@ -90,10 +90,10 @@ function glow(D) {
   for (let i = 0; i < k; i++) { const x = L[i] / 8, y = L[i + k] / 8, a = D.la[i] / 255 * 6.2832 + Math.PI; lamps.set([x, y, a], i * 3); const u = (x + 1000 + Math.cos(a) * 1.4) / 2.5 - .5, v = (1000 - y - Math.sin(a) * 1.4) / 2.5 - .5, R = 10.4; for (let r = Math.max(0, Math.ceil(v - R)); r <= Math.min(n - 1, v + R); r++) for (let c = Math.max(0, Math.ceil(u - R)); c <= Math.min(n - 1, u + R); c++) { const q = r * n + c; o[q] = Math.min(255, o[q] + f(Math.hypot(c - u, r - v) / R)); } }
   return { lampMap: o, lamps };
 }
-async function cell({ url, gone }) {
-  const D = await unpack(url), t0 = performance.now(), [ga, mid] = await Promise.all([image(D.g), image(D.c)]), [i, j] = D.meta.cell, g = ground(D), t = trees(D, g.hg, i, j), h = houses(D, gone || []), l = glow(D);
+async function cell({ url, gone, px }) {
+  const D = await unpack(url), t0 = performance.now(), pic = new Blob([D.g], { type: "image/webp" }), [ga, mid] = await Promise.all([image(pic, px), image(D.c)]), [i, j] = D.meta.cell, g = ground(D), t = trees(D, g.hg, i, j), h = houses(D, gone || []), l = glow(D);
   const pairs = (q) => { const o = []; for (let k = 0; k < q.length; k += 2) o.push([q[k] + i * C + C / 2, q[k + 1] + j * C + C / 2]); return o; }; for (const l of D.meta.lakes) { l.r = pairs(l.r); l.h = l.h.map(pairs); }
-  const out = { meta: D.meta, ga, mid, g, t, h, ...l, ms: Math.round(performance.now() - t0) }, tr = [ga, mid]; for (const o of [g, t, h || {}, l]) for (const v of Object.values(o)) if (ArrayBuffer.isView(v)) tr.push(v.buffer); return [out, [...new Set(tr)]];
+  const out = { meta: D.meta, pic, ga, mid, g, t, h, ...l, ms: Math.round(performance.now() - t0) }, tr = [ga, mid]; for (const o of [g, t, h || {}, l]) for (const v of Object.values(o)) if (ArrayBuffer.isView(v)) tr.push(v.buffer); return [out, [...new Set(tr)]];
 }
 
 // The coarse hills: one small mesh for each 2 km square, its surface at the treetops, with an apron so that no gap shows at its edges.

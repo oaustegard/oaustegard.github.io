@@ -12,13 +12,18 @@ export async function unpack(url, onBytes) {
   // a host may already have undone the gzip in transit
   if (b[0] === 0x1f && b[1] === 0x8b) b = new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
   const n = new DataView(b.buffer).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(b.subarray(4, 4 + n))), a = {};
-  for (const [k, [t, shape, off]] of Object.entries(head.arrays)) a[k] = Object.assign(new T[t](b.buffer, 4 + n + off, shape.reduce((x, y) => x * y, 1)), { shape });
+  // Every array gets memory of its own, so that a small one kept for later does not hold on to the whole file.
+  for (const [k, [t, shape, off]] of Object.entries(head.arrays)) { const o = b.byteOffset + 4 + n + off; a[k] = Object.assign(new T[t](b.buffer.slice(o, o + shape.reduce((x, y) => x * y, 1) * T[t].BYTES_PER_ELEMENT)), { shape }); }
   return { ...a, meta: head.meta };
 }
 export function join16(s) { const n = s.length / 2, o = new Int16Array(n); for (let i = 0; i < n; i++) o[i] = s[i] | s[i + n] << 8; return o; }
 export function join32(s) { const n = s.length / 4, o = new Int32Array(n), a = n, b = 2 * n, c = 3 * n; for (let i = 0; i < n; i++) o[i] = s[i] | s[i + a] << 8 | s[i + b] << 16 | s[i + c] << 24; return o; }
 export function cumsum(a, from = 0, to = a.length) { let s = 0; for (let i = from; i < to; i++) a[i] = s += a[i]; return a; }
-export async function bitmap(url, onBytes) { const b = await bytes(url, onBytes); return createImageBitmap(new Blob([b]), { colorSpaceConversion: "none", premultiplyAlpha: "none" }); }
+// `width` asks for a smaller copy; a browser that cannot scale gives the full picture.
+export async function bitmap(url, onBytes, width) { const b = url instanceof Blob ? url : new Blob([await bytes(url, onBytes)]); return createImageBitmap(b, { colorSpaceConversion: "none", premultiplyAlpha: "none", ...(width ? { resizeWidth: width, resizeQuality: "high" } : {}) }); }
+
+// Decks are kept as one height per square metre. This reads them as one smooth surface.
+export function planks(at, x, y, z) { const u = Math.floor(x - .5) + .5, v = Math.floor(y - .5) + .5; let s = 0, w = 0; for (let k = 0; k < 4; k++) { const a = u + (k & 1), b = v + (k >> 1), d = at(a, b); if (d === undefined || Math.abs(d - z) > 1.6) continue; const q = (1 - Math.abs(x - a)) * (1 - Math.abs(y - b)); s += d * q; w += q; } return w > .5 ? s / w : null; }
 
 // Height of the ground, and what blocks a walker, on 1 m and 2 m grids.
 const SPIRES = [[-105, 420, 42], [-150, 495, 34], [161, 394, 46], [530, -185, 59], [370, -71, 49], [-398, 210, 59], [-101, -730, 89], [388, -71, 26], [-391, 219, 30], [553, -195, 29], [174, 389, 29], [-115, -749, 50], [-1825, 14037, 101], [-1569, 16654, 82], [-1803, 16566, 82]];
@@ -27,7 +32,7 @@ export class Ground {
   constructor(H, S, mid = [0, 0]) {
     this.c = mid;
     const rows = (s, m) => { const a = join16(s); for (let r = 0; r < m.h; r++) cumsum(a, r * m.w, (r + 1) * m.w); return a; };
-    const m = this.m = H.meta; this.core = rows(H.core, m.core); this.mid = rows(H.mid, m.mid); this.patches = (m.patches || []).map((q, i) => [rows(H["p" + i], q), q]); this.solid = H.solid; this.land = H.land; this.deck = new Map();
+    const m = this.m = H.meta; this.core = rows(H.core, m.core); this.mid = rows(H.mid, m.mid); this.patches = (m.patches || []).map((q, i) => [rows(H["p" + i], q), q]); this.solid = H.solid; this.land = H.land; this.deck = new Map(); this.out = new Map();     // decks inside the square, and where they reach beyond it
     const b = m.core.box; this.W = b[2] - b[0]; this.H = b[3] - b[1]; this.b = b;
     for (const p of S.piers) this.stamp(p.r, p.z);
     for (const f of S.facades) { const dx = f.b[0] - f.a[0], dy = f.b[1] - f.a[1], L = Math.hypot(dx, dy); for (let t = 0; t <= L; t += .5) for (const o of [0, .5]) { const i = this.idx(f.a[0] + dx * t / L + dy / L * o, f.a[1] + dy * t / L - dx / L * o); if (i >= 0) this.solid[i >> 3] |= 128 >> (i & 7); } }
@@ -37,7 +42,7 @@ export class Ground {
     }
   }
   idx(x, y) { const c = Math.floor(x - this.b[0]), r = Math.floor(this.b[3] - y); return c < 0 || r < 0 || c >= this.W || r >= this.H ? -1 : r * this.W + c; }
-  set(x, y, z) { const i = this.idx(x, y); if (i >= 0) this.deck.set(i, z); }
+  set(x, y, z) { const i = this.idx(x, y); if (i >= 0) this.deck.set(i, z); else this.out.set(Math.floor(x) * 1e6 + Math.floor(y), z); }
   stamp(ring, z) {
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const [x, y] of ring) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     for (let x = Math.floor(x0) + .5; x <= x1 + 1; x++) for (let y = Math.floor(y0) + .5; y <= y1 + 1; y++) if (inside(ring, x, y)) this.set(x, y, z);
@@ -58,6 +63,9 @@ export class Ground {
   // Mark something tall here, and the surface to stand on when coming from above: a bridge deck, or the ground.
   lift(x, y, z) { const i = (Math.floor((y - this.c[1]) / 8) + 500) * 1000 + Math.floor((x - this.c[0]) / 8) + 500; if (this.tall && this.tall[i] < z) this.tall[i] = z; }
   top(x, y, z) { const i = this.idx(x, y), d = i >= 0 ? this.deck.get(i) : undefined; return d !== undefined && d < z + 2 ? d : this.at(x, y); }
+  // The deck of a bridge or pier within 1.6 m of height z; null where there is none.
+  over(x, y, z) { return this.deck.size ? planks((u, v) => { const i = this.idx(u, v); return i < 0 ? undefined : this.deck.get(i); }, x, y, z) : null; }
+  beyond(x, y, z) { return this.out.size ? planks((u, v) => this.out.get(Math.floor(u) * 1e6 + Math.floor(v)), x, y, z) : null; }
   // Keep walkers out of a circle: statues, counters, the trunk of a tree.
   block(x, y, r) { for (let i = Math.floor(x - r); i <= x + r; i++) for (let j = Math.floor(y - r); j <= y + r; j++) { if (Math.hypot(i + .5 - x, j + .5 - y) > r + .3) continue; const k = this.idx(i + .5, j + .5); if (k >= 0) this.solid[k >> 3] |= 128 >> (k & 7); } }
   bit(a, x, y) { const i = this.idx(x, y); return i < 0 ? 0 : a[i >> 3] >> (7 - (i & 7)) & 1; }

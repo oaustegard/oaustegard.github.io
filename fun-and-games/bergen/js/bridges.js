@@ -23,7 +23,7 @@ function surface(b, l, s0, s1, edge, path) {
   const [R, L] = edge, left = path > 0, inner = left ? path - 1.75 : path + 1.75, outer = left ? L : R, road = left ? [R + .35, inner - .3] : [inner + .3, L - .35];
   const strips = [[R, R + .35, CONC, .12], [road[0], -3.62, ROAD, 0], [-3.62, -3.48, 0xd8d8d4, 0], [-3.48, -.07, ROAD, 0], [-.07, .07, 0xc9a02a, 0], [.07, 3.48, ROAD, 0], [3.48, 3.62, 0xd8d8d4, 0], [3.62, road[1], ROAD, 0], [L - .35, L, CONC, .12]];
   if (left) strips.push([road[1], inner, CONC, .14], [inner, L - .35, PATH, .02]); else strips.push([inner, road[0], CONC, .14], [R + .35, inner, PATH, .02]);
-  for (let s = s0; s < s1 - .01; s += 6) { const e = Math.min(s1, s + 6); for (const [a, c, col, up] of strips) { if (c - a < .02) continue; b.color(col === 0xc9a02a && Math.floor(s / 6) % 3 === 2 ? ROAD : col); b.quad(l.at(s, a, up), l.at(e, a, up), l.at(e, c, up), l.at(s, c, up)); } }
+  for (let s = s0; s < s1 - .01; s += 6) { const e = Math.min(s1, s + 6); for (const [a, c, col, up] of strips) { if (c - a < .02) continue; b.color(col === 0xc9a02a && Math.floor(s / 6) % 3 === 2 ? ROAD : col, col === CONC ? 0 : M.road); b.quad(l.at(s, a, up), l.at(e, a, up), l.at(e, c, up), l.at(s, c, up)); } }
   return outer;
 }
 // A girder swept along the line: `ring(s)` gives [offset, height] corners, left to right underneath. `flat` counts heights from the sea.

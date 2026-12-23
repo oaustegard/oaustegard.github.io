@@ -3,7 +3,7 @@ import * as T from "../vendor/three-lite.js";
 const v3 = (x = 0, y = 0, z = 0) => ({ value: new T.Vector3(x, y, z) }), f = (v = 0) => ({ value: v }), tex = () => ({ value: null });
 export const U = {
   uTime: f(), uNight: f(), uWet: f(), uExp: f(1), uClip: f(-1e4), uCloud: f(.4), uFog: f(4e-5), uSun: v3(0, 0, 1), uSunC: v3(1, 1, 1), uAmbU: v3(), uAmbD: v3(), uHaze: v3(),
-  uSky: tex(), uNoise: tex(), uLamp: tex(), uGB: tex(), uCore: v3(-1500, 1500, 3200), uS0: tex(), uS1: tex(), uS2: tex(), uM0: { value: new T.Matrix4() }, uM1: { value: new T.Matrix4() }, uM2: { value: new T.Matrix4() }, uShadowOn: f(1), uRaw: f(0), uWinter: f(0), uFall: f(0), uSpring: f(0), uAA: f(1), uFlag: f(1), uSnow: f(), uPiste: tex(), uPisteB: { value: new T.Vector4() }, uFarB: { value: new T.Vector4(-36000, 60000, 68000, 80000) },
+  uSky: tex(), uNoise: tex(), uLamp: tex(), uGB: tex(), uCore: v3(-1500, 1500, 3200), uS0: tex(), uS1: tex(), uS2: tex(), uM0: { value: new T.Matrix4() }, uM1: { value: new T.Matrix4() }, uM2: { value: new T.Matrix4() }, uShadowOn: f(1), uRaw: f(0), uWinter: f(0), uFall: f(0), uSpring: f(0), uAA: f(1), uFlag: f(1), uSnow: f(), uBare: f(0), uPiste: tex(), uPisteB: { value: new T.Vector4() }, uFarB: { value: new T.Vector4(-36000, 60000, 68000, 80000) },
 };
 export const HEAD = /* glsl */`
 precision highp float; precision highp int; precision highp sampler2DShadow;
@@ -12,7 +12,7 @@ uniform float uTime, uNight, uWet, uExp, uClip, uCloud, uFog, uShadowOn, uRaw, u
 #define PI 3.14159265
 float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 // Metres inside the outer edge of a ski run and inside its groomed part; negative outside, and everywhere while nobody rides.
-uniform sampler2D uPiste; uniform vec4 uPisteB; vec2 piste(vec2 p){ vec2 u = vec2(p.x - uPisteB.x, uPisteB.y - p.y) * uPisteB.zw; if (uPisteB.z <= 0. || any(lessThan(u, vec2(0.))) || any(greaterThan(u, vec2(1.)))) return vec2(-16.); return (textureLod(uPiste, u, 0.).rg * 255. - 128.) / 8.; }
+uniform sampler2D uPiste; uniform float uBare; uniform vec4 uPisteB; vec2 piste(vec2 p){ vec2 u = vec2(p.x - uPisteB.x, uPisteB.y - p.y) * uPisteB.zw; if (uPisteB.z <= 0. || any(lessThan(u, vec2(0.))) || any(greaterThan(u, vec2(1.)))) return vec2(-16.); return (textureLod(uPiste, u, 0.).rg * 255. - 128.) / 8.; }
 float hash3(vec3 p){ return hash(p.xy + p.z * 17.17); }
 `;
 export const VERT = HEAD + /* glsl */`
@@ -31,11 +31,11 @@ float pcf(sampler2DShadow s, vec3 q, float t){
 float shadow(vec3 w, vec3 N){
   if (uShadowOn < .5) return 1.;
   vec3 q = (uM0 * vec4(w + N * .06, 1.)).xyz; vec2 c = abs(q.xy - .5);
-  if (max(c.x, c.y) < .49) return pcf(uS0, q, .8 / 2048.);
+  if (max(c.x, c.y) < .49) return pcf(uS0, q, .8 / float(textureSize(uS0, 0).x));
   q = (uM1 * vec4(w + N * .4, 1.)).xyz; c = abs(q.xy - .5);
-  if (max(c.x, c.y) < .49) return pcf(uS1, q, .8 / 2048.);
+  if (max(c.x, c.y) < .49) return pcf(uS1, q, .8 / float(textureSize(uS1, 0).x));
   q = (uM2 * vec4(w + N * 1.6, 1.)).xyz; c = abs(q.xy - .5);
-  if (max(c.x, c.y) < .49) return pcf(uS2, q, .8 / 2048.);
+  if (max(c.x, c.y) < .49) return pcf(uS2, q, .8 / min(float(textureSize(uS2, 0).x), 2048.));
   return 1.;
 }
 float cloudShade(vec3 w){ vec2 p = w.xy + uSun.xy / max(uSun.z, .18) * 900.; return 1. - uCloud * .8 * smoothstep(.42, .66, texture(uNoise, p / 3100. + uTime * .0012).r); }

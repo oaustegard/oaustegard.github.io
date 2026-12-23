@@ -5,7 +5,7 @@ import { scene, shadowScene, cast, plainDepth, groundDepth, texture, groundMat, 
 import { kit, TFS, structures, moored, instanced, place, bound, fine, prop, carGeo, CARS, rng, dodge } from "./props.js";
 import { Builder, M } from "./build.js";
 import { busGeo } from "./movers.js";
-import { inside, join16, join32 } from "./data.js";
+import { bitmap, inside, join16, join32, planks } from "./data.js";
 const C = 2000, SC = 1 / 32, Z0 = 480, SEA = (-3 - Z0) * 32, G = 801, attr = (a, n, norm = false) => new T.BufferAttribute(a, n, norm), gap = (x0, y0, x, y) => Math.hypot(Math.max(x0 - x, 0, x - x0 - C), Math.max(y0 - y, 0, y - y0 - C));
 
 // ---- workers --------------------------------------------------------------------------------------------------------
@@ -30,6 +30,7 @@ class CellGround {
   isLand(x, y) { return !!this.bit(this.land, x, y, 2); }
   roof(x, y) { let z = Math.max(0, this.at(x, y)) + 16; if (this.tall) { const c = Math.floor((x - this.x + 1000) / 8), r = Math.floor((y - this.y + 1000) / 8); for (let i = Math.max(0, r - 1); i <= Math.min(249, r + 1); i++) for (let j = Math.max(0, c - 1); j <= Math.min(249, c + 1); j++) z = Math.max(z, this.tall[i * 250 + j] / 32 + Z0); } return z; }
   top(x, y, z) { const d = this.deck.get(this.key(x, y)); return d !== undefined && d < z + 2 ? d : this.at(x, y); }
+  over(x, y, z) { return this.deck.size ? planks((u, v) => Math.abs(u - this.x) < 1000 && Math.abs(v - this.y) < 1000 ? this.deck.get(this.key(u, v)) : undefined, x, y, z) : null; }
   step(x, y, z) { const d = this.deck.get(this.key(x, y)); if (d !== undefined && Math.abs(d - z) < 1.6) return d; if (!this.isLand(x, y) || this.bit(this.solid, x, y, 1) || this.lake(x, y)) return null; return Math.max(.7, this.bed(x, y)); }
 }
 
@@ -68,6 +69,9 @@ function hang(bridges) {
   prop(B); return bridges.filter((g) => g === wide || !over.includes(g));
 }
 
+// Vertex data that nothing reads again is dropped from memory as soon as the graphics card has it.
+const NONE = new Uint8Array(0), once = (a, n, norm) => attr(a, n, norm).onUpload(function () { this.array = NONE; });
+const FULL = 350;     // on a phone, squares farther off than this get a smaller picture of their ground
 // ---- a cell in the scene --------------------------------------------------------------------------------------------
 const pole = () => { const b = new Builder(); b.color(0x6d7478, M.gloss).tube([0, 0, 0], [0, 0, 7.2], .075, .05, 5).tube([0, 0, 7.2], [1.5, 0, 7.5], .04, .035, 4); b.color(0x3a3f42, M.gloss).box(1.65, 0, 7.46, .62, .2, .08); b.color(0xffd9a0, M.glow).box(1.65, 0, 7.41, .5, .16, .05); return b.geo(); }; let lampGeo = null, none = null;
 const mesh = (g, m, x, y, z = Z0, s = SC) => { const o = new T.Mesh(g, m); o.position.set(x, y, z); o.scale.setScalar(s); o.updateMatrixWorld(true); o.matrixAutoUpdate = false; return o; };
@@ -77,19 +81,23 @@ class Cell {
   take(f) { const a = scene.children.length, b = shadowScene.children.length, r = f(); for (const [from, n, to] of [[scene, a, this.g], [shadowScene, b, this.s]]) for (const m of from.children.slice(n)) to.add(m); return r; }
   build(D, sat, box) {
     this.D = D; this.ground = new CellGround(D); const x = this.x0 + 1000, y = this.y0 + 1000, g = D.g; this.tex = [];
-    const T1 = (t) => { this.tex.push(t); return t; }, data = (a, n, f) => { const t = T1(new T.DataTexture(a, n, n, f, T.UnsignedByteType)); t.minFilter = t.magFilter = T.LinearFilter; t.flipY = false; t.needsUpdate = true; return t; };
+    const T1 = (t) => { this.tex.push(t); return t; }, data = (a, n, f) => { const t = T1(new T.DataTexture(a, n, n, f, T.UnsignedByteType)); t.minFilter = t.magFilter = T.LinearFilter; t.flipY = false; t.needsUpdate = true; t.onUpdate = () => { t.image = { width: n, height: n }; }; return t; };
     const own = this.own = { uCore: { value: new T.Vector3(this.x0, this.y0 + C, C) }, uGB: { value: data(D.t.cover, 320, T.RGBAFormat) }, uLamp: { value: D.lampMap ? data(D.lampMap, 800, T.RedFormat) : none ||= Object.assign(new T.DataTexture(new Uint8Array(4), 1, 1, T.RGBAFormat), { needsUpdate: true }) } };
     this.take(() => {
-      const q = new T.BufferGeometry(); q.setAttribute("position", attr(g.p, 4)); q.setAttribute("nrm", attr(g.nr, 4, true)); q.setIndex(attr(g.ix, 1)); q.computeBoundingSphere(); scene.add(cast(mesh(q, groundMat({ ga: T1(texture(D.ga)), mid: T1(texture(D.mid)), far: sat }, 1, [this.x0 - 20, this.y0 - 20, this.x0 + C + 20, this.y0 + C + 20], own), x, y), groundDepth));
-      if (D.h) { const h = D.h, t = T1(new T.DataTexture(h.bt, 2048, h.rows, T.RGBAFormat, T.FloatType)); t.needsUpdate = true; const u = { ...own, uB: { value: t } }, r = new T.BufferGeometry(), w = new T.BufferGeometry(); r.setAttribute("position", attr(h.rp, 4)); r.setAttribute("nrm", attr(h.rn, 4, true)); r.setIndex(attr(h.ri, 1)); w.setAttribute("position", attr(h.wp, 4)); w.setAttribute("fac", attr(h.wf, 4)); w.setAttribute("nrm", attr(h.wn, 4, true)); w.setIndex(attr(h.wi, 1)); for (const [k, m] of [[r, mat(RVS, RFS, u, { side: T.DoubleSide })], [w, mat(WVS.replaceAll("/ 80.", "/ 32."), WFS, u, { side: T.DoubleSide })]]) { k.computeBoundingSphere(); scene.add(cast(mesh(k, m, x, y), plainDepth)); } }
+      const q = new T.BufferGeometry(); q.setAttribute("position", attr(g.p, 4)); q.setAttribute("nrm", once(g.nr, 4, true)); q.setIndex(attr(g.ix, 1)); q.computeBoundingSphere(); scene.add(cast(mesh(q, groundMat({ ga: this.ga = T1(texture(D.ga)), mid: T1(texture(D.mid)), far: sat }, 1, [this.x0 - 20, this.y0 - 20, this.x0 + C + 20, this.y0 + C + 20], own), x, y), groundDepth));
+      if (D.h) { const h = D.h, t = T1(new T.DataTexture(h.bt, 2048, h.rows, T.RGBAFormat, T.FloatType)); t.needsUpdate = true; const u = { ...own, uB: { value: t } }, r = new T.BufferGeometry(), w = new T.BufferGeometry(); r.setAttribute("position", once(h.rp, 4)); r.setAttribute("nrm", once(h.rn, 4, true)); r.setIndex(once(h.ri, 1)); w.setAttribute("position", once(h.wp, 4)); w.setAttribute("fac", once(h.wf, 4)); w.setAttribute("nrm", once(h.wn, 4, true)); w.setIndex(once(h.wi, 1)); for (const [k, m] of [[r, mat(RVS, RFS, u, { side: T.DoubleSide })], [w, mat(WVS.replaceAll("/ 80.", "/ 32."), WFS, u, { side: T.DoubleSide })]]) { k.computeBoundingSphere(); scene.add(cast(mesh(k, m, x, y), plainDepth)); } }
       const K = kit(); pm ||= mat(PVS, TFS, { ...tu, ...K.leaf }, { side: T.DoubleSide, alphaToCoverage: true }); pd ||= depthMat(PVS, tu); const A = D.t.A, B = D.t.K; this.trees = [];
       for (let b = 0; b < 16; b++) { const a = D.t.at[b], n = D.t.at[b + 1] - a; if (!n) continue; const f = new T.InstancedBufferGeometry(); f.setAttribute("position", puff.p); f.setIndex(puff.ix); f.setAttribute("tA", new T.InstancedBufferAttribute(A.subarray(a * 4, (a + n) * 4), 4)); f.setAttribute("tB", new T.InstancedBufferAttribute(B.subarray(a * 4, (a + n) * 4), 4, true)); f.instanceCount = n; let lo = 1e9, hi = -1e9; for (let i = a; i < a + n; i++) { lo = Math.min(lo, A[i * 4 + 2]); hi = Math.max(hi, A[i * 4 + 2] + A[i * 4 + 3]); } const cx = (b % 4) * 16000 - 24000, cy = (b >> 2) * 16000 - 24000; f.boundingSphere = new T.Sphere(new T.Vector3(cx, cy, (lo + hi) / 2), Math.hypot(8300, 8300, (hi - lo) / 2)); const m = mesh(f, pm, x, y); scene.add(cast(m, pd)); this.trees.push({ f, m, n, x: x + cx / 32, y: y + cy / 32, z: (lo + hi) / 64 + Z0 }); }
     });
+    this.pic = D.pic; this.px = this.ga.image.width; g.nr = D.ga = D.mid = D.lampMap = D.t.cover = null; if (D.h) D.h = { n: D.h.n };
     this.late = () => { this.take(() => { const m = D.meta; m.bridges = hang(m.bridges); if (m.piers.length || m.bridges.length || m.lakes.length) structures({ piers: m.piers, bridges: m.bridges, lakes: m.lakes, cable: {} }); if (m.boats.length) this.boats = moored({ boats: m.boats, facades: [] }, this.ground); if (D.lamps) { const L = D.lamps, n = L.length / 3, q = instanced(lampGeo ||= pole(), n, () => [1, 1, 1, 0]); for (let i = 0; i < n; i++) { const u = x + L[i * 3], v = y + L[i * 3 + 1]; place(q, i, u, v, this.ground.bed(u, v), L[i * 3 + 2]); } bound(q, 420); } }); this.late = null; };
   }
+  // The picture of the ground in another size: a square some way off does with a quarter of the pixels.
+  async sharpen(px) { if (this.busy || this.px === px) return; this.busy = true; try { const b = await bitmap(this.pic, null, px); if (this.gone) { b.close(); return; } this.ga.dispose(); this.ga.image = b; this.ga.needsUpdate = true; this.px = px; } catch { this.px = px; } finally { this.busy = false; } }
   show(v) { if (this.shown !== v) { this.shown = v; this.g.visible = this.s.visible = v; } }
   thin(eye, k) { for (const q of this.trees) { const d = Math.max(1, Math.hypot(q.x - eye.x, q.y - eye.y, q.z - eye.z) - 420); q.f.instanceCount = Math.ceil(q.n * Math.min(1, (900 * k / d) ** 1.4)); } }
   drop() {
+    this.gone = true;
     this.show(false); scene.remove(this.g); shadowScene.remove(this.s); const mine = new Set(); this.g.traverse((o) => { if (!o.geometry) return; const g = o.geometry; mine.add(o); if (g.attributes.position === puff.p) { g.deleteAttribute("position"); g.index = null; } g.dispose(); if (o.material !== pm && o.material.uniforms?.uCore === this.own.uCore) o.material.dispose(); if (o.isInstancedMesh) { o.dispose(); o.twin?.dispose(); } }); for (let i = fine.length - 1; i >= 0; i--) if (mine.has(fine[i][0])) fine.splice(i, 1); for (const t of this.tex) { t.image?.close?.(); t.dispose(); } this.D = this.ground = this.boats = this.late = null;
   }
 }
@@ -117,7 +125,7 @@ function homes(D) {
 // ---- moving cars on the main roads ----------------------------------------------------------------------------------
 class Traffic {
   constructor(D, small) {
-    const P = join32(D.p), n = P.length / 3; this.r = []; let o = 0; for (let k = 0; k < D.n.length; k++) { const m = D.n[k], p = new Float32Array(m * 3), s = new Float32Array(m), b = [1e9, 1e9, -1e9, -1e9]; let x = 0, y = 0, z = 0; for (let i = 0; i < m; i++, o++) { p[i * 3] = (x += P[o]) / 4; p[i * 3 + 1] = (y += P[o + n]) / 4; p[i * 3 + 2] = (z += P[o + 2 * n]) / 8; b[0] = Math.min(b[0], x / 4); b[1] = Math.min(b[1], y / 4); b[2] = Math.max(b[2], x / 4); b[3] = Math.max(b[3], y / 4); if (i) s[i] = s[i - 1] + Math.hypot(p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2]); } if (s[m - 1] > 150) this.r.push({ p, s, b, L: s[m - 1], fast: D.k[k] & 1, one: D.k[k] >> 1, w: D.w[k] / 10, k }); }
+    const P = join32(D.p), n = P.length / 3; this.r = []; let o = 0; for (let k = 0; k < D.n.length; k++) { const m = D.n[k], p = new Float32Array(m * 3), s = new Float32Array(m), b = [1e9, 1e9, -1e9, -1e9]; let x = 0, y = 0, z = 0; for (let i = 0; i < m; i++, o++) { p[i * 3] = (x += P[o]) / 4; p[i * 3 + 1] = (y += P[o + n]) / 4; p[i * 3 + 2] = (z += P[o + 2 * n]) / 32; b[0] = Math.min(b[0], x / 4); b[1] = Math.min(b[1], y / 4); b[2] = Math.max(b[2], x / 4); b[3] = Math.max(b[3], y / 4); if (i) s[i] = s[i - 1] + Math.hypot(p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2]); } if (s[m - 1] > 150) this.r.push({ p, s, b, L: s[m - 1], fast: D.k[k] & 1, one: D.k[k] >> 1, w: D.w[k] / 10, k }); }
     this.reach = small ? 600 : 1000; this.N = small ? 90 : 220; const rr = rng(5); this.cars = instanced(carGeo(), this.N, () => [...CARS[Math.floor(rr() * 10)], rr()]); this.bus = instanced(busGeo(12.2).geo(), 16, (i) => [1, 1, 1, i / 16]); this.near = []; this.last = -9;
   }
   pose(r, s, back, side) { let lo = 0, hi = r.s.length - 1; const e = back ? r.L - s : s; while (hi - lo > 1) { const m = (lo + hi) >> 1; r.s[m] <= e ? lo = m : hi = m; } const p = r.p, a = lo * 3, b = hi * 3, f = (e - r.s[lo]) / (r.s[hi] - r.s[lo] || 1), d = back ? -1 : 1, dx = (p[b] - p[a]) * d, dy = (p[b + 1] - p[a + 1]) * d, dz = (p[b + 2] - p[a + 2]) * d, l = Math.hypot(dx, dy) || 1; return [p[a] + (p[b] - p[a]) * f + dy / l * side, p[a + 1] + (p[b + 1] - p[a + 1]) * f - dx / l * side, p[a + 2] + (p[b + 2] - p[a + 2]) * f + .04, Math.atan2(dy, dx), Math.atan2(dz, l)]; }
@@ -134,7 +142,7 @@ class Traffic {
 export class Region {
   constructor({ index, crew, sat, small, core, inner, gone, log, base = "data/region/" }) {
     Object.assign(this, { crew, sat, small, log, base, gone, places: index.places, index: index.cells, all: new Map(), ready: [], busy: 0, wide: new Map(), patch: new Set(), homes: null, traffic: null, R: small ? 1500 : 3000, eye: tu.uEye.value, north: false }); this.grove = new Grove(small); tu.uThin.value = small ? 520 : 900; this.hole = new T.Vector4(...core); this.failed = new Map();
-    const over = (b) => Object.keys(this.index).filter((k) => { const [i, j] = k.split("_").map(Number); return b.some((q) => q[0] < i * C + C - .5 && q[2] > i * C + .5 && q[1] < j * C + C - .5 && q[3] > j * C + .5); }); this.town = { box: core, ids: over([core]) }; this.inner = { box: inner[0], ids: over(inner) }; this.innerSet = new Set(this.inner.ids);
+    const over = (b) => Object.keys(this.index).filter((k) => { const [i, j] = k.split("_").map(Number); return b.some((q) => q[0] < i * C + C - .5 && q[2] > i * C + .5 && q[1] < j * C + C - .5 && q[3] > j * C + .5); }); this.town = { box: core, ids: over([core]) }; this.inner = { box: inner[0], ids: over(inner) }; this.innerSet = new Set(this.inner.ids); this.townSet = new Set(this.town.ids); this.townUp = true;
   }
   // The coarse land is drawn in squares of four by four blocks. Where a detailed cell shows, its block's triangles are left out.
   setWide({ blocks, hills, box, w, h }) {
@@ -157,7 +165,7 @@ export class Region {
   want(p, R = this.R) { const out = []; for (const k in this.index) { const [i, j] = k.split("_").map(Number), d = Math.hypot(gap(i * C, j * C, p.x, p.y), Math.max(0, p.z - 700) * .8); if (d < R) out.push([d, k]); } for (const q of [this.town, this.inner]) { const b = q.box, d = Math.hypot(Math.max(b[0] - p.x, 0, p.x - b[2]), Math.max(b[1] - p.y, 0, p.y - b[3])); if (d < R * 1.1 && p.z < 3500) for (const k of q.ids) if (!out.some((o) => o[1] === k)) out.push([d + 1, k]); } return out.sort((a, b) => a[0] - b[0]); }
   async load(k) {
     const c = new Cell(k); this.all.set(k, c); this.busy++; const [i, j] = [c.i, c.j], t = performance.now();
-    try { const D = await this.crew.ask("cell", { url: this.base + k + ".bin.gz", gone: this.gone.filter((g) => Math.floor(g[0] / C) === i && Math.floor(g[1] / C) === j).map((g) => [g[0] - c.x0 - 1000, g[1] - c.y0 - 1000, g[2] || 14]) }); this.ready.push([c, D]); this.stat = { k, ms: Math.round(performance.now() - t), work: D.ms }; }
+    try { const D = await this.crew.ask("cell", { url: this.base + k + ".bin.gz", px: this.small && gap(c.x0, c.y0, this.eye.x, this.eye.y) > FULL ? 512 : 0, gone: this.gone.filter((g) => Math.floor(g[0] / C) === i && Math.floor(g[1] / C) === j).map((g) => [g[0] - c.x0 - 1000, g[1] - c.y0 - 1000, g[2] || 14]) }); this.ready.push([c, D]); this.stat = { k, ms: Math.round(performance.now() - t), work: D.ms }; }
     catch (e) { this.all.delete(k); const n = (this.failed.get(k)?.n || 0) + 1; this.failed.set(k, { n, t: performance.now() }); this.log?.("cell failed", { k, n, e: String(e?.message || e).slice(0, 200) }); } finally { this.busy--; }
   }
   attach() { const q = this.ready.shift(); if (!q) { for (const c of this.all.values()) if (c.late) { c.late(); return true; } return false; } const [c, D] = q; scene.add(c.g); shadowScene.add(c.s); c.build(D, this.sat, null); this.fresh = true; return true; }
@@ -165,13 +173,13 @@ export class Region {
   async settle(p, R, onStep) { this.goal = { ...p, until: performance.now() + 15000 }; const L = this.want(p, R).map((o) => o[1]), jobs = L.filter((k) => !this.all.has(k)).map((k) => this.load(k).then(() => onStep?.(L.filter((q) => this.all.get(q)?.D || this.ready.some((r) => r[0].id === q)).length / L.length))); await Promise.all(jobs); while (this.attach()); this.reveal(); }
   reveal() {
     const full = (q) => q.ids.every((k) => this.all.get(k)?.D); this.whole = this.north && full(this.inner); let any = false;
-    for (const [k, c] of this.all) { const v = !!c.D && (!this.innerSet.has(k) || this.whole); if (v !== c.shown) { c.show(v); this.cover(k, v); any = true; } } if (any) this.fresh = true; if (this.patch.size) this.mend();
+    for (const [k, c] of this.all) { const v = !!c.D && (!this.innerSet.has(k) || this.whole) && (this.townUp || !this.townSet.has(k)); if (v !== c.shown) { c.show(v); this.cover(k, v); any = true; } } if (any) this.fresh = true; if (this.patch.size) this.mend();
   }
   update(cam, t, k, now) {
     this.eye.copy(cam); const p = cam;
     if (now - (this.tick || 0) > 200) { this.tick = now; const L = this.want(p); if (this.goal) { if (now > this.goal.until) this.goal = null; else L.push(...this.want(this.goal, Math.min(this.R, 1700))); } const keep = new Set(L.map((o) => o[1])); for (const [, q] of L) { if (this.busy >= (this.small ? 2 : 4)) break; const f = this.failed.get(q); if (!this.all.has(q) && !(f && now - f.t < 4000 * 2 ** f.n)) this.load(q); }
-      const far = new Set(this.want(p, this.R + 1300).map((o) => o[1])); for (const [q, c] of this.all) if (c.D && !far.has(q) && !keep.has(q)) { this.cover(q, false); c.drop(); this.all.delete(q); this.fresh = true; } }
-    this.attach(); this.reveal(); const C2 = [...this.all.values()]; for (const c of C2) { if (!c.shown) continue; c.thin(p, k * tu.uThin.value / 900); if (c.boats && gap(c.x0, c.y0, p.x, p.y) < 500) c.boats.update(t); } const changed = this.fresh; this.grove.fill(C2, p.x, p.y, this.fresh, Math.min(1, k)); this.fresh = false; this.traffic?.update(t, p); return changed;
+      const far = new Set(this.want(p, this.R + (this.small ? 700 : 1300)).map((o) => o[1])); for (const [q, c] of this.all) if (c.D && !far.has(q) && !keep.has(q)) { this.cover(q, false); c.drop(); this.all.delete(q); this.fresh = true; } }
+    this.attach(); this.reveal(); const C2 = [...this.all.values()]; for (const c of C2) { if (!c.shown) continue; c.thin(p, k * tu.uThin.value / 900); const d = gap(c.x0, c.y0, p.x, p.y); if (c.boats && d < 500) c.boats.update(t); if (this.small && (d < FULL ? c.px < 1024 : d > FULL + 250 && c.px > 512)) c.sharpen(d < FULL ? 1024 : 512); } const changed = this.fresh; this.grove.fill(C2, p.x, p.y, this.fresh, Math.min(1, k)); this.fresh = false; this.traffic?.update(t, p); return changed;
   }
   // Which detailed square the camera is in, if any.
   area(x, y, north) { const b = this.town.box, c = this.inner.box; return x > b[0] && x < b[2] && y > b[1] && y < b[3] ? "town" : north && this.whole && x > c[0] && x < c[2] && y > c[1] && y < c[3] ? "flatoy" : null; }

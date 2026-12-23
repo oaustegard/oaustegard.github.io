@@ -39,12 +39,8 @@ export class Trips {
   // The bus on the road, by two points an axle distance apart; `dark` tells the cabin how far into a tunnel it is, and `tuck` pulls the outside camera in under its roof.
   move(dt, aboard = false) {
     const t = this.on, q = this.q; if (!t) return; this.clock = Math.min(t.T + 1, this.clock + dt); const d = Math.max(3.2, Math.min(t.L - 3.2, t.far(this.clock))); t.at(d + 3, A); t.at(d - 3, B); const dx = A[0] - B[0], dy = A[1] - B[1], i = this.i = (A.i + B.i) / 2;
-    q.x = (A[0] + B[0]) / 2; q.y = (A[1] + B[1]) / 2; q.z = (A[2] + B[2]) / 2 + .05 + this.settle(d, A) * .5 + this.settle(d, B) * .5; this.last = d; q.a = Math.atan2(dy, dx); q.p = Math.atan2(A[2] - B[2], Math.hypot(dx, dy) || 1); q.dark = q.tuck = 0; for (const [a, b] of t.tubes) { q.dark = Math.max(q.dark, Math.min(1, (i - a) / 6, (b - i) / 6)); q.tuck = Math.max(q.tuck, Math.min(1, (i - a + 1) / 5, (b + 8 - i) / 3)); }
+    q.x = (A[0] + B[0]) / 2; q.y = (A[1] + B[1]) / 2; q.z = (A[2] + B[2]) / 2 + .05; q.a = Math.atan2(dy, dx); q.p = Math.atan2(A[2] - B[2], Math.hypot(dx, dy) || 1); q.dark = q.tuck = 0; for (const [a, b] of t.tubes) { q.dark = Math.max(q.dark, Math.min(1, (i - a) / 6, (b - i) / 6)); q.tuck = Math.max(q.tuck, Math.min(1, (i - a + 1) / 5, (b + 8 - i) / 3)); }
     this.bus.rotation.set(0, -q.p, q.a, "ZYX"); this.bus.position.set(q.x, q.y, q.z); this.bus.updateMatrixWorld(true); this.see(this.bus, !aboard); dodge.want = true; dodge.x = q.x + dx * 1.5; dodge.y = q.y + dy * 1.5;
-  }
-  // The drawn ground is a mesh a few metres wide, so it lies up to a metre or two off the survey: the wheels follow what is drawn.
-  settle(d, o) {
-    const k = o === A ? "sa" : "sb", g = this.ground.top(o[0], o[1], o[2] + 2) - o[2], v = Math.abs(g) < 2.4 && !this.on.tubes.some(([a, b]) => o.i > a - 1 && o.i < b + 1) ? g : 0, u = this[k] || 0, m = Math.abs(d - this.last); return this[k] = m > 60 || !(m >= 0) ? v : u + (v - u) * Math.min(1, m / 7);
   }
   // What the display in the bus says.
   sign() { const t = this.on; if (!t) return ""; const L = t.halts, h = L.find((q) => q.i > this.i + 2); return this.clock >= t.T ? `${L.at(-1).name}, last stop` : h ? `Next stop: ${h.name}` : `Next stop: ${L.at(-1).name}`; }

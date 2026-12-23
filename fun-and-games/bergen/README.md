@@ -1,12 +1,13 @@
 # Bergen and Alver
 
-This page shows Bergen, Norway, and the coast north of it, with the municipality of Alver as far as the refinery at Mongstad, in 3D, to walk or fly
+This page shows Bergen, Norway, with its seven mountains, and the coast north of it, with the municipality of Alver as far as the refinery at Mongstad, in 3D, to walk or fly
 through. The ground, roofs and trees come from the laser survey
 by Kartverket, the national mapping authority. The streets and building outlines come from OpenStreetMap, and the weather from MET Norway. Live at https://austegard.com/fun-and-games/bergen/
 
 It needs a browser with WebGL 2. W, A, S and D move, E and Q go up and down, dragging looks around, and F switches between
-walking and flying. A touch screen gets an on-screen stick. The Tours menu has guided tours, and the Ride menu has the
-funicular, the cable car, boats and buses. Both menus have four bus trips from and to Flatøy, and ski runs down Ulriken, Fløyen and Håøy for Telemark skis or a snowboard.
+walking and flying. A touch screen gets an on-screen stick. The Tours menu has guided tours and four bus trips to and from Flatøy, an island 15 km north of the city. The Ride menu has the
+funicular Fløibanen, the cable car Ulriksbanen, boats and buses. The Light menu sets the hour, season and weather. The Bike menu, which is called
+Ski when the season is winter, starts a ride on a mountain bike, a road bike, Telemark skis or a snowboard, from where you are, from one of 65 named hilltops, or down a laid-out run on the hills Ulriken, Fløyen or Håøy.
 
 The write-up and the scripts that build `data/` are in the
 [experiments repository](https://github.com/oaustegard/experiments/tree/main/bergen). Its README
@@ -15,5 +16,5 @@ Sources and licences are in [`data/LICENSE.md`](data/LICENSE.md).
 
 To run the page locally, serve the root of this repository (`python3 -m http.server`) and open `/fun-and-games/bergen/`.
 
-Every published change needs a new build id, such as `2026-12-22-h`, in `build.json` and in two places in `index.html`. A cached copy of the page reloads itself when its build id
+Every published change needs a new build id, such as `2026-12-23-a`, in `build.json` and in two places in `index.html`. A cached copy of the page reloads itself when its build id
 differs from the one in `build.json`.

@@ -2,7 +2,7 @@
 import * as T from "../vendor/three-lite.js";
 import { mat, depthMat } from "./glsl.js";
 // Surface codes, stored in the colour's fourth byte.
-export const M = { matte: 0, glass: 1, tint: 2, glow: 3, cabin: 4, gloss: 5, tintgloss: 6, red: 7, head: 8, flag: 9, legA: 10, legB: 11, brolly: 12, wing: 13, cave: 14, stone: 15, brick: 16, roof: 17, copper: 18, pane: 19, lights: 20, water: 21, needle: 22, cloth: 23, plaster: 24, bronze: 25, pool: 26, cab: 27, strip: 28, hall: 29 };
+export const M = { matte: 0, glass: 1, tint: 2, glow: 3, cabin: 4, gloss: 5, tintgloss: 6, red: 7, head: 8, flag: 9, legA: 10, legB: 11, brolly: 12, wing: 13, cave: 14, stone: 15, brick: 16, roof: 17, copper: 18, pane: 19, lights: 20, water: 21, needle: 22, cloth: 23, plaster: 24, bronze: 25, pool: 26, cab: 27, strip: 28, hall: 29, road: 30 };
 export class Builder {
   constructor() { this.p = []; this.n = []; this.c = []; this.i = []; this.m = new T.Matrix4(); this.st = []; this.col = [200, 200, 200, 0]; }
   color(hex, k = 0) { this.col = [hex >> 16, hex >> 8 & 255, hex & 255, k]; return this; }
@@ -57,6 +57,7 @@ void surface(float k, vec3 w, inout vec3 N, vec3 V, inout vec3 a, inout vec3 em,
   else if (k == 27.) { em = vC * vec3(1., .85, .64) * (.048 * uNight + .5 * vId * mix(1., .3, uNight)) * (.65 + .35 * abs(N.z)); a *= (1. - .93 * vId) * (.94 + .1 * g1); gl = .12 * (1. - vId); }
   else if (k == 29.) { em = vC * vec3(1., .9, .75) * mix(1.1, .3, uNight) * (.62 + .38 * abs(N.z) + .2 * abs(N.x)) * (.94 + .1 * g1); a *= .05; }
   else if (k == 28.) { em = vC * (.35 + 1.1 * max(uNight, vId)); a *= .5; }
+  else if (k == 30.) { a *= (.84 + .3 * g2) * (1. - max(.5 * uWet, .25 * uSnow)); gl = max(uWet, .5 * uSnow) * (.18 + .55 * smoothstep(.42, .62, g2)); }
   else if (k == 25.) { a *= .55 + .8 * g2 + .25 * (g1 - .5); gl = .35 + .3 * uWet; }
 }
 void main(){ vec3 w = vR + cameraPosition; clipLow(w.z); vec3 N = normalize(vN), V = -normalize(vR); if (dot(N, V) < -.05) N = -N; float k = vK; vec3 a = vC, em = vec3(0); float gl = 0., g = texture(uNoise, vL.xz * .3 + vL.y * .17).r; a *= .88 + .24 * g;
@@ -64,7 +65,7 @@ void main(){ vec3 w = vR + cameraPosition; clipLow(w.z); vec3 N = normalize(vN),
   if (k == 1.) { a = vC * .35; gl = 1.; vec2 q = floor(vL.xz * vec2(.7, .5)); em = vec3(1., .74, .42) * uNight * .22 * step(.3, hash(q + vId)); }
   else if (k == 3.) em = vC * (.12 + 2.2 * uNight); else if (k == 4.) { vec2 q = floor(vec2(vL.x, vL.z) * vec2(.36, .345)); float h = hash(q + vId * 7. + step(0., vL.y) * 31.); gl = .8; a *= .5; em = vec3(1., .72, .4) * uNight * .5 * step(.45, h) * (.4 + .6 * hash(q + 3.)); }
   else if (k == 14.) { em = vC * vec3(1., .82, .58) * (.5 + .7 * smoothstep(.45, .9, fract(vL.x / 12.))) * mix(.25, 1., 1. - uNight); a *= .1; } else if (k == 5. || k == 6.) gl = .6; else if (k == 7.) em = vec3(1., .03, .01) * (.05 + .9 * uNight); else if (k == 8.) em = vec3(1., .93, .8) * (.35 + 2.6 * uNight); 
-  if (vId > 98.5) noSnow = 1.; vec3 c = lit(a, N, w, V, .82 + .18 * N.z, gl, 1.) + em; outC = finish(c, vR); }`;
+  if (vId > 98.5 || k == 30.) noSnow = 1.; vec3 c = lit(a, N, w, V, .82 + .18 * N.z, gl, 1.) + em; outC = finish(c, vR); }`;
 // Lamps, benches and the like are left out where a ski run crosses them.
 const DV = (inst) => /* glsl */`in vec3 position; ${inst ? "in mat4 instanceMatrix;" : ""} void main(){ mat4 mm = modelMatrix${inst ? " * instanceMatrix" : ""}; vec4 w = mm * vec4(position, 1.);${inst ? " if (piste(mm[3].xy).y > .9) w = mm[3];" : ""} gl_Position = project(w.xyz - cameraPosition); }`;
 export const propMat = (tint = [1, 1, 1], id = 0) => mat(VS(false), FS, { uTint: { value: new T.Vector4(...tint, id) } }, { side: T.DoubleSide });

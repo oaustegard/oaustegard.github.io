@@ -8,7 +8,9 @@ export const scene = new T.Scene(), shadowScene = new T.Scene(); scene.matrixWor
 export function cast(mesh, dm) { const m = mesh.isInstancedMesh ? new T.InstancedMesh(mesh.geometry, dm, 0) : new T.Mesh(mesh.geometry, dm); if (mesh.isInstancedMesh) { m.instanceMatrix = mesh.instanceMatrix; m.count = mesh.count; m.boundingSphere = mesh.boundingSphere; } m.matrixWorld = mesh.matrixWorld; m.matrixAutoUpdate = false; m.frustumCulled = mesh.frustumCulled; mesh.twin = m; shadowScene.add(m); return mesh; }
 const fixed = (m, o, s = 1) => { m.position.set(...o); m.scale.setScalar(s); m.updateMatrixWorld(true); m.matrixAutoUpdate = false; return m; };
 const attr = (a, n, norm = false) => new T.BufferAttribute(a, n, norm);
-export function texture(img, { mip = true, wrap = T.ClampToEdgeWrapping, aniso = 8 } = {}) { const t = new T.Texture(img); t.colorSpace = T.NoColorSpace; t.flipY = false; t.generateMipmaps = mip; t.minFilter = mip ? T.LinearMipmapLinearFilter : T.LinearFilter; t.magFilter = T.LinearFilter; t.wrapS = t.wrapT = wrap; t.anisotropy = aniso; t.needsUpdate = true; return t; }
+export function texture(img, { mip = true, wrap = T.ClampToEdgeWrapping, aniso = 8 } = {}) { const t = new T.Texture(img); t.colorSpace = T.NoColorSpace; t.flipY = false; t.generateMipmaps = mip; t.minFilter = mip ? T.LinearMipmapLinearFilter : T.LinearFilter; t.magFilter = T.LinearFilter; t.wrapS = t.wrapT = wrap; t.anisotropy = aniso; t.needsUpdate = true; return shed(t); }
+// Once a picture is on the graphics card its decoded copy in memory is let go. Only its size is kept.
+export function shed(t) { t.onUpdate = () => { const i = t.image; if (i?.close) { t.image = { width: i.width, height: i.height }; i.close(); } else if (i?.getContext) { t.image = { width: i.width, height: i.height }; i.width = i.height = 0; } }; return t; }
 
 // ---- ground ---------------------------------------------------------------------------------------------------------
 const GVS = /* glsl */`in vec3 position; in vec2 nrm; out vec3 vR; out vec3 vN; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vR = w.xyz - cameraPosition; vN = vec3(nrm, sqrt(max(1. - dot(nrm, nrm), .02))); gl_Position = project(vR); }`;
@@ -23,7 +25,7 @@ void main(){
   float g1 = texture(uNoise, w.xy * .43).g, g2 = texture(uNoise, w.xy * .037).r, g3 = texture(uNoise, w.xy * .0061).r;
   vec3 far = img(uFar, fu), alb = far; float em = 0.;
   if (uLevel < 1.5) { vec2 e = min(mu, 1. - mu); alb = mix(far, img(uMid, mu), smoothstep(0., .02, min(e.x, e.y))); }
-  float veg = smoothstep(.0, .035, alb.g - alb.r * .92);
+  float veg = smoothstep(.0, .035, alb.g - alb.r * .92), ploughed = 0.;
   alb *= mix(1., .55 + .9 * g2, .5) * mix(1., .75 + .5 * g1, exp(-d / 400.));
   if (uFall > .5) { float bright = smoothstep(.035, .085, alb.g); alb = mix(alb, alb.g * mix(vec3(1.75, 1.12, .30), vec3(1.75, .62, .24), smoothstep(.42, .6, g2)), veg * (.25 + .5 * bright) * smoothstep(.25, .6, g3 + .35 * g2)); }
   float rock = smoothstep(.80, .62, N.z) ; alb = mix(alb, vec3(.16, .155, .145) * (.5 + g2 + .4 * g1), rock * .8); if (uWild > .5) alb = mix(alb, vec3(.03, .032, .022) * (.6 + g1), smoothstep(2.4, .5, w.z + (g2 - .5) * 2.) * rock);
@@ -37,7 +39,8 @@ void main(){
     float rk = smoothstep(.34, .62, q.g + (n1 - .5) * .7 + (g1 - .5) * .12 * near); vec3 rc = mix(vec3(.105, .104, .094), vec3(.185, .182, .166), smoothstep(.3, .7, n1)) * (.74 + .34 * n2 + .3 * n3 * near);
     rc = mix(rc, vec3(.25, .255, .225), smoothstep(.5, .72, n2) * smoothstep(.3, .7, n3) * .4); rc = mix(rc, vec3(.05, .05, .044), smoothstep(.56, .7, texture(uNoise, vec2(sd.x * .5, w.z * .06)).r) * steep * .7);
     rc *= 1. - .5 * (1. - smoothstep(.0, .02 + px * .05, abs(n4 - .5))) * smoothstep(.5, .62, n1) * exp(-d / 60.); rc = mix(rc, mix(vec3(.045, .058, .016), vec3(.12, .10, .05), n3), smoothstep(.57, .66, RK(.047, r)) * smoothstep(.8, .95, N.z) * smoothstep(.35, .6, n2) * .85);
-    alb = mix(alb, rc, rk); float path = smoothstep(-px - .25, px + .25, (q.r - .50196) * 10.625 + (g1 - .5) * .5); alb = mix(alb, vec3(.17, .135, .095) * (.6 + .5 * g2 + .4 * g1), path * (1. - .8 * rk) * .85);
+    alb = mix(alb, rc, rk); float path = smoothstep(-px - .25, px + .25, (q.r - .50196) * 10.625 + (g1 - .5) * .5); alb = mix(alb, vec3(.17, .135, .095) * (.6 + .5 * g2 + .4 * g1), path * (1. - .8 * rk) * .85); noSnow = max(noSnow, path * (.45 + .35 * g2));     // walked on: the snow on a footpath is thin and patchy
+
     N = normalize(N + vec3(texture(uNoise, w.xy * .37).ba - .5, 0.) * (.12 + .5 * rk) * near + vec3(texture(uNoise, w.xy * .09).ba - .5, 0.) * .5 * rk * near); } }
   vec2 ce = min(cu, 1. - cu); float core = step(-.0005, min(ce.x, ce.y));
   if (core > 0.) {
@@ -58,12 +61,14 @@ void main(){
     c = mix(c, grass, green); c = mix(c, litter, forest * (1. - paved) * (1. - road)); c = mix(c, pave, paved); c = mix(c, asph, road);
     c = mix(c, cob, sett * max(road, paved)); float kerb = (1. - smoothstep(.1, .22 + px, abs(a.r + .12))) * (1. - green) * exp(-d / 160.); c = mix(c, vec3(.3, .295, .285), kerb * .75);
     float hard = max(road, paved); c = mix(c, vec3(.16, .155, .145) * (.5 + g2 + .4 * g1), rock * (1. - hard)); alb = mix(c, alb, uWild * .85 * smoothstep(3., 16., wide));
-    noSnow = hard * core * (.55 + .3 * smoothstep(.4, .6, g2)); gl = uWet * hard * (.18 + .55 * smoothstep(.42, .62, g2)); alb *= 1. - .5 * uWet * hard;
+    // Roads are ploughed and salted, bare from kerb to kerb in all weather; pavements and yards keep some of the snow.
+    ploughed = max(road, smoothstep(-px - .2, px + .2, a.r)); noSnow = max(ploughed, paved * (.55 + .3 * smoothstep(.4, .6, g2)));
+    gl = max(uWet * hard, uSnow * ploughed * .5) * (.18 + .55 * smoothstep(.42, .62, g2)); alb *= 1. - max(.5 * uWet * hard, .25 * uSnow * ploughed);
     // streets the lamp map does not reach are still drivable at night: a faint glow along carriageways
     em = uNight * road * .012;
     N = normalize(N + vec3(texture(uNoise, w.xy * .21).ba - .5, 0.) * (green * .5 + .08) * near);
   } else ao = .92;
-  if (uWinter > .5) { float sn = smoothstep(210., 420., w.z + (g3 - .5) * 260. + (g2 - .5) * 90.) * smoothstep(.55, .8, N.z); alb = mix(alb, mix(alb * vec3(1.05, .85, .7), vec3(.72, .75, .8), sn), .55 + .45 * sn); }
+  if (uWinter > .5) { float sn = smoothstep(210., 420., w.z + (g3 - .5) * 260. + (g2 - .5) * 90.) * smoothstep(.55, .8, N.z); alb = mix(alb, mix(alb * vec3(1.05, .85, .7), vec3(.72, .75, .8), sn), (.55 + .45 * sn) * (1. - ploughed)); }
   alb = max(alb, vec3(.022, .024, .018)); noSnow = max(noSnow, step(w.z, .5)); vec3 c = lit(alb, N, w, V, ao, gl, 0.) + em * vec3(1., .7, .4);
   outC = finish(c, vR); }`;
 const DVS = /* glsl */`in vec3 position; void main(){ gl_Position = project((modelMatrix * vec4(position, 1.)).xyz - cameraPosition); }`;
@@ -210,7 +215,7 @@ export function buildings(D, fronts, track, gone = [], paint = [], mid = [0, 0],
 }
 // Five-cornered panels carrying the photographed gables, a hand's breadth in front of the surveyed walls.
 export function facades(F, img) {
-  const p = [], n = [], uv = [], h = [], ix = [];
+  const p = [], n = [], uv = [], h = [], ix = [], pic = texture(img);
   for (const f of F) {
     const [x0, y0] = f.a, [x1, y1] = f.b, L = Math.hypot(x1 - x0, y1 - y0), nx = (y1 - y0) / L, ny = -(x1 - x0) / L, o = .22, i = p.length / 3, [u, v, du, dv] = f.uv;
     const S = nx * -1 + ny * -1 > 0 ? 1 : -1; // Bryggen looks south-west
@@ -226,7 +231,7 @@ in vec3 vR, vN; in vec2 vU; in float vH; uniform sampler2D uImg;
 void main(){ vec3 w = vR + cameraPosition; clipLow(w.z); vec3 N = normalize(vN), V = -normalize(vR), t = lin(texture(uImg, vU).rgb), a = clamp(t * 1.25, 0., .82); float l = dot(t, vec3(.3, .6, .1)), sat = max(t.r, max(t.g, t.b)) - min(t.r, min(t.g, t.b));
   float win = smoothstep(.075, .03, l) * smoothstep(.09, .03, sat), sh = smoothstep(3.6, 2.6, vH); vec3 R = reflect(-V, N);
   vec3 c = lit(a, N, w, V, mix(.72, 1., clamp(vH * .25, 0., 1.)), 0., vH) + win * sky(R) * (.06 + .94 * pow(1. - max(dot(N, V), 0.), 5.)) * .8 + uNight * t * vec3(1., .68, .36) * (.16 + .34 * exp(-vH * .3) + .3 * sh * smoothstep(.1, .5, l));
-  outC = finish(c, vR); }`, { uImg: { value: texture(img) } }, { side: T.DoubleSide })), plainDepth));
+  outC = finish(c, vR); }`, { uImg: { value: pic } }, { side: T.DoubleSide })), plainDepth)); return pic;
 }
 
 // ---- water ----------------------------------------------------------------------------------------------------------
@@ -244,7 +249,7 @@ void main(){
   vec3 R = reflect(-V, N); R.z = abs(R.z) + .01; vec3 rf = sky(R);
   if (uHasR > .5) { vec4 q = uRM * vec4(w, 1.); vec2 uv = q.xy / q.w + s * vec2(.34, .6) * min(1., 30. / d + .12); vec2 dv = vec2(0., .012 + .02 * min(1., 60. / d)); vec3 r = texture(uRefl, uv, 1.).rgb, r1 = texture(uRefl, uv + dv, 1.5).rgb, r2 = texture(uRefl, uv - dv, 1.5).rgb; r = (r * r * 2. + r1 * r1 + r2 * r2); vec2 e = min(uv, 1. - uv); rf = mix(rf, r, smoothstep(0., .03, min(e.x, e.y))); }
   float sh = shadow(w, vec3(0, 0, 1)) * cloudShade(w); vec3 body = vec3(.012, .032, .036) * (uAmbU * 1.6 + uSunC * max(uSun.z, 0.) * sh * .9);
-  vec3 c = mix(body, rf, F); vec3 H = normalize(V + uSun); float sp = mix(260., 70., smoothstep(50., 2500., d)); c += uSunC * sh * pow(max(dot(N, H), 0.), sp) * (sp + 2.) * .035 * step(.001, uSun.z);
+  vec3 c = mix(body, rf, F); vec3 H = normalize(V + uSun); float sp = mix(260., 70., smoothstep(50., 2500., d)); c += uSunC * sh * pow(max(dot(N, H), 0.), sp) * (sp + 2.) * min(.035, .6 * pow(.04 + .96 * pow(1. - max(dot(V, H), 0.), 5.), 2.)) * step(.001, uSun.z);
   c += lamps(p, 1.) * .03; if (uWet > .5) { vec2 rq = p * 2.4; vec2 id = floor(rq); float k = fract(t * 1.3 + hash(id)), rr = length(fract(rq) - .5); c += .05 * uAmbU * (1. - smoothstep(0., .06, abs(rr - k * .45))) * (1. - k) * exp(-d / 25.); }
   outC = finish(c, vR); }`, u, {}));
   m.frustumCulled = false; m.renderOrder = 5; scene.add(m); m.u = u; return m;
