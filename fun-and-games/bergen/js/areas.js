@@ -23,6 +23,7 @@ export class Lands {
   isLand(x, y) { const g = this.of(x, y); return g ? g.isLand(x, y) : this.hills(x, y) > .5; }
   wet(x, y) { const g = this.of(x, y); return !this.isLand(x, y) || !!g?.lake?.(x, y); }
   over(x, y, z) { const g = this.of(x, y); let d = g?.over(x, y, z) ?? null; for (const [h] of this.all) if (d === null && h !== g) d = h.beyond(x, y, z); return d; }
+  tube(x, y, z) { for (const [g] of this.all) { const d = g.tube(x, y, z); if (d !== null) return d; } return null; }
   // The deck of a bridge that carries a road.
   lane(x, y, z) { const d = this.over(x, y, z); return d === null || this.of(x, y)?.footway(x, y) || this.all.some(([g]) => g.footway(x, y)) ? null : d; }
   step(x, y, z) { const g = this.of(x, y); for (const [h] of this.all) if (h !== g && h.out.size) { const d = h.beyond(x, y, z); if (d !== null) return d; } if (g) return g.step(x, y, z); const h = this.hills(x, y); return h > .5 ? h : null; }
@@ -50,7 +51,7 @@ export class Store {
     return this.awake ? Promise.resolve(true) : this.asked ||= (async () => { try { if (this.box) { const { A, as, blob } = this.box; let o = 0; for (let i = 0; i < A.length;) { let k = i, n = 0; while (k < A.length && (k === i || n + as[k][1] < 6e6)) n += as[k++][1]; const b = await blob.slice(o, o += n).arrayBuffer(); for (let q = 0; i < k; i++) { const [K, m] = as[i]; A[i].array = new K(b.slice(q, q += m)); } } this.box = null; } for (const [t, url, width] of this.pics) { const b = await bitmap(url, null, width); t.dispose(); t.image = b; t.needsUpdate = true; } this.awake = true; } finally { this.asked = null; } return true; })();
   }
 }
-const SIZE = { "buildings.bin.gz": 1017, "terrain.bin.gz": 2338, "height.bin.gz": 1724, "trees.bin.gz": 390, "scene.json": 258, "hill.webp": 105, "groundA.webp": 243, "groundB.webp": 236, "mid.jpg": 214 };
+const SIZE = { "buildings.bin.gz": 1017, "terrain.bin.gz": 2392, "height.bin.gz": 1753, "trees.bin.gz": 390, "scene.json": 258, "hill.webp": 105, "groundA.webp": 287, "groundB.webp": 296, "mid.jpg": 214 };
 const SPANS = 3;     // which of the parts below holds the bridges
 // Fetch and build. `far` is the satellite picture that every area shares.
 export async function flatoy({ far, small, progress, log, rides }) {

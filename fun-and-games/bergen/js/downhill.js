@@ -193,10 +193,10 @@ export class Downhill {
     if (!this.air && g.over(this.x, this.y, this.z) !== null && g.over(x, y, this.z) === null && this.z - this.drawn(x, y) > 1.2) this.back(was, v > 5 ? "You hit the railing." : "");
     const D = this.dry; if (!this.fall && !this.air && Math.hypot(D.at(-1)[0] - this.x, D.at(-1)[1] - this.y) > 1.5) { D.push([this.x, this.y, this.z]); if (D.length > 4) D.shift(); }
   }
-  // How far (x, y) is inside the kerb of a road or the railing of a bridge; below 0 it is off the road. The ground deep below a bridge is no way on.
+  // How far (x, y) is inside the kerb of a road or the railing of a bridge; below 0 it is off the road. The ground deep below a bridge is no way on, and neither is a road on top of a wall.
   kerb(x, y) {
     const g = this.ground, z = this.low, deck = (u, v) => g.lane(u, v, z) !== null, land = (u, v, up) => {
-      const h = g.at(u, v), d = this.streets.at(u, v) ?? 1.5; if (up && z - h > 2) return -5.3; if (d > -.5 || d < -5.2 || Math.abs(h - z) > 1) return d;
+      const o = g.tube(u, v, z); if (o !== null) return o - .9; const h = g.at(u, v), d = this.streets.at(u, v) ?? 1.5; if (up && z - h > 2 || h - z > 1.2 + .35 * Math.hypot(u - this.x, v - this.y)) return -5.3; if (d > -.5 || d < -5.2 || Math.abs(h - z) > 1) return d;
       for (let k = 0; k < 16; k++) { const r = k < 8 ? 2.5 : 5, a = k * .7854; if (deck(u + Math.cos(a) * r, v + Math.sin(a) * r)) return 0; } return d;     // the few metres between the end of a bridge and the road in the picture
     }; if (!deck(x, y)) return land(x, y, this.up);
     for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (!deck(x + i, y + j) && land(x + i, y + j, true) < -.5) return -1; return 1.5;     // both wheels need the deck under them
@@ -213,7 +213,7 @@ export class Downhill {
   // The road nearest to a place, and the way along it that is closest to the heading `a`; null when there is none within 1.5 km.
   async roadside(x, y, z, a) {
     const g = this.ground; let p = null; if (g.lane(x, y, z) !== null) p = [x, y]; else { const q = await this.streets.nearest(x, y, (u, v) => g.step(u, v, g.at(u, v)) !== null); if (!q) return null; p = q; }
-    await this.streets.load(p[0], p[1]); let [u, v] = p; const S = this.streets, on = (u, v) => { if (g.lane(u, v, z) === null) return S.at(u, v) ?? -5.3; let r = 1; for (; r < 5; r++) for (let k = 0; k < 8; k++) if (g.lane(u + Math.cos(k * .7854) * r, v + Math.sin(k * .7854) * r, z) === null) return r - 1; return r; }; { let m = -1e9, [cu, cv] = p; for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) { const q = Math.min(2.5, on(cu + i, cv + j)) - Math.hypot(i, j) * .1; if (q > m) { m = q; u = cu + i; v = cv + j; } } }     // in from the kerb or the railing
+    await this.streets.load(p[0], p[1]); let [u, v] = p; const S = this.streets, z0 = g.lane(u, v, z) ?? g.at(u, v), on = (u, v) => { if (g.lane(u, v, z) === null) return g.tube(u, v, z0) ?? (g.at(u, v) - z0 > 1.2 + .35 * Math.hypot(u - p[0], v - p[1]) ? -5.3 : S.at(u, v) ?? -5.3); let r = 1; for (; r < 5; r++) for (let k = 0; k < 8; k++) if (g.lane(u + Math.cos(k * .7854) * r, v + Math.sin(k * .7854) * r, z) === null) return r - 1; return r; }; { let m = -1e9, [cu, cv] = p; for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) { const q = Math.min(2.5, on(cu + i, cv + j)) - Math.hypot(i, j) * .1; if (q > m) { m = q; u = cu + i; v = cv + j; } } }     // in from the kerb or the railing
     let best = -1e9, to = a; for (let i = -16; i < 16; i++) { const t = i * Math.PI / 16; let m = -Math.abs(t) * .5; for (let s = 2; s <= 20; s += 2) m += Math.min(.5, on(u + Math.cos(a + t) * s, v + Math.sin(a + t) * s)) / 3; if (m > best) { best = m; to = a + t; } }
     return { p: [u, v, g.lane(u, v, z) ?? g.at(u, v)], a: wrap(to), d: Math.hypot(u - x, v - y) };
   }
