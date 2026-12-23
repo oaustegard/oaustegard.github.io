@@ -10,11 +10,11 @@ funicular Fløibanen, the cable car Ulriksbanen, boats and buses. The Light menu
 Ski when the season is winter, starts a ride on a mountain bike, a road bike, Telemark skis or a snowboard, from where you are, from one of 65 named hilltops, or down a laid-out run on the hills Ulriken, Fløyen or Håøy.
 
 The write-up and the scripts that build `data/` are in the
-[experiments repository](https://github.com/oaustegard/experiments/tree/main/bergen). Its README
-lists the [URL parameters](https://github.com/oaustegard/experiments#bergen--bergen-and-alver-from-open-survey-data-to-walk-and-fly-through).
+[experiments repository](https://github.com/oaustegard/experiments/tree/main/bergen). The README at the
+root of that repository lists the [URL parameters](https://github.com/oaustegard/experiments#bergen--bergen-and-alver-from-open-survey-data-to-walk-and-fly-through).
 Sources and licences are in [`data/LICENSE.md`](data/LICENSE.md).
 
 To run the page locally, serve the root of this repository (`python3 -m http.server`) and open `/fun-and-games/bergen/`.
 
-Every published change needs a new build id, such as `2026-12-23-a`, in `build.json` and in two places in `index.html`. A cached copy of the page reloads itself when its build id
+Every published change needs a new build id, such as `2026-12-23-b`, in `build.json` and in the two places in `index.html` that hold the old one. A cached copy of the page reloads itself when its build id
 differs from the one in `build.json`.
