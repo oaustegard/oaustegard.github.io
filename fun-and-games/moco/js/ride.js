@@ -3,6 +3,8 @@
 import * as T from "../vendor/three-lite.js";
 import { U } from "./glsl.js";
 import { Cyclist } from "./bike.js";
+import { Peloton } from "./peloton.js";
+import { Signs } from "./signs.js";
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x)), ease = (k, dt) => 1 - Math.exp(-k * dt), wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), V3 = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z), UP = V3(0, 0, 1);
 const MASS = 86, GRAV = 9.81, CDA = .33, AIR = 1.2, ROLL = .0045, SOFT = .035, LOSS = .97, TOP = 17;     // kg with rider, m/s², m², kg/m³, tyres on tarmac and on grass, drivetrain, the speed at which legs cannot keep up
 export class Rider {
@@ -11,20 +13,24 @@ export class Rider {
   // Pedal without holding a key. Braking ends it.
   cruise(v = !this.auto) { this.auto = v; this.tell(true); }
   start({ route = null, s = 0, from = null }) {
-    this.figure ||= new Cyclist("road"); this.figure.show(true); Object.assign(this, { on: true, route, s, v: 0, w: 0, off: 0, shift: 0, edge: 1.2, wide: 3, lean: 0, turn: 0, crank: 0, roll: 0, grade: 0, time: 0, gone: 0, climbed: 0, base: null, tuck: 0, auto: !!route, cam: null, z: null, slow: 0, looked: 0, done: false });
-    if (route) { const [x, y, dx, dy] = route.pose(s); Object.assign(this, { x, y, h: Math.atan2(dy, dx) }); this.edge = 1.4; this.off = 1.4; } else Object.assign(this, { x: from[0], y: from[1], h: from[2] }); this.z = this.level(this.x, this.y, from?.[3] ?? this.ground.at(this.x, this.y) + 1); this.view = Math.PI / 2 - this.h; this.nav.yaw = this.nav.pitch = 0; this.nav.turned = 0; this.tell(true);
+    this.figure ||= new Cyclist("road"); this.figure.show(true); Object.assign(this, { on: true, route, s, v: 0, w: 0, off: 0, shift: 0, edge: 1.2, wide: 3, lean: 0, turn: 0, crank: 0, roll: 0, grade: 0, time: 0, gone: 0, climbed: 0, base: null, tuck: 0, auto: false, cam: null, z: null, slow: 0, looked: 0, done: false });
+    if (route) { const p = route.pose(s), [x, y, dx, dy] = p; this.edge = 1.4; this.mid = 0; this.lane(p, this); this.off = this.edge; Object.assign(this, { x: x + dy * this.off, y: y - dx * this.off, h: Math.atan2(dy, dx) }); } else Object.assign(this, { x: from[0], y: from[1], h: from[2] }); this.z = this.level(this.x, this.y, from?.[3] ?? this.ground.at(this.x, this.y) + 1); this.view = Math.PI / 2 - this.h; this.nav.yaw = this.nav.pitch = 0; this.nav.turned = 0; if (route) { (this.pack ||= new Peloton(this)).start(); this.signs ||= new Signs(this.ground); } else this.pack?.stop(); this.signs?.hide(); this.learn(); this.tell(true);
   }
-  stop() { this.on = false; this.figure?.show(false); this.state.run.value = null; U.uBare.value = 0; }
+  // The turns of the ride, once the map of the streets is there.
+  learn() { const r = this.route, m = this.state.streets.value; if (r && m) r.turns ||= m.turns(r); }
+  // Everyone on the road here, for the traffic to keep clear of.
+  get riders() { return this.route ? [this, ...this.pack.list] : [this]; }
+  stop() { this.on = false; this.figure?.show(false); this.pack?.stop(); this.signs?.hide(); this.state.run.value = null; this.state.plan.value = null; U.uBare.value = 0; }
   jump(s) { const r = this.route; if (r) { const a = this.auto; this.start({ route: r, s: clamp(s, 0, r.L - 5) }); this.auto = a; } }
   // Height of the road under a wheel. Where the ground is not loaded, the ride's own heights serve.
   level(x, y, z, s = this.s) { const g = this.ground; if (!g.cell(x, y) && this.route?.hasZ) return this.route.at(this.route.Z, s); const t = g.top(x, y, z); return t > g.at(x, y) + .2 ? g.over(x, y, t) ?? t : t; }
   update(dt) {
-    const n = this.state.paused.value ? 0 : Math.max(1, Math.ceil(dt / .02)); for (let i = 0; i < n; i++) this.step(dt / n); this.draw(dt); if (performance.now() - (this.told || 0) > 200) this.tell();
+    const still = this.state.paused.value || this.state.plan.value?.fresh, n = still ? 0 : Math.max(1, Math.ceil(dt / .02)); for (let i = 0; i < n; i++) this.step(dt / n); if (this.route) { this.pack.update(still ? 0 : dt); if (this.route.turns && (this.posted = (this.posted || 0) - dt) < 0) { this.posted = .5; this.signs.update(this.route, this.route.turns, this.s, this.state.miles.value); } } this.draw(dt); if (performance.now() - (this.told || 0) > 200) this.tell();
   }
   step(dt) {
-    const c = this.input(), g = this.ground, r = this.route; if (c.brake > .3 && this.auto) this.auto = false; this.w += ((this.v < TOP ? c.watts : 0) - this.w) * ease(5, dt); this.brake = c.brake;
+    const c = this.input(), g = this.ground, r = this.route; if (c.brake > .3 && this.auto) this.auto = false; if (r) this.lee = this.pack.shelter; else this.lee = 0; this.w += ((this.v < TOP ? c.watts : 0) - this.w) * ease(5, dt); this.brake = c.brake;
     // the balance of forces
-    const th = Math.atan(this.grade), soft = !r && !this.paved, acc = (this.w * LOSS / Math.max(this.v, 2.2) - MASS * GRAV * ((soft ? SOFT : ROLL) * (this.v > .05 ? 1 : 0) * Math.cos(th) + Math.sin(th)) - .5 * AIR * CDA * (1 - .22 * this.tuck) * this.v * this.v) / MASS; this.v = Math.max(0, this.v + (acc - c.brake * 5.5) * dt); if (this.w < 5 && this.v < .3 && this.grade > -.02) this.v = 0;      // a foot goes down before the bike rolls back
+    const th = Math.atan(this.grade), soft = !r && !this.paved, acc = (this.w * LOSS / Math.max(this.v, 2.2) - MASS * GRAV * ((soft ? SOFT : ROLL) * (this.v > .05 ? 1 : 0) * Math.cos(th) + Math.sin(th)) - .5 * AIR * CDA * (1 - .22 * this.tuck) * (1 - .28 * (this.lee || 0)) * this.v * this.v) / MASS; this.v = Math.max(0, this.v + (acc - c.brake * 5.5) * dt); if (this.w < 5 && this.v < .3 && this.grade > -.02) this.v = 0;      // a foot goes down before the bike rolls back
     if (this.w > 20 && this.grade > .02) this.v = Math.max(this.v, Math.min(1.1, this.v + 2 * dt));
     this.tuck += ((this.v > 11 && this.w < 30 ? 1 : 0) - this.tuck) * ease(2, dt); let turn;
     if (r) {
@@ -40,9 +46,11 @@ export class Rider {
     this.lean += (clamp(Math.atan(this.v * turn / GRAV), -.6, .6) - this.lean) * ease(5, dt); this.turn += (clamp(turn * 1.05 / Math.max(this.v, 1.2), -.6, .6) - this.turn) * ease(7, dt); this.roll += this.v * dt / .34; this.crank += (this.w > 8 ? clamp(this.v / 4.4, 5.6, 9.6) : 0) * dt; if (this.v > .1) this.time += dt;
   }
   along(s) { const [x, y, dx, dy] = this.route.pose(clamp(s, 0, this.route.L)); return [x + dy * this.off, y - dx * this.off]; }
+  // Where to ride at a place on the route, for the bike or a companion `q`. A route drawn along a sidewalk is ridden on the road beside it.
+  lane(p, q) { const g = this.ground, w = g.way(...p) || g.way(...p, 16, 4.7); if (w) { q.edge = (w.w > 4.6 ? w.w / 2 - 1.05 : w.w / 4) - w.left; q.wide = w.w; q.mid = -w.left; } }
   // On a saved ride the bike keeps to the right side of the road it is on, and steering moves it across.
   steer(k, dt) {
-    if ((this.looked -= dt) < 0) { this.looked = .3; const p = this.route.pose(Math.min(this.route.L, this.s + 6)), w = this.ground.way(...p); if (w) { this.edge = (w.w > 4.6 ? w.w / 2 - 1.05 : w.w / 4) - w.left; this.wide = w.w; this.mid = -w.left; } }
+    if ((this.looked -= dt) < 0) { this.looked = .3; this.lane(this.route.pose(Math.min(this.route.L, this.s + 6)), this); }
     if (Math.abs(k) > .1) { this.shift += k * 1.7 * dt * clamp(this.v / 3, 0, 1); this.held = 0; } else if ((this.held = (this.held || 0) + dt) > 9) this.shift *= 1 - ease(.5, dt); const mid = this.mid || 0, half = this.wide / 2 - .5; this.shift = clamp(this.shift, mid - half - this.edge, mid + half - this.edge); const to = this.edge + this.shift, d = clamp((to - this.off) * 1.2, -1.4, 1.4) * clamp(this.v / 3, 0, 1); this.off += d * dt;
   }
   draw(dt) {
@@ -53,5 +61,5 @@ export class Rider {
     if (!chase) { nav.p.copy(f.head).addScaledVector(X, .1).addScaledVector(UP, .06); U.uBare.value = .6; this.lagged = this.view; nav.view(this.view + nav.yaw, clamp(nav.pitch - .1 + this.pitch * .8, -1.5, 1.4)); return; }
     this.lagged = this.lagged === undefined || !this.cam ? this.view : this.lagged + wrap(this.view - this.lagged) * ease(3.2, dt); const a = this.lagged + nav.yaw, up = clamp(.24 - nav.pitch, -.05, 1.45), D = 5.4 + this.v * .06, px = this.x - Math.sin(a) * Math.cos(up) * D, py = this.y - Math.cos(a) * Math.cos(up) * D, want = this.z + 1.15 + Math.sin(up) * D, floor = this.ground.at(px, py) + .5; this.rise = this.cam ? this.rise + (Math.max(want, floor) - this.rise) * ease(6, dt) : Math.max(want, floor); this.cam = true; nav.p.set(px, py, Math.max(this.rise, floor)); U.uBare.value = D - .8; const tx = this.x + Math.sin(a) * 2, ty = this.y + Math.cos(a) * 2; nav.view(Math.atan2(tx - px, ty - py), Math.atan2(this.z + 1.25 - nav.p.z, Math.hypot(tx - px, ty - py)));
   }
-  tell(now) { this.told = performance.now(); if (!this.on) return; const r = this.route; this.state.run.value = { v: this.v, watts: this.w, grade: this.grade, s: r ? this.s : this.gone, L: r?.L, z: this.z, time: this.time, up: this.climbed, auto: this.auto, done: this.done, still: this.v < .2, name: r?.name }; }
+  tell(now) { this.told = performance.now(); if (!this.on) return; const r = this.route; this.state.run.value = { v: this.v, watts: this.w, grade: this.grade, s: r ? this.s : this.gone, L: r?.L, z: this.z, time: this.time, up: this.climbed, auto: this.auto, done: this.done, still: this.v < .2, name: r?.name, next: r?.turns?.find((t) => t.s > this.s - 4) }; }
 }

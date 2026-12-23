@@ -10,7 +10,8 @@ import { setSky, sunDir, flagTime, noiseTexture, skyDome } from "./sky.js";
 import { Nav, EYE } from "./nav.js";
 import { PLACES } from "./places.js";
 import { Rider } from "./ride.js";
-import { fromLink } from "./rides.js";
+import { fromLink, Route } from "./rides.js";
+import { Streets } from "./streets.js";
 import { mountUI, state, say, fail, refresh, addRide } from "./ui.js";
 import { Q, readSettings, readView, sync } from "./share.js";
 const log = (m, a) => globalThis.Relay?.log?.(m, a), canvas = document.querySelector("canvas"), touch = matchMedia("(pointer: coarse)").matches, DATA = "data/";
@@ -48,16 +49,19 @@ async function start() {
   const ui = () => { state.mode.value = nav.ride ? "ride" : nav.mode; state.ride.value = nav.ride ? { name: nav.ride.name, chase: nav.chase } : null; state.at.value = nav.at; };
   const nav = new Nav(cam, canvas, ground, { change: ui, say, glide: () => state.free(), going: (p, dur) => region.head(p, dur), has: (p) => region.has(p), fetch: (p) => region.settle({ x: p[0], y: p[1], z: p[2] }, 500) }), bike = state.bike = new Rider({ ground, nav, state, say, log });
   const mount = async (name, p, go) => { if (nav.ride) nav.leave(true); const n = nav.asked = (nav.asked || 0) + 1; if (!region.has(p) || Math.hypot(p[0] - cam.position.x, p[1] - cam.position.y) > 900) { state.toast.value = "Fetching the start…"; await region.settle({ x: p[0], y: p[1], z: 100 }, 450); state.toast.value = ""; } if (n !== nav.asked) return; go(); nav.board({ id: "bike", name, run: bike }); log("ride", { route: !!bike.route }); };
-  state.follow = (r, s = 0) => mount(r.name, [r.route.X[0], r.route.Y[0]], () => bike.start({ route: r.route, s }));
+  // What only rides need, fetched with the first one: the streets with their names, and the satellite picture for the map of the whole ride.
+  let maps = null; const fetchMaps = () => maps ||= Promise.all([unpack(`${DATA}streets.bin.gz?${index.tag}`).then((d) => { state.streets.value = new Streets(d); bike.learn(); }), bitmap(`${DATA}sat.webp?${index.tag}`, undefined, small ? 1600 : 0).then((b) => { state.sat.value = b; })]).catch((e) => { maps = null; log("maps failed", { e: String(e).slice(0, 200) }); });
+  // A ride begins on the bike at its start, with the map of the whole ride open. The bike waits until that is closed.
+  state.follow = async (r) => { fetchMaps(); const go = mount(r.name, [r.route.X[0], r.route.Y[0]], () => bike.start({ route: r.route })), plan = { name: r.name, route: r.route, fresh: true, ready: false }; state.plan.value = plan; await go; if (state.plan.value === plan) state.plan.value = bike.on && bike.route === r.route ? { ...plan, ready: true } : null; };
   // From where you stand, on the nearest road and along it.
-  state.free = async () => { const { x, y, z } = nav.p, a = Math.PI / 2 - nav.yaw; await mount("Free ride", [x, y], () => { const w = ground.way(x, y, 0, 0, 120, 4.7) || ground.way(x, y, 0, 0, 120), s = nav.spot(x, y, z) || [x, y, ground.at(x, y)]; let from = [s[0], s[1], a, s[2]]; if (w) { const h = Math.cos(w.a - a) < 0 && !w.one ? w.a + Math.PI : w.a, e = w.w > 4.6 ? w.w / 2 - 1.2 : w.w / 4; from = [w.x + Math.sin(h) * e, w.y - Math.cos(h) * e, h, ground.top(w.x, w.y, Math.min(z, ground.at(w.x, w.y) + 3))]; } bike.start({ from }); }); };
+  state.free = async () => { fetchMaps(); const { x, y, z } = nav.p, a = Math.PI / 2 - nav.yaw; await mount("Free ride", [x, y], () => { const w = ground.way(x, y, 0, 0, 120, 4.7) || ground.way(x, y, 0, 0, 120), s = nav.spot(x, y, z) || [x, y, ground.at(x, y)]; let from = [s[0], s[1], a, s[2]]; if (w) { const h = Math.cos(w.a - a) < 0 && !w.one ? w.a + Math.PI : w.a, e = w.w > 4.6 ? w.w / 2 - 1.2 : w.w / 4; from = [w.x + Math.sin(h) * e, w.y - Math.cos(h) * e, h, ground.top(w.x, w.y, Math.min(z, ground.at(w.x, w.y) + 3))]; } bike.start({ from }); }); };
 
   // ---- detail follows the frame rate ----
   const tiers = [{ dpr: .75, tree: .6 }, { dpr: 1, tree: .8 }, { dpr: 1.25, tree: 1 }, { dpr: 2, tree: 1.3 }], set = Q.get("detail"); let tier = set === "low" ? 0 : set === "high" ? 3 : touch ? 1 : 2, auto = !set, size = "";
   const resize = () => { const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight, d = Math.min(devicePixelRatio || 1, tiers[tier].dpr), k = w + "x" + h + "@" + d; if (k === size) return; size = k; R.setPixelRatio(d); R.setSize(w, h, false); cam.aspect = w / h; cam.fov = nav.fov = w < h ? 74 : 62; cam.updateProjectionMatrix(); };
   let last = 0, frames = 0, acc = 0, slowN = 0, fastN = 0, uiT = 0, live = 0; const pf = { n: 0 };
   function frame(now, dtFix) {
-    const dt = dtFix ?? Math.min(.1, (now - last) / 1000 || .016); last = now; if (!state.paused.value) simT += dt; U.uTime.value = simT; resize(); if (region.traffic) region.traffic.rider = nav.ride ? bike : null; nav.update(dt);
+    const dt = dtFix ?? Math.min(.1, (now - last) / 1000 || .016); last = now; if (!state.paused.value) simT += dt; U.uTime.value = simT; resize(); if (region.traffic) region.traffic.riders = nav.ride ? bike.riders : null; nav.update(dt);
     if (region.update(cam.position, simT, tiers[tier].tree, now)) sm2 = null; nearby(cam.position, tiers[tier].tree); const p = cam.position, clr = Math.max(.5, p.z - ground.at(p.x, p.y)); cam.near = nav.mode === "walk" || nav.ride ? .2 : Math.max(.3, Math.min(6, clr * .08)); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
     R.info.reset(); const day = sun.z > .004 && state.weather.value < 2; U.uShadowOn.value = day ? 1 : 0;
     if (day) {
@@ -70,11 +74,11 @@ async function start() {
   }
   state.relight = relight; state.nav = nav; state.now = () => simT; nav.speed = state.speed.value; relight(); refresh();
   // Open on what the address asks for.
-  const v = readView(), at = v.cam ? v.cam.p : PLACES.find((x) => x.id === v.at).p; state.stage.value = "Fetching streets and houses"; const p0 = state.progress.value; await region.settle({ x: at[0], y: at[1], z: at[2] ?? 100 }, small ? 500 : 1300, (k) => { state.progress.value = Math.max(state.progress.value, p0 + (1 - p0) * k); });
-  if (v.cam) { nav.mode = v.cam.walk ? "walk" : "fly"; nav.fly(v.cam, 0); if (v.cam.walk) { const s = nav.spot(...v.cam.p); if (s) { nav.foot = s[2]; nav.p.set(s[0], s[1], s[2] + EYE); } else nav.mode = "fly"; } } else nav.place(v.at, true);
+  let ride = null; if (globalThis.rideLink) try { const q = await fromLink(globalThis.rideLink); if (q) { addRide(q); ride = state.rides.value.find((x) => x.name === q.name) || { name: q.name, route: new Route(q) }; } } catch (e) { log("ride link failed", { e: String(e?.message || e).slice(0, 100) }); say("The ride in this link could not be read."); }
+  const v = readView(), at = ride ? [...ride.route.pose(0).slice(0, 2), 100] : v.cam ? v.cam.p : PLACES.find((x) => x.id === v.at).p; state.stage.value = "Fetching streets and houses"; const p0 = state.progress.value; await region.settle({ x: at[0], y: at[1], z: at[2] ?? 100 }, small ? 500 : ride ? 900 : 1300, (k) => { state.progress.value = Math.max(state.progress.value, p0 + (1 - p0) * k); });
+  if (ride) nav.fly({ p: [at[0], at[1], ground.at(at[0], at[1]) + 40], yaw: 0, pitch: -.3 }, 0); else if (v.cam) { nav.mode = v.cam.walk ? "walk" : "fly"; nav.fly(v.cam, 0); if (v.cam.walk) { const s = nav.spot(...v.cam.p); if (s) { nav.foot = s[2]; nav.p.set(s[0], s[1], s[2] + EYE); } else nav.mode = "fly"; } } else nav.place(v.at, true);
   globalThis.moco = { region, R, scene, shadowScene, cam, nav, bike, state, frame, U, pf, ground, relight, T, SM, setT: (t) => { simT = t; }, get t() { return simT; }, tier: (n) => { tier = n; auto = false; size = ""; } };
-  frame(performance.now(), .016); state.progress.value = 1; state.ready.value = true; ui(); log("ready", { ms: Math.round(performance.now() - t0), calls: pf.calls, mtris: +(pf.tris / 1e6).toFixed(2) });
-  if (globalThis.rideLink) fromLink(globalThis.rideLink).then((r) => { if (r && addRide(r)) document.getElementById("rides")?.showPopover?.(); }).catch((e) => { log("ride link failed", { e: String(e?.message || e).slice(0, 100) }); say("The ride in this link could not be read."); });
+  frame(performance.now(), .016); if (ride) { state.follow(ride); frame(performance.now(), .016); } state.progress.value = 1; state.ready.value = true; ui(); log("ready", { ms: Math.round(performance.now() - t0), calls: pf.calls, mtris: +(pf.tris / 1e6).toFixed(2) });
   // Houses in the distance and moving traffic come last.
   for (const [n, f] of [["homes", "setHomes"], ["roads", "setRoads"]]) unpack(`${DATA}${n}.bin.gz?${index.tag}`).then((d) => region[f](d)).catch((e) => log(n + " failed", { e: String(e).slice(0, 200) }));
   if (!Q.has("still")) R.setAnimationLoop((t) => { try { frame(t); } catch (e) { R.setAnimationLoop(null); fail(e); } });
