@@ -24,7 +24,7 @@ export class Builder {
   prism(ring, z0, z1, holes = [], side = true) { const V = ring.map((q) => new T.Vector2(q[0], q[1])), Hh = holes.map((h) => h.map((q) => new T.Vector2(q[0], q[1]))); if (T.ShapeUtils.isClockWise(V)) V.reverse(); for (const h of Hh) if (!T.ShapeUtils.isClockWise(h)) h.reverse(); const f = T.ShapeUtils.triangulateShape(V, Hh), all = [...V, ...Hh.flat()], s = this.p.length / 3; for (const q of all) this.v(q.x, q.y, z1, 0, 0, 1); for (const t of f) this.i.push(s + t[0], s + t[1], s + t[2]); if (side) for (const r of [V, ...Hh]) for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; this.quad([a.x, a.y, z0], [b.x, b.y, z0], [b.x, b.y, z1], [a.x, a.y, z1]); } return this; }
   geo() { const g = new T.BufferGeometry(); g.setAttribute("position", new T.Float32BufferAttribute(this.p, 3)); g.setAttribute("nrm", new T.BufferAttribute(new Int8Array(this.n.length / 3 * 4).map((_, i) => i % 4 < 3 ? Math.round(this.n[(i >> 2) * 3 + i % 4] * 127) : 0), 4, true)); g.setAttribute("col", new T.BufferAttribute(new Uint8Array(this.c), 4)); g.setIndex(this.i); g.computeBoundingSphere(); return g; }
 }
-const VS = (inst) => /* glsl */`
+const VS = (inst, free) => /* glsl */`
 #define ID ${inst ? "tint.w" : "uTint.w"}
 in vec3 position; in vec3 nrm; in vec4 col; ${inst ? "in mat4 instanceMatrix; in vec4 tint;" : ""} uniform vec4 uTint; uniform float uWave;
 out vec3 vR, vN, vC; out vec3 vL; flat out float vK; flat out float vId;
@@ -33,7 +33,7 @@ void main(){ vec3 p = position; float k = floor(col.w + .5); vec3 nn = nrm;
   if (k == 10. || k == 11.) { float s = sin(uTime * 6.5 + ID * 40.) * (k == 10. ? .32 : -.32); float dz = p.z - .88; p.x += -dz * sin(s) * step(p.z, .88); }
   if (k == 12. && (uWet < .5 || fract(ID * 7.3) > .7)) p = vec3(0);
   if (k == 13.) p.z += abs(p.y) * sin(uTime * (7. + 3. * fract(ID * 5.)) + ID * 30.) * .55;
-  mat4 mm = ${inst ? "modelMatrix * instanceMatrix" : "modelMatrix"}; vec4 w = mm * vec4(p, 1.);${inst ? " if (piste(mm[3].xy).y > .9) w = mm[3];" : ""} vR = w.xyz - cameraPosition; vN = mat3(mm) * nn; vec3 c = pow(col.rgb / 255., vec3(2.2)); vec3 t = ${inst ? "tint.rgb" : "uTint.rgb"}; vC = (k == 2. || k == 6. || k == 12.) ? c * t : c; vK = k; vL = position; vId = ${inst ? "tint.w" : "uTint.w"}; gl_Position = project(vR); }`;
+  mat4 mm = ${inst ? "modelMatrix * instanceMatrix" : "modelMatrix"}; vec4 w = mm * vec4(p, 1.);${inst && !free ? " if (piste(mm[3].xy).y > .9) w = mm[3];" : ""} vR = w.xyz - cameraPosition; vN = mat3(mm) * nn; vec3 c = pow(col.rgb / 255., vec3(2.2)); vec3 t = ${inst ? "tint.rgb" : "uTint.rgb"}; vC = (k == 2. || k == 6. || k == 12.) ? c * t : c; vK = k; vL = position; vId = ${inst ? "tint.w" : "uTint.w"}; gl_Position = project(vR); }`;
 const FS = /* glsl */`
 in vec3 vR, vN, vC, vL; flat in float vK, vId;
 // Masonry, slate, copper, leaded glass and the rest, patterned in the plane of the wall or down the slope of the roof.
@@ -67,9 +67,11 @@ void main(){ vec3 w = vR + cameraPosition; clipLow(w.z); vec3 N = normalize(vN),
   else if (k == 14.) { em = vC * vec3(1., .82, .58) * (.5 + .7 * smoothstep(.45, .9, fract(vL.x / 12.))) * mix(.25, 1., 1. - uNight); a *= .1; } else if (k == 5. || k == 6.) gl = .6; else if (k == 7.) em = vec3(1., .03, .01) * (.05 + .9 * uNight); else if (k == 8.) em = vec3(1., .93, .8) * (.35 + 2.6 * uNight); 
   if (vId > 98.5 || k == 30.) noSnow = 1.; vec3 c = lit(a, N, w, V, .82 + .18 * N.z, gl, 1.) + em; outC = finish(c, vR); }`;
 // Lamps, benches and the like are left out where a ski run crosses them.
-const DV = (inst) => /* glsl */`in vec3 position; ${inst ? "in mat4 instanceMatrix;" : ""} void main(){ mat4 mm = modelMatrix${inst ? " * instanceMatrix" : ""}; vec4 w = mm * vec4(position, 1.);${inst ? " if (piste(mm[3].xy).y > .9) w = mm[3];" : ""} gl_Position = project(w.xyz - cameraPosition); }`;
+const DV = (inst, free) => /* glsl */`in vec3 position; ${inst ? "in mat4 instanceMatrix;" : ""} void main(){ mat4 mm = modelMatrix${inst ? " * instanceMatrix" : ""}; vec4 w = mm * vec4(position, 1.);${inst && !free ? " if (piste(mm[3].xy).y > .9) w = mm[3];" : ""} gl_Position = project(w.xyz - cameraPosition); }`;
 export const propMat = (tint = [1, 1, 1], id = 0) => mat(VS(false), FS, { uTint: { value: new T.Vector4(...tint, id) } }, { side: T.DoubleSide });
 export const instMat = mat(VS(true), FS, { uTint: { value: new T.Vector4(1, 1, 1, 0) } }, { side: T.DoubleSide }), propDepth = depthMat(DV(false)), instDepth = depthMat(DV(true));
+// The same for what belongs on the run or the race course itself.
+export const freeMat = mat(VS(true, true), FS, { uTint: { value: new T.Vector4(1, 1, 1, 0) } }, { side: T.DoubleSide }), freeDepth = depthMat(DV(true, true));
 // Thin rigging and cables: one-pixel lines whose opacity falls with distance.
 export const lineMat = (rgb = [.03, .028, .025], alpha = .9, reach = 260) => mat(/* glsl */`in vec3 position; out vec3 vR; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vR = w.xyz - cameraPosition; gl_Position = project(vR); }`, /* glsl */`in vec3 vR; uniform vec3 uRgb; uniform vec2 uA; void main(){ clipLow(vR.z + cameraPosition.z); vec4 c = finish(uRgb * (uAmbU + uSunC * .5), vR); outC = vec4(c.rgb, uA.x * clamp(uA.y / length(vR), .08, 1.)); }`, { uRgb: { value: new T.Vector3(...rgb) }, uA: { value: new T.Vector2(alpha, reach) } }, { transparent: true, depthWrite: false });
 export function lines(segs, m) { const g = new T.BufferGeometry(); g.setAttribute("position", new T.Float32BufferAttribute(segs.flat(2), 3)); const l = new T.LineSegments(g, m); l.renderOrder = 6; return l; }

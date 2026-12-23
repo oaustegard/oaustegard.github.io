@@ -15,11 +15,13 @@ export function shed(t) { t.onUpdate = () => { const i = t.image; if (i?.close) 
 // ---- ground ---------------------------------------------------------------------------------------------------------
 const GVS = /* glsl */`in vec3 position; in vec2 nrm; out vec3 vR; out vec3 vN; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vR = w.xyz - cameraPosition; vN = vec3(nrm, sqrt(max(1. - dot(nrm, nrm), .02))); gl_Position = project(vR); }`;
 const GFS = /* glsl */`
-in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uWild; uniform vec4 uPort[6], uMidB, uHole, uHill, uFarB; uniform float uPortW[6]; uniform sampler2D uGP;
+in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uWild; uniform vec4 uPort[6], uMidB, uHole, uHill, uFarB; uniform float uPortW[6], uMouths; uniform vec4 uMouth[4]; uniform sampler2D uGP;
 vec3 img(sampler2D t, vec2 u){ vec3 c = texture(t, u).rgb; return c * c * .25; }
 void main(){
   vec3 w = vR + cameraPosition; clipLow(w.z); if (uPisteB.z > 0. && piste(w.xy).x > .5) discard; vec3 N = normalize(vN), V = -normalize(vR); float d = length(vR), ao = 1., gl = 0.;
   if (uLevel > 1.5 && all(greaterThan(w.xy, uHole.xy)) && all(lessThan(w.xy, uHole.zw))) discard;
+  // where a race goes into a road tunnel: x, y and height of the road at the mouth, and the way in
+  if (uMouths > .5) for (int i = 0; i < 4; i++) { if (float(i) >= uMouths) break; vec2 r = w.xy - uMouth[i].xy, e = vec2(cos(uMouth[i].w), sin(uMouth[i].w)); float al = dot(r, e), ac = dot(r, vec2(-e.y, e.x)) / 4.7, up = w.z - uMouth[i].z; if (al > -2. && al < 12. && abs(ac) < 1. && up > -.3 && (up < 2.2 || length(vec2(ac, (up - 2.2) / 3.7)) < 1.)) discard; }
   if (uLevel < .5) for (int i = 0; i < 6; i++) { vec2 r = w.xy - uPort[i].xy, e = vec2(cos(uPort[i].w), sin(uPort[i].w)); float al = dot(r, e), ac = max(abs(dot(r, vec2(-e.y, e.x))) - uPortW[i], 0.), up = w.z - uPort[i].z - al * .36 * sign(cos(uPort[i].w)); if (al > -3. && al < 14. && abs(ac) < 2.68 && up > -1.2 && length(vec2(ac, max(up - 1.7, 0.))) < 2.85) discard; }
   vec2 fu = vec2(w.x - uFarB.x, uFarB.y - w.y) / uFarB.zw, mu = vec2(w.x - uMidB.x, uMidB.y - w.y) / uMidB.zw, cu = coreUV(w.xy);
   float g1 = texture(uNoise, w.xy * .43).g, g2 = texture(uNoise, w.xy * .037).r, g3 = texture(uNoise, w.xy * .0061).r;
@@ -89,7 +91,7 @@ export function terrain(D, tex, ports, track, box, own = {}, hill) {
   for (const [l, ox, oy, oz, s, v0, vc, i0, ic, z0, z1] of D.meta.tiles) {
     const p = new Int16Array(vc * 4), n = new Int8Array(vc * 4); for (let i = 0; i < vc; i++) { p[i * 4] = P[v0 + i]; p[i * 4 + 1] = P[v0 + nv + i]; p[i * 4 + 2] = cut(P[v0 + i] * s + ox, P[v0 + nv + i] * s + oy, P[v0 + 2 * nv + i] * s + oz, l, P[v0 + 2 * nv + i], s, oz); n[i * 4] = D.n[v0 + i]; n[i * 4 + 1] = D.n[v0 + nv + i]; }
     const g = new T.BufferGeometry(); g.setAttribute("position", attr(p, 4)); g.setAttribute("nrm", attr(n, 4, true)); const ix = cumsum(I.slice(i0, i0 + ic)); g.setIndex(attr(vc < 65536 ? new Uint16Array(ix) : new Uint32Array(ix), 1)); let r = 0; for (let i = 0; i < vc; i++) r = Math.max(r, Math.hypot(p[i * 4], p[i * 4 + 1], p[i * 4 + 2])); g.boundingSphere = new T.Sphere(new T.Vector3(), r);
-    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < vc; i++) { x0 = Math.min(x0, p[i * 4]); x1 = Math.max(x1, p[i * 4]); y0 = Math.min(y0, p[i * 4 + 1]); y1 = Math.max(y1, p[i * 4 + 1]); } grounds.push({ p, ix: g.index.array, x: ox, y: oy, z: oz, s, box: [x0 * s + ox, y0 * s + oy, x1 * s + ox, y1 * s + oy] });
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < vc; i++) { x0 = Math.min(x0, p[i * 4]); x1 = Math.max(x1, p[i * 4]); y0 = Math.min(y0, p[i * 4 + 1]); y1 = Math.max(y1, p[i * 4 + 1]); } grounds.push({ p, ix: g.index.array, x: ox, y: oy, z: oz, s, box: [x0 * s + ox, y0 * s + oy, x1 * s + ox, y1 * s + oy], m: mats[l] });
     const m = fixed(new T.Mesh(g, mats[l]), [ox, oy, oz], s); scene.add(cast(m, groundDepth));
   }
   quays(D.coast, own);

@@ -4,7 +4,7 @@ import { scene, cast } from "./world.js";
 import { U, mat } from "./glsl.js";
 import { Builder, M, lines, lineMat } from "./build.js";
 import { Path } from "./data.js";
-import { instanced, place, prop, carGeo, CARS, rng } from "./props.js";
+import { instanced, place, prop, carGeo, CARS, rng, dodge } from "./props.js";
 import { lehmkuhl, cruise, smallBoat } from "./ships.js";
 const sm = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); }, A = {}, B = {};
 // Put a vehicle on a path by two points a wheelbase apart.
@@ -69,7 +69,7 @@ function traffic(S) {
   const free = S.roads.map((r) => ({ ...r, path: new Path(r.p) })).filter((r) => { let hit = 0, n = 0; for (let s = 0; s < r.path.L; s += 12) { r.path.at(s, A); n++; if (cell.has(Math.round(A.x / 10) + "," + Math.round(A.y / 10))) hit++; } return r.path.L > 90 && hit / n < .12; }), other = streets(free, cg, rr);
   return { buses: live, streets: other, update(t) {
     let n = 0, c = 0; live.length = 0;
-    for (const d of [0, 1]) { const L = dirs[d]; if (!L.length) continue; const T0 = d * 11, k0 = Math.floor((t - T0) / HW); for (let k = k0 - 16; k <= k0 + 14; k++) { const r = L[((k * 5 % L.length) + L.length) % L.length], tau = t - T0 - k * HW, s = r.s0 + travel(tau); if (s > 7 && s < r.path.L - 7 && n < N) { const q = pose(r.path, s, 6, 1.7), mine = this.hide?.k === k && this.hide.r === r; place(bm, n, q.x, q.y, q.z, q.a, mine ? 1e-4 : 1, q.p); const o = signs[n]; o.visible = !mine; o.position.set(q.x, q.y, q.z); o.rotation.set(0, -q.p, q.a, "ZYX"); const m = tx(r); o.f.material = m[0]; o.s.material = m[1]; live.push({ ...q, s, r, k }); n++; }
+    for (const d of [0, 1]) { const L = dirs[d]; if (!L.length || dodge.closed) continue; const T0 = d * 11, k0 = Math.floor((t - T0) / HW); for (let k = k0 - 16; k <= k0 + 14; k++) { const r = L[((k * 5 % L.length) + L.length) % L.length], tau = t - T0 - k * HW, s = r.s0 + travel(tau); if (s > 7 && s < r.path.L - 7 && n < N) { const q = pose(r.path, s, 6, 1.7), mine = this.hide?.k === k && this.hide.r === r; place(bm, n, q.x, q.y, q.z, q.a, mine ? 1e-4 : 1, q.p); const o = signs[n]; o.visible = !mine; o.position.set(q.x, q.y, q.z); o.rotation.set(0, -q.p, q.a, "ZYX"); const m = tx(r); o.f.material = m[0]; o.s.material = m[1]; live.push({ ...q, s, r, k }); n++; }
       for (const [j, lag] of [[0, 9.5], [1, 12.6], [2, 15.6]]) { const h = (Math.sin(k * 12.9898 + j * 78.2 + d) * 43758.5) % 1; if (Math.abs(h) < .4) continue; const s2 = r.s0 + travel(tau - lag - WAIT * 0); if (s2 > 5 && s2 < r.path.L - 5 && c < NC) { const q = pose(r.path, s2, 2.7, 1.7); place(cm, c++, q.x, q.y, q.z, q.a, 1, q.p); } } } }
     for (let i = n; i < N; i++) { signs[i].visible = false; } bm.count = bm.twin.count = n; cm.count = cm.twin.count = c; bm.instanceMatrix.needsUpdate = cm.instanceMatrix.needsUpdate = true;
     other.update(t); } };

@@ -2,16 +2,16 @@
 import * as T from "../vendor/three-lite.js";
 import { U, mat, depthMat } from "./glsl.js";
 import { scene, cast, plainDepth, texture } from "./world.js";
-import { Builder, M, instMat, instDepth, propMat, propDepth, lines } from "./build.js";
+import { Builder, M, instMat, instDepth, freeMat, freeDepth, propMat, propDepth, lines } from "./build.js";
 import { join16, track } from "./data.js";
 import { smallBoat } from "./ships.js";
 export const rng = (s) => () => (s = (s * 16807) % 2147483647) / 2147483647;
 const mtx = new T.Matrix4(), eul = new T.Euler(), one = new T.Vector3(1, 1, 1), pos = new T.Vector3(), quat = new T.Quaternion(), scl = new T.Vector3();
-// While someone rides a bus trip, moving traffic makes way: what comes too close to that bus is not drawn.
-export const dodge = { want: false, on: false, x: 0, y: 0 };
+// While someone rides a bus trip, moving traffic makes way: what comes too close to that bus is not drawn. During a race the buses in the centre stay away altogether (`closed`).
+export const dodge = { want: false, on: false, closed: false, x: 0, y: 0 };
 export function place(im, i, x, y, z, rz = 0, s = 1, pitch = 0) { if (dodge.on && Math.abs(x - dodge.x) < 12 && Math.abs(y - dodge.y) < 12) s = 1e-4; eul.set(0, -pitch, rz, "ZYX"); quat.setFromEuler(eul); scl.setScalar(s); mtx.compose(pos.set(x, y, z), quat, scl); im.setMatrixAt(i, mtx); }
 // Instanced prop with a per-instance tint; `tints` gives [r,g,b,id] in linear light.
-export function instanced(geo, n, tints, { bounds = true } = {}) { const g = geo.clone(), a = new Float32Array(n * 4); for (let i = 0; i < n; i++) a.set(tints ? tints(i) : [1, 1, 1, i * .37 % 1], i * 4); g.setAttribute("tint", new T.InstancedBufferAttribute(a, 4)); const m = new T.InstancedMesh(g, instMat, n); m.frustumCulled = false; m.boundingSphere = new T.Sphere(new T.Vector3(), 1e5); cast(m, instDepth); scene.add(m); return m; }
+export function instanced(geo, n, tints, { free = false } = {}) { const g = geo.clone(), a = new Float32Array(n * 4); for (let i = 0; i < n; i++) a.set(tints ? tints(i) : [1, 1, 1, i * .37 % 1], i * 4); g.setAttribute("tint", new T.InstancedBufferAttribute(a, 4)); const m = new T.InstancedMesh(g, free ? freeMat : instMat, n); m.frustumCulled = false; m.boundingSphere = new T.Sphere(new T.Vector3(), 1e5); cast(m, free ? freeDepth : instDepth); scene.add(m); return m; }
 export function prop(b, tint, id, shadow = true) { const m = new T.Mesh(b.geo(), propMat(tint, id)); scene.add(m); if (shadow) cast(m, propDepth); return m; }
 
 // ---- trees ----------------------------------------------------------------------------------------------------------

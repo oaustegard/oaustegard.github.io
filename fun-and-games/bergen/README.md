@@ -8,7 +8,7 @@ It needs a browser with WebGL 2. W, A, S and D move, E and Q go up and down, dra
 walking and flying. A touch screen gets an on-screen stick for the right thumb, or for the left one after a switch in the Speed or Bike menu. The Tours menu has guided tours and four bus trips to and from Flatøy, an island 15 km north of the city. The Ride menu has the
 funicular Fløibanen, the cable car Ulriksbanen, boats and buses. The Light menu sets the hour, season and weather. The Bike menu, which is called
 Ski when the season is winter, starts a ride on Telemark skis or a snowboard in winter, and on a mountain bike or a road bike in the other seasons. The road bike stays on the roads and starts on the nearest one, if there is one within 1.5 km.
-The others start where you are, on one of 65 named hilltops, or at the top of a laid-out run: Ulriken and Fløyen for skis and the snowboard, Håøy for the mountain bike too. G also starts a ride, and the About text on the page lists the keys.
+The others start where you are, on one of 65 named hilltops, or at the top of a laid-out run: Ulriken and Fløyen for skis and the snowboard, Håøy for the mountain bike too. The same menu has two courses of the 2017 cycling world championships in Bergen, one lap of the road race and the men's time trial. G also starts a ride, and the About text on the page lists the keys.
 
 The write-up and the scripts that build `data/` are in the
 [experiments repository](https://github.com/oaustegard/experiments/tree/main/bergen). The README at the

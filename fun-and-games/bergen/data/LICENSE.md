@@ -21,7 +21,8 @@ square, named by its column and row counted from the centre of Bergen: ground, r
 as seen from far away, `roads.bin.gz` the main roads, and `index.json` the list of squares and the place names.
 `rail.bin.gz` has the railway and light rail tracks from OpenStreetMap, with the wagons, containers and coaches that the survey shows on them.
 `trips.bin.gz` has the roads and stops of four bus trips from Entur, laid on the roads of OpenStreetMap at the heights of the survey.
-`runs.json` has the routes of the three ski runs, worked out from the survey and from the buildings, water and railway of OpenStreetMap. Terrain, roofs and
+`uci.json`, in this folder, has the courses of the road race and the men's time trial of the 2017 UCI Road World Championships, laid on the streets of OpenStreetMap at the heights of Kartverket's survey, and it carries the licences of both.
+`runs.json` in `region/` has the routes of the three ski runs, worked out from the survey and from the buildings, water and railway of OpenStreetMap. Terrain, roofs and
 trees are from Kartverket; footprints, roads, water, lamps and place names are from OpenStreetMap; ground colours and tree types are
 from Copernicus Sentinel. Each file in `region/` carries the licences that the table gives for its sources. In `region/`, too, the colours of some houses
 near the centre of Bergen were sampled from "View of Bergen from Fløyen".
