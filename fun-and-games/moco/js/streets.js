@@ -5,7 +5,7 @@ export class Streets {
   constructor(D) {
     const P = join32(D.p), m = P.length / 2; this.names = D.meta.names; this.lines = []; this.grid = new Map(); let o = 0;
     for (let q = 0; q < D.n.length; q++) {
-      const n = D.n[q], X = cumsum(P.slice(o, o + n)), Y = cumsum(P.slice(m + o, m + o + n)), l = { X, Y, k: D.k[q], name: this.names[D.i[q]], q, S: new Float32Array(n) }; o += n; this.lines.push(l); const seen = new Set();
+      const n = D.n[q], X = cumsum(P.slice(o, o + n)), Y = cumsum(P.slice(m + o, m + o + n)), l = { X, Y, k: D.k[q] & 7, one: D.k[q] > 7, name: this.names[D.i[q]], q, S: new Float32Array(n) }; o += n; this.lines.push(l); const seen = new Set();
       for (let i = 1; i < n; i++) { const L = Math.hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]), c = Math.ceil(L / 200); l.S[i] = l.S[i - 1] + L; for (let j = 0; j <= c; j++) { const g = key(Math.floor((X[i - 1] + (X[i] - X[i - 1]) * j / c) / CELL) + 2048, Math.floor((Y[i - 1] + (Y[i] - Y[i - 1]) * j / c) / CELL) + 2048); if (!seen.has(g)) { seen.add(g); let a = this.grid.get(g); if (!a) this.grid.set(g, a = []); a.push(l); } } }
     }
   }
@@ -13,6 +13,15 @@ export class Streets {
   // The street along the direction (dx, dy) nearest to a point; `keep` is a line to prefer.
   at(x, y, dx, dy, reach = 14, keep = null, least = .8) {
     let best = null, low = 1e9; for (const l of this.around(x, y, reach)) for (let i = 1; i < l.X.length; i++) { const ax = l.X[i - 1], ay = l.Y[i - 1], u = l.X[i] - ax, v = l.Y[i] - ay, L2 = u * u + v * v, t = clamp(((x - ax) * u + (y - ay) * v) / L2, 0, 1), d = Math.hypot(ax + u * t - x, ay + v * t - y); if (d > reach || Math.abs(u * dx + v * dy) / Math.sqrt(L2) < least) continue; const s = d + (l.k ? 0 : 2) + (l.name ? 0 : 3) - (l === keep ? 4 : 0); if (s < low) { low = s; best = l; } } return best;
+  }
+  // The road along (dx, dy) nearest to a point, never a path, and against one-way traffic only where no other is near: { d, x, y } on its middle line.
+  road(x, y, dx, dy, reach, keep) { let best = null, low = 1e9; for (const l of this.around(x, y, reach)) if (l.k) for (let i = 1; i < l.X.length; i++) { const ax = l.X[i - 1], ay = l.Y[i - 1], u = l.X[i] - ax, v = l.Y[i] - ay, L2 = u * u + v * v, t = clamp(((x - ax) * u + (y - ay) * v) / L2, 0, 1), px = ax + u * t, py = ay + v * t, d = Math.hypot(px - x, py - y); if (d > reach || Math.abs(u * dx + v * dy) / Math.sqrt(L2) < .8) continue; const s = d - (l === keep ? 6 : 0) + (l.one && u * dx + v * dy < 0 ? 14 : 0); if (s < low) { low = s; best = { l, d, x: px, y: py }; } } return best; }
+  // Routes from a planner often follow the sidewalk that is mapped beside a road. Such stretches are moved to the road itself.
+  fit(r) {
+    if (r.fitted) return; r.fitted = true; const n = r.n, U = new Float64Array(n), V = new Float64Array(n), off = new Uint8Array(n); let keep = null; for (let i = 0; i < n; i++) { const [x, y, dx, dy] = r.pose(i * r.step), q = this.road(x, y, dx, dy, 32, keep); keep = q?.l; if (q && q.d > 2) { off[i] = 1; U[i] = q.x - x; V[i] = q.y - y; } }
+    let any = false; for (let i = 0; i < n;) { if (!off[i]) { i++; continue; } let j = i; while (j < n && off[j]) j++; if ((j - i) * r.step < 24) for (let k = i; k < j; k++) off[k] = U[k] = V[k] = 0; else any = true; i = j; } if (!any) return;
+    // a stretch is reached and left over a few metres
+    const soft = (A) => { let a = A; for (let t = 0; t < 2; t++) { const b = new Float64Array(n); for (let i = 0; i < n; i++) { let s = 0, c = 0; for (let k = -2; k <= 2; k++) if (i + k >= 0 && i + k < n) { s += a[i + k]; c++; } b[i] = s / c; } a = b; } return a; }, A = soft(U), B = soft(V), Q = []; for (let i = 0; i < n; i++) { const p = [r.X[i] + A[i], r.Y[i] + B[i], r.hasZ ? r.Z[i] : null], l = Q.at(-1); if (!l || Math.hypot(p[0] - l[0], p[1] - l[1]) > .8) Q.push(p); } r.lay(Q);
   }
   // Every place where a rider has to choose: { s, a: the angle (left is positive), name, way: "left" and so on, text }.
   turns(r) {

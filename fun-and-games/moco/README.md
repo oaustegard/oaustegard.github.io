@@ -12,7 +12,7 @@ The Ride menu also takes a ride of your own: a GPX, TCX or JSON file (`{"name": 
 road. W pedals, Space keeps pedalling, A and D steer, S brakes, + and − change the power, and C switches between the view from behind and from the saddle. The speed comes from the power setting, the slope, the air and the tyres. Rides are kept in the browser's local storage and are not sent anywhere. `js/rides.js` reads the
 formats, and `js/ride.js` moves the bike.
 
-A ride of your own opens on the bike at its start, under a map of the whole route. The bike waits until Start riding is pressed. M or a click on the small map opens the large one again. A yellow sign stands behind each turn, and usually another before it. The small map names the next turn. `js/streets.js` finds the turns and draws both maps, and `js/signs.js` places the signs.
+A ride of your own opens on the bike at its start, under a map of the whole route. The bike waits until Start riding is pressed. M or a click on the small map opens the large one again. Parts of a track that follow a sidewalk are first moved to the road beside it. A yellow sign stands behind each turn, and usually another before it. The small map names the next turn. `js/streets.js` finds the turns and draws both maps, and `js/signs.js` places the signs.
 Six riders come along (`js/peloton.js`). They keep your pace and wait when you stop. Riding close behind one of them takes less power. One of them is the Hulk, on a green bike with an angry face on the jersey.
 
 Smart trainers are not supported yet. The `input` function of the class `Rider` in `js/ride.js` returns watts, steering and brake, and is the place to connect one.

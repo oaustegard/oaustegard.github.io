@@ -17,7 +17,7 @@ export class Rider {
     if (route) { const p = route.pose(s), [x, y, dx, dy] = p; this.edge = 1.4; this.mid = 0; this.lane(p, this); this.off = this.edge; Object.assign(this, { x: x + dy * this.off, y: y - dx * this.off, h: Math.atan2(dy, dx) }); } else Object.assign(this, { x: from[0], y: from[1], h: from[2] }); this.z = this.level(this.x, this.y, from?.[3] ?? this.ground.at(this.x, this.y) + 1); this.view = Math.PI / 2 - this.h; this.nav.yaw = this.nav.pitch = 0; this.nav.turned = 0; if (route) { (this.pack ||= new Peloton(this)).start(); this.signs ||= new Signs(this.ground); } else this.pack?.stop(); this.signs?.hide(); this.learn(); this.tell(true);
   }
   // The turns of the ride, once the map of the streets is there.
-  learn() { const r = this.route, m = this.state.streets.value; if (r && m) r.turns ||= m.turns(r); }
+  learn() { const r = this.route, m = this.state.streets.value; if (r && m && r.fitted) r.turns ||= m.turns(r); }
   // Everyone on the road here, for the traffic to keep clear of.
   get riders() { return this.route ? [this, ...this.pack.list] : [this]; }
   stop() { this.on = false; this.figure?.show(false); this.pack?.stop(); this.signs?.hide(); this.state.run.value = null; this.state.plan.value = null; U.uBare.value = 0; }
@@ -46,8 +46,8 @@ export class Rider {
     this.lean += (clamp(Math.atan(this.v * turn / GRAV), -.6, .6) - this.lean) * ease(5, dt); this.turn += (clamp(turn * 1.05 / Math.max(this.v, 1.2), -.6, .6) - this.turn) * ease(7, dt); this.roll += this.v * dt / .34; this.crank += (this.w > 8 ? clamp(this.v / 4.4, 5.6, 9.6) : 0) * dt; if (this.v > .1) this.time += dt;
   }
   along(s) { const [x, y, dx, dy] = this.route.pose(clamp(s, 0, this.route.L)); return [x + dy * this.off, y - dx * this.off]; }
-  // Where to ride at a place on the route, for the bike or a companion `q`. A route drawn along a sidewalk is ridden on the road beside it.
-  lane(p, q) { const g = this.ground, w = g.way(...p) || g.way(...p, 16, 4.7); if (w) { q.edge = (w.w > 4.6 ? w.w / 2 - 1.05 : w.w / 4) - w.left; q.wide = w.w; q.mid = -w.left; } }
+  // Where to ride at a place on the route, for the bike or a companion `q`: on a road wherever there is one.
+  lane(p, q) { const g = this.ground, w = g.way(...p, 5, 4.7) || g.way(...p) || g.way(...p, 16, 4.7); if (w) { q.edge = (w.w > 4.6 ? w.w / 2 - 1.05 : w.w / 4) - w.left; q.wide = w.w; q.mid = -w.left; } }
   // On a saved ride the bike keeps to the right side of the road it is on, and steering moves it across.
   steer(k, dt) {
     if ((this.looked -= dt) < 0) { this.looked = .3; this.lane(this.route.pose(Math.min(this.route.L, this.s + 6)), this); }

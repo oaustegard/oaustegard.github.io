@@ -35,7 +35,11 @@ export const STEP = 3;
 const blur = (a, r) => { const n = a.length, o = new Float64Array(n), w = Array.from({ length: 2 * r + 1 }, (_, i) => Math.exp(-(((i - r) / r * 2) ** 2) / 2)), s = w.reduce((x, y) => x + y); for (let i = 0; i < n; i++) { const m = Math.min(r, i, n - 1 - i); if (m === r) { let v = 0; for (let k = -r; k <= r; k++) v += a[i + k] * w[k + r]; o[i] = v / s; } else { let v = 0, q = 0; for (let k = -m; k <= m; k++) { v += a[i + k] * w[k + r]; q += w[k + r]; } o[i] = v / q; } } return o; };
 export class Route {
   constructor({ name, points }) {
-    this.name = name; const Q = []; for (const [a, b, z] of points) { const [x, y] = project(a, b), l = Q.at(-1); if (!l || Math.hypot(x - l[0], y - l[1]) > .5) Q.push([x, y, z]); } const D = [0]; for (let i = 1; i < Q.length; i++) D.push(D[i - 1] + Math.hypot(Q[i][0] - Q[i - 1][0], Q[i][1] - Q[i - 1][1]));
+    this.name = name; this.fitted = false; const Q = []; for (const [a, b, z] of points) { const [x, y] = project(a, b), l = Q.at(-1); if (!l || Math.hypot(x - l[0], y - l[1]) > .5) Q.push([x, y, z]); } this.lay(Q);
+  }
+  // Q: the line as [x, y, height or null].
+  lay(Q) {
+    const D = [0]; for (let i = 1; i < Q.length; i++) D.push(D[i - 1] + Math.hypot(Q[i][0] - Q[i - 1][0], Q[i][1] - Q[i - 1][1]));
     const L = D.at(-1), n = this.n = Math.max(4, Math.round(L / STEP) + 1), X = new Float64Array(n), Y = new Float64Array(n), Z = new Float64Array(n); this.hasZ = Q.every((q) => q[2] !== null); for (let i = 0, k = 1; i < n; i++) { const s = Math.min(L, i * L / (n - 1)); while (k < Q.length - 1 && D[k] < s) k++; const f = (s - D[k - 1]) / (D[k] - D[k - 1] || 1), a = Q[k - 1], b = Q[k]; X[i] = a[0] + (b[0] - a[0]) * f; Y[i] = a[1] + (b[1] - a[1]) * f; Z[i] = this.hasZ ? a[2] + (b[2] - a[2]) * f : 0; }
     // corners of a drawn route become curves of a few metres, and its heights are evened out over 40 m
     this.L = L; this.step = L / (n - 1); this.X = blur(X, 3); this.Y = blur(Y, 3); this.Z = blur(Z, 14); let up = 0, lo = this.Z[0]; for (const z of this.Z) { if (z > lo + 2) { up += z - lo; lo = z; } else if (z < lo) lo = z; } this.up = up;
