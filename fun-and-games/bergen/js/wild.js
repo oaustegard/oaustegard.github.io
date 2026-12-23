@@ -57,3 +57,38 @@ export class Under {
       this.d = d; } catch { this.d = null; } this.x = x; this.y = y; this.busy = false;
   }
 }
+
+// Where a road bike can go: the roads, streets, yards and car parks in the same picture, as metres from the kerb, from 5.3 inside to -5.3 outside.
+// Null where no picture has been fetched. Bridges are not in the picture; `ground.lane` knows them.
+const REACH = 128, SAMPLE = 2 * REACH;
+export class Streets {
+  constructor(find) { this.find = find; this.w = null; this.busy = false; }
+  // The square of R metres around a place, n pixels wide, put together from every picture that it touches: the detailed ones lie over the others.
+  async read(x, y, R = REACH, n = SAMPLE) {
+    const L = new Map(), k = Math.ceil(R / 400) * 2; for (let i = 0; i <= k; i++) for (let j = 0; j <= k; j++) { const q = this.find(x - R + 2 * R * i / k, y - R + 2 * R * j / k); if (q?.pic) L.set(q.pic, q); }
+    const c = new OffscreenCanvas(n, n).getContext("2d", { willReadFrequently: true }), s = n / (2 * R); for (const q of [...L.values()].sort((a, b) => a.n - b.n)) {
+      const f = q.pic instanceof Blob ? q.pic : await (await fetch(q.pic)).blob(), m = q.n / q.size, u0 = Math.max(0, Math.floor((x - R - q.x) * m)), v0 = Math.max(0, Math.floor((q.y - y - R) * m)), u1 = Math.min(q.n, Math.ceil((x + R - q.x) * m)), v1 = Math.min(q.n, Math.ceil((q.y - y + R) * m)); if (u1 <= u0 || v1 <= v0) continue;
+      const b = await createImageBitmap(f, u0, v0, u1 - u0, v1 - v0, { colorSpaceConversion: "none", premultiplyAlpha: "none" }); c.drawImage(b, (q.x + u0 / m - x + R) * s, (y + R - q.y + v0 / m) * s, (u1 - u0) / m * s, (v1 - v0) / m * s); b.close();
+    }
+    return { x, y, R, n, s, d: c.getImageData(0, 0, n, n).data };
+  }
+  async load(x, y) { this.busy = true; try { this.w = await this.read(Math.round(x), Math.round(y)); } finally { this.busy = false; } }
+  at(x, y) {
+    const w = this.w; if (!this.busy && (!w || Math.abs(x - w.x) > REACH * .5 || Math.abs(y - w.y) > REACH * .5)) this.load(x, y).catch(() => { this.w = null; }); if (!w) return null;
+    const u = (x - w.x + w.R) * w.s - .5, v = (w.y + w.R - y) * w.s - .5, c = Math.floor(u), r = Math.floor(v), f = u - c, g = v - r; if (c < 0 || r < 0 || c > w.n - 2 || r > w.n - 2) return null; const i = (r * w.n + c) * 4, j = i + w.n * 4, d = w.d; if (!d[i + 3] || !d[i + 7] || !d[j + 3] || !d[j + 7]) return null;
+    return (((d[i] * (1 - f) + d[i + 4] * f) * (1 - g) + (d[j] * (1 - f) + d[j + 4] * f) * g) / 255 - .50196) * 10.625;
+  }
+  // The nearest road to a place, looked for ever farther out. A yard or a stub that leads nowhere does not count.
+  async nearest(x, y, fit) {
+    for (const [R, n] of [[REACH, SAMPLE], [500, 500], [1500, 1000]]) {
+      const w = await this.read(Math.round(x), Math.round(y), R, n), { d, s } = w, N = n * n, seen = new Uint8Array(N), stack = new Int32Array(N), road = (i) => d[i * 4 + 3] && d[i * 4] > 134; let best = null;
+      for (let i = 0; i < N; i++) {
+        if (seen[i] || !road(i)) continue; let top = 0, size = 0, edge = false, near = null; stack[top++] = i; seen[i] = 1;
+        while (top) { const k = stack[--top], c = k % n, r = (k - c) / n, X = w.x - R + (c + .5) / s, Y = w.y + R - (r + .5) / s, D = Math.hypot(X - x, Y - y); size++; if (!c || !r || c === n - 1 || r === n - 1) edge = true; if (D < R && (!near || D < near[2]) && (!best || D < best[2]) && fit(X, Y)) near = [X, Y, D]; for (const q of [c ? k - 1 : -1, c < n - 1 ? k + 1 : -1, r ? k - n : -1, r < n - 1 ? k + n : -1]) if (q >= 0 && !seen[q] && road(q)) { seen[q] = 1; stack[top++] = q; } }
+        if (near && (edge || size / s / s > 3000)) best = near;
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+}

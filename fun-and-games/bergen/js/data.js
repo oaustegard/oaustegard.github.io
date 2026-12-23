@@ -27,25 +27,27 @@ export function planks(at, x, y, z) { const u = Math.floor(x - .5) + .5, v = Mat
 
 // Height of the ground, and what blocks a walker, on 1 m and 2 m grids.
 const SPIRES = [[-105, 420, 42], [-150, 495, 34], [161, 394, 46], [530, -185, 59], [370, -71, 49], [-398, 210, 59], [-101, -730, 89], [388, -71, 26], [-391, 219, 30], [553, -195, 29], [174, 389, 29], [-115, -749, 50], [-1825, 14037, 101], [-1569, 16654, 82], [-1803, 16566, 82]];
+// Bridges that carry a road; piers and the bridges of footpaths and railways do not.
+export const CARRIES = /^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road|busway)/;
 export class Ground {
   // `tall` is the grid of roof heights that buildings() fills in, centred on `mid`.
   constructor(H, S, mid = [0, 0]) {
     this.c = mid;
     const rows = (s, m) => { const a = join16(s); for (let r = 0; r < m.h; r++) cumsum(a, r * m.w, (r + 1) * m.w); return a; };
-    const m = this.m = H.meta; this.core = rows(H.core, m.core); this.mid = rows(H.mid, m.mid); this.patches = (m.patches || []).map((q, i) => [rows(H["p" + i], q), q]); this.solid = H.solid; this.land = H.land; this.deck = new Map(); this.out = new Map();     // decks inside the square, and where they reach beyond it
+    const m = this.m = H.meta; this.core = rows(H.core, m.core); this.mid = rows(H.mid, m.mid); this.patches = (m.patches || []).map((q, i) => [rows(H["p" + i], q), q]); this.solid = H.solid; this.land = H.land; this.deck = new Map(); this.out = new Map(); this.foot = new Set();     // decks inside the square, and where they reach beyond it
     const b = m.core.box; this.W = b[2] - b[0]; this.H = b[3] - b[1]; this.b = b;
     for (const p of S.piers) this.stamp(p.r, p.z);
     for (const f of S.facades) { const dx = f.b[0] - f.a[0], dy = f.b[1] - f.a[1], L = Math.hypot(dx, dy); for (let t = 0; t <= L; t += .5) for (const o of [0, .5]) { const i = this.idx(f.a[0] + dx * t / L + dy / L * o, f.a[1] + dy * t / L - dx / L * o); if (i >= 0) this.solid[i >> 3] |= 128 >> (i & 7); } }
     for (const g of S.bridges) for (let i = 1; i < g.p.length; i++) {
-      const [x0, y0, z0] = g.p[i - 1], [x1, y1, z1] = g.p[i], L = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(L / .7) || 1, nx = -(y1 - y0) / (L || 1), ny = (x1 - x0) / (L || 1);
-      for (let k = 0; k <= n; k++) for (let w = -g.w / 2; w <= g.w / 2; w += .7) { const t = k / n; this.set(x0 + (x1 - x0) * t + nx * w, y0 + (y1 - y0) * t + ny * w, z0 + (z1 - z0) * t); }
+      const [x0, y0, z0] = g.p[i - 1], [x1, y1, z1] = g.p[i], L = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(L / .7) || 1, nx = -(y1 - y0) / (L || 1), ny = (x1 - x0) / (L || 1), foot = !CARRIES.test(g.k);
+      for (let k = 0; k <= n; k++) for (let w = -g.w / 2; w <= g.w / 2; w += .7) { const t = k / n; this.set(x0 + (x1 - x0) * t + nx * w, y0 + (y1 - y0) * t + ny * w, z0 + (z1 - z0) * t, foot); }
     }
   }
   idx(x, y) { const c = Math.floor(x - this.b[0]), r = Math.floor(this.b[3] - y); return c < 0 || r < 0 || c >= this.W || r >= this.H ? -1 : r * this.W + c; }
-  set(x, y, z) { const i = this.idx(x, y); if (i >= 0) this.deck.set(i, z); else this.out.set(Math.floor(x) * 1e6 + Math.floor(y), z); }
+  set(x, y, z, foot) { const i = this.idx(x, y), k = Math.floor(x) * 1e6 + Math.floor(y); if (!foot) this.foot.delete(k); else if (i >= 0 ? this.deck.has(i) : this.out.has(k)) { if (!this.foot.has(k)) return; } else this.foot.add(k); if (i >= 0) this.deck.set(i, z); else this.out.set(k, z); }
   stamp(ring, z) {
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const [x, y] of ring) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-    for (let x = Math.floor(x0) + .5; x <= x1 + 1; x++) for (let y = Math.floor(y0) + .5; y <= y1 + 1; y++) if (inside(ring, x, y)) this.set(x, y, z);
+    for (let x = Math.floor(x0) + .5; x <= x1 + 1; x++) for (let y = Math.floor(y0) + .5; y <= y1 + 1; y++) if (inside(ring, x, y)) this.set(x, y, z, true);
   }
   grid(a, m, x, y) {
     const u = (x - m.box[0]) / m.res - .5, v = (m.box[3] - y) / m.res - .5, c = Math.max(0, Math.min(m.w - 2, Math.floor(u))), r = Math.max(0, Math.min(m.h - 2, Math.floor(v))), f = Math.max(0, Math.min(1, u - c)), g = Math.max(0, Math.min(1, v - r)), i = r * m.w + c;
@@ -60,6 +62,8 @@ export class Ground {
   }
   // Highest roof within a few metres, on the 8 m grid that the buildings filled in; the ground itself where there are none.
   roof(x, y) { let z = Math.max(0, this.at(x, y)) + 14; const c = Math.floor((x - this.c[0]) / 8) + 500, r = Math.floor((y - this.c[1]) / 8) + 500; if (this.tall && c > 0 && r > 0 && c < 999 && r < 999) for (let i = r - 1; i <= r + 1; i++) for (let j = c - 1; j <= c + 1; j++) z = Math.max(z, this.tall[i * 1000 + j]); for (const [u, v, h] of SPIRES) if (Math.abs(x - u) < 14 && Math.abs(y - v) < 14) z = Math.max(z, h); return z; }
+  // Whether a deck here is for people on foot only.
+  footway(x, y) { return this.foot.has(Math.floor(x) * 1e6 + Math.floor(y)); }
   // Mark something tall here, and the surface to stand on when coming from above: a bridge deck, or the ground.
   lift(x, y, z) { const i = (Math.floor((y - this.c[1]) / 8) + 500) * 1000 + Math.floor((x - this.c[0]) / 8) + 500; if (this.tall && this.tall[i] < z) this.tall[i] = z; }
   top(x, y, z) { const i = this.idx(x, y), d = i >= 0 ? this.deck.get(i) : undefined; return d !== undefined && d < z + 2 ? d : this.at(x, y); }

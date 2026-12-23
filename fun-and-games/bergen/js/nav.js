@@ -54,8 +54,8 @@ export class Nav {
   above() { return Math.max(1, this.p.z - Math.max(0, this.ground.at(this.p.x, this.p.y))); }
   // Follow a ray from the screen to the first ground, water or building it meets.
   goTo(x, y) {
-    if (this.ride) return; const r = this.el.getBoundingClientRect(), d = new T.Vector3((x - r.left) / r.width * 2 - 1, 1 - (y - r.top) / r.height * 2, .5).unproject(this.cam).sub(this.cam.position).normalize(), o = this.cam.position, q = new T.Vector3(); let t = 1;
-    for (; t < 12000; t += Math.max(.5, t * .004)) { q.copy(o).addScaledVector(d, t); const g = this.ground.at(q.x, q.y); if (q.z < Math.max(0, g)) break; } if (t >= 12000) return; this.off("move");
+    const road = !!this.ride?.run?.run?.road; if (this.ride && !road) return; const r = this.el.getBoundingClientRect(), d = new T.Vector3((x - r.left) / r.width * 2 - 1, 1 - (y - r.top) / r.height * 2, .5).unproject(this.cam).sub(this.cam.position).normalize(), o = this.cam.position, q = new T.Vector3(); let t = 1;
+    for (; t < 12000; t += Math.max(.5, t * .004)) { q.copy(o).addScaledVector(d, t); const g = this.ground.at(q.x, q.y); if (q.z < Math.max(0, g)) break; } if (t >= 12000) return; if (road) { this.hooks.glide({ x: q.x, y: q.y, z: this.ground.top(q.x, q.y, q.z + 3), yaw: this.world(), fly: true }); return; } this.off("move");
     if (this.mode === "walk") { const s = this.spot(q.x, q.y); if (s) this.fly({ p: [s[0], s[1], s[2] + EYE], yaw: this.yaw, pitch: this.pitch }, .9); } else this.fly({ p: o.clone().addScaledVector(d, t * .82).toArray().map((v, i) => i === 2 ? Math.max(v, 3) : v), yaw: this.yaw, pitch: this.pitch }, 1.4);
   }
   // Nearest place to stand around (x, y); a height puts you on top of a bridge you are above.

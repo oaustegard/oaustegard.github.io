@@ -23,6 +23,8 @@ export class Lands {
   isLand(x, y) { const g = this.of(x, y); return g ? g.isLand(x, y) : this.hills(x, y) > .5; }
   wet(x, y) { const g = this.of(x, y); return !this.isLand(x, y) || !!g?.lake?.(x, y); }
   over(x, y, z) { const g = this.of(x, y); let d = g?.over(x, y, z) ?? null; for (const [h] of this.all) if (d === null && h !== g) d = h.beyond(x, y, z); return d; }
+  // The deck of a bridge that carries a road.
+  lane(x, y, z) { const d = this.over(x, y, z); return d === null || this.of(x, y)?.footway(x, y) || this.all.some(([g]) => g.footway(x, y)) ? null : d; }
   step(x, y, z) { const g = this.of(x, y); for (const [h] of this.all) if (h !== g && h.out.size) { const d = h.beyond(x, y, z); if (d !== null) return d; } if (g) return g.step(x, y, z); const h = this.hills(x, y); return h > .5 ? h : null; }
 }
 // Run a builder and gather everything it put into the scene, so that the whole lot can be shown or hidden at once.

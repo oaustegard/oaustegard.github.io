@@ -7,7 +7,8 @@ by Kartverket, the national mapping authority. The streets and building outlines
 It needs a browser with WebGL 2. W, A, S and D move, E and Q go up and down, dragging looks around, and F switches between
 walking and flying. A touch screen gets an on-screen stick. The Tours menu has guided tours and four bus trips to and from Flatøy, an island 15 km north of the city. The Ride menu has the
 funicular Fløibanen, the cable car Ulriksbanen, boats and buses. The Light menu sets the hour, season and weather. The Bike menu, which is called
-Ski when the season is winter, starts a ride on a mountain bike, a road bike, Telemark skis or a snowboard, from where you are, from one of 65 named hilltops, or down a laid-out run on the hills Ulriken, Fløyen or Håøy.
+Ski when the season is winter, starts a ride on a mountain bike, Telemark skis or a snowboard, from where you are, from one of 65 named hilltops, or down a laid-out run on the hills Ulriken, Fløyen or Håøy.
+The same menu has a road bike, which stays on the roads and starts on the road nearest to you, if there is one within 1.5 km.
 
 The write-up and the scripts that build `data/` are in the
 [experiments repository](https://github.com/oaustegard/experiments/tree/main/bergen). The README at the

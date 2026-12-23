@@ -5,7 +5,7 @@ import { scene, shadowScene, cast, plainDepth, groundDepth, texture, groundMat, 
 import { kit, TFS, structures, moored, instanced, place, bound, fine, prop, carGeo, CARS, rng, dodge } from "./props.js";
 import { Builder, M } from "./build.js";
 import { busGeo } from "./movers.js";
-import { bitmap, inside, join16, join32, planks } from "./data.js";
+import { bitmap, inside, join16, join32, planks, CARRIES } from "./data.js";
 const C = 2000, SC = 1 / 32, Z0 = 480, SEA = (-3 - Z0) * 32, G = 801, attr = (a, n, norm = false) => new T.BufferAttribute(a, n, norm), gap = (x0, y0, x, y) => Math.hypot(Math.max(x0 - x, 0, x - x0 - C), Math.max(y0 - y, 0, y - y0 - C));
 
 // ---- workers --------------------------------------------------------------------------------------------------------
@@ -17,12 +17,13 @@ export class Crew {
 // ---- what a cell answers to the camera and the walker ---------------------------------------------------------------
 class CellGround {
   constructor(D) {
-    const [i, j] = D.meta.cell; this.x = i * C + C / 2; this.y = j * C + C / 2; this.hg = D.g.hg; this.land = D.g.land; this.solid = D.h?.solid; this.tall = D.h?.tall; this.deck = new Map(); this.lakes = D.meta.lakes.map((l) => ({ ...l, b: [Math.min(...l.r.map((p) => p[0])), Math.min(...l.r.map((p) => p[1])), Math.max(...l.r.map((p) => p[0])), Math.max(...l.r.map((p) => p[1]))] }));
-    for (const p of D.meta.piers) { let b = [1e9, 1e9, -1e9, -1e9]; for (const [x, y] of p.r) b = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)]; for (let x = Math.floor(b[0]) + .5; x <= b[2] + 1; x++) for (let y = Math.floor(b[1]) + .5; y <= b[3] + 1; y++) if (inside(p.r, x, y)) this.set(x, y, p.z); }
-    for (const g of D.meta.bridges) for (let k = 1; k < g.p.length; k++) { const [x0, y0, z0] = g.p[k - 1], [x1, y1, z1] = g.p[k], L = Math.hypot(x1 - x0, y1 - y0) || 1, n = Math.ceil(L / .7), nx = -(y1 - y0) / L, ny = (x1 - x0) / L; for (let s = 0; s <= n; s++) for (let w = -g.w / 2; w <= g.w / 2; w += .7) { const t = s / n; this.set(x0 + (x1 - x0) * t + nx * w, y0 + (y1 - y0) * t + ny * w, z0 + (z1 - z0) * t); } }
+    const [i, j] = D.meta.cell; this.x = i * C + C / 2; this.y = j * C + C / 2; this.hg = D.g.hg; this.land = D.g.land; this.solid = D.h?.solid; this.tall = D.h?.tall; this.deck = new Map(); this.foot = new Set(); this.lakes = D.meta.lakes.map((l) => ({ ...l, b: [Math.min(...l.r.map((p) => p[0])), Math.min(...l.r.map((p) => p[1])), Math.max(...l.r.map((p) => p[0])), Math.max(...l.r.map((p) => p[1]))] }));
+    for (const p of D.meta.piers) { let b = [1e9, 1e9, -1e9, -1e9]; for (const [x, y] of p.r) b = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)]; for (let x = Math.floor(b[0]) + .5; x <= b[2] + 1; x++) for (let y = Math.floor(b[1]) + .5; y <= b[3] + 1; y++) if (inside(p.r, x, y)) this.set(x, y, p.z, true); }
+    for (const g of D.meta.bridges) for (let k = 1; k < g.p.length; k++) { const [x0, y0, z0] = g.p[k - 1], [x1, y1, z1] = g.p[k], L = Math.hypot(x1 - x0, y1 - y0) || 1, n = Math.ceil(L / .7), nx = -(y1 - y0) / L, ny = (x1 - x0) / L, foot = !CARRIES.test(g.k); for (let s = 0; s <= n; s++) for (let w = -g.w / 2; w <= g.w / 2; w += .7) { const t = s / n; this.set(x0 + (x1 - x0) * t + nx * w, y0 + (y1 - y0) * t + ny * w, z0 + (z1 - z0) * t, foot); } }
   }
   key(x, y) { return Math.floor(y - this.y + 1000) * C + Math.floor(x - this.x + 1000); }
-  set(x, y, z) { this.deck.set(this.key(x, y), z); }
+  set(x, y, z, foot) { const k = this.key(x, y); if (!foot) this.foot.delete(k); else if (this.deck.has(k)) { if (!this.foot.has(k)) return; } else this.foot.add(k); this.deck.set(k, z); }
+  footway(x, y) { return this.foot.has(this.key(x, y)); }
   bit(a, x, y, s) { if (!a) return 0; const n = C / s, c = Math.floor((x - this.x + 1000) / s), r = Math.floor((y - this.y + 1000) / s); if (c < 0 || r < 0 || c >= n || r >= n) return 0; const k = r * n + c; return a[k >> 3] >> (7 - (k & 7)) & 1; }
   lake(x, y) { for (const l of this.lakes) if (x > l.b[0] && x < l.b[2] && y > l.b[1] && y < l.b[3] && inside(l.r, x, y) && !l.h.some((h) => inside(h, x, y))) return l; return null; }
   bed(x, y) { const u = Math.max(0, Math.min(799.999, (x - this.x + 1000) / 2.5)), v = Math.max(0, Math.min(799.999, (y - this.y + 1000) / 2.5)), c = u | 0, r = v | 0, f = u - c, g = v - r, i = r * G + c, a = this.hg; let s = 0, w = 0; for (const [z, k] of [[a[i], (1 - f) * (1 - g)], [a[i + 1], f * (1 - g)], [a[i + G], (1 - f) * g], [a[i + G + 1], f * g]]) if (z > SEA) { s += z * (k + 1e-6); w += k + 1e-6; } return w ? s / w / 32 + Z0 : -3; }
