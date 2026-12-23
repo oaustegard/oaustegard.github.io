@@ -12,8 +12,8 @@ The Ride menu also takes a ride of your own: a GPX, TCX or JSON file (`{"name": 
 road. W pedals, Space keeps pedalling, A and D steer, S brakes, + and − change the power, and C switches between the view from behind and from the saddle. The speed comes from the power setting, the slope, the air and the tyres. Rides are kept in the browser's local storage and are not sent anywhere. `js/rides.js` reads the
 formats, and `js/ride.js` moves the bike.
 
-A ride of your own opens on the bike at its start, under a map of the whole route. The bike waits until Start riding is pressed. M or a click on the small map opens the large one again. Parts of a track that follow a sidewalk are first moved to the road beside it. A yellow sign stands behind each turn, and usually another before it. The small map names the next turn. `js/streets.js` finds the turns and draws both maps, and `js/signs.js` places the signs.
-Six riders come along (`js/peloton.js`). They keep your pace and wait when you stop. Riding close behind one of them takes less power. One of them is the Hulk, on a green bike with an angry face on the jersey.
+A ride of your own opens on the bike at its start, under a map of the whole route. The bike waits until Start riding is pressed. The ride is moved to the nearest road within 32 m that runs the same way, so a track on a trail close to a road ends up on the road. While riding, a small map in the corner shows the way and names the next turn. M or a click on it opens the large map again. A yellow sign stands on the far side of each turn, and usually another before it. `js/streets.js` finds the turns and draws both maps, and `js/signs.js` places the signs.
+Six riders come along on such a ride (`js/peloton.js`). They keep your pace and wait when you stop. Riding close behind one of them takes less power. One of them is the Hulk, on a green bike.
 
 Smart trainers are not supported yet. The `input` function of the class `Rider` in `js/ride.js` returns watts, steering and brake, and is the place to connect one.
 
