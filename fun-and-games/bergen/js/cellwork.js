@@ -31,25 +31,27 @@ export function outline(D) {
 // The mouths of underpasses: the triangles inside each slot are left out, and the ground around it is kept on a half-metre grid, with the cover on the slot.
 const FN = 56;
 function slotted(tri, X, Z, slots) {
-  if (!slots.length) return [tri, []]; const S = slots.map(({ q, z }) => { const x = (q[0] + q[4]) * 8, y = (q[1] + q[5]) * 8; return { q: q.map((v) => v * Q), z: (z - Z0) * Q, x: x * 2, y: y * 2, g: new Float32Array(FN * FN).fill(NaN) }; }), out = new Uint32Array(tri.length); let m = 0;
+  if (!slots.length) return [tri, [], []]; const cut = []; const S = slots.map(({ q, z }) => { const x = (q[0] + q[4]) * 8, y = (q[1] + q[5]) * 8; return { q: q.map((v) => v * Q), z: (z - Z0) * Q, x: x * 2, y: y * 2, g: new Float32Array(FN * FN).fill(NaN) }; }), out = new Uint32Array(tri.length); let m = 0;
   for (let i = 0; i < tri.length; i += 3) {
     const t = [tri[i], tri[i + 1], tri[i + 2]], [ax, bx, cx] = t.map((v) => X[v * 2]), [ay, by, cy] = t.map((v) => X[v * 2 + 1]); let keep = true;
     for (const s of S) {
       const R = FN * Q / 4; if (Math.max(ax, bx, cx) < s.x - R || Math.min(ax, bx, cx) > s.x + R || Math.max(ay, by, cy) < s.y - R || Math.min(ay, by, cy) > s.y + R) continue;
       const u = (ax + bx + cx) / 3, v = (ay + by + cy) / 3; let sign = 0, inn = true; for (let k = 0; k < 8 && inn; k += 2) { const e = (s.q[(k + 2) % 8] - s.q[k]) * (v - s.q[k + 1]) - (s.q[(k + 3) % 8] - s.q[k + 1]) * (u - s.q[k]); if (sign && e * sign < 0) inn = false; sign ||= Math.sign(e); } if (inn) keep = false;
       const f = (w, o) => (w - o) / 16 + FN / 2 - .5, [za, zb, zc] = inn ? [s.z, s.z, s.z] : t.map((w) => Z[w]); raster(f(ax, s.x), f(ay, s.y), f(bx, s.x), f(by, s.y), f(cx, s.x), f(cy, s.y), FN, (c, r, p, w) => { s.g[r * FN + c] = za + (zb - za) * p + (zc - za) * w; });
-    } if (keep) { out.set(t, m); m += 3; }
-  } return [out.slice(0, m), S.map(({ x, y, g }) => ({ x: x / Q, y: y / Q, g }))];
+    } if (keep) { out.set(t, m); m += 3; } else cut.push(...t);
+  } return [out.slice(0, m), S.map(({ x, y, g }) => ({ x: x / Q, y: y / Q, g })), cut];
 }
 function ground(D) {
-  const { X, Z, no, ni, coast } = outline(D), n = no + ni, [tri, slots] = slotted(onLand(new Delaunator(X).triangles, X, no, D.on), X, Z, D.meta.slots || []), nt = tri.length, extra = no * 2 * 2;
+  const { X, Z, no, ni, coast } = outline(D), n = no + ni, [tri, slots, cut] = slotted(onLand(new Delaunator(X).triangles, X, no, D.on), X, Z, D.meta.slots || []), nt = tri.length, extra = no * 2 * 2;
   const p = new Int16Array((n + extra) * 4), N = new Float32Array(n * 3), nr = new Int8Array((n + extra) * 4), ix = new Uint32Array(nt + no * 6), hg = new Int16Array(G * G).fill(SEA), land = new Uint8Array(C / 2 * C / 2 / 8); ix.set(tri);
   for (let i = 0; i < n; i++) { p[i * 4] = Math.max(-H, Math.min(H, X[i * 2])); p[i * 4 + 1] = Math.max(-H, Math.min(H, X[i * 2 + 1])); p[i * 4 + 2] = Z[i]; }
+  const dry = (...t) => { const [a, b, c, d, e, f] = t.flatMap((q) => [(X[q * 2] + H) / 64 - .5, (X[q * 2 + 1] + H) / 64 - .5]); raster(a, b, c, d, e, f, C / 2, (c, r) => { const k = r * (C / 2) + c; land[k >> 3] |= 128 >> (k & 7); }); };
+  for (let i = 0; i < cut.length; i += 3) dry(cut[i], cut[i + 1], cut[i + 2]);     // the mouth of an underpass is no sea
   for (let i = 0; i < nt; i += 3) {
     const a = tri[i], b = tri[i + 1], c = tri[i + 2], ax = X[a * 2], ay = X[a * 2 + 1], bx = X[b * 2], by = X[b * 2 + 1], cx = X[c * 2], cy = X[c * 2 + 1], za = Z[a], zb = Z[b] - za, zc = Z[c] - za, x = (by - ay) * zc - zb * (cy - ay), y = zb * (cx - ax) - (bx - ax) * zc, z = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
     for (const q of [a, b, c]) { N[q * 3] += x; N[q * 3 + 1] += y; N[q * 3 + 2] += z; }
     raster((ax + H) / STEP, (ay + H) / STEP, (bx + H) / STEP, (by + H) / STEP, (cx + H) / STEP, (cy + H) / STEP, G, (c, r, u, v) => { hg[r * G + c] = za + zb * u + zc * v; });
-    raster((ax + H) / 64 - .5, (ay + H) / 64 - .5, (bx + H) / 64 - .5, (by + H) / 64 - .5, (cx + H) / 64 - .5, (cy + H) / 64 - .5, C / 2, (c, r) => { const k = r * (C / 2) + c; land[k >> 3] |= 128 >> (k & 7); });
+    dry(a, b, c);
   }
   for (let i = 0; i < n; i++) { const l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1; nr[i * 4] = N[i * 3] / l * 127; nr[i * 4 + 1] = N[i * 3 + 1] / l * 127; }
   // The shore falls away into the sea. Along the other borders a narrow strip hangs down behind the neighbour, against hairline gaps.
