@@ -15,10 +15,10 @@ export function shed(t) { t.onUpdate = () => { const i = t.image; if (i?.close) 
 // ---- ground ---------------------------------------------------------------------------------------------------------
 const GVS = /* glsl */`in vec3 position; in vec2 nrm; out vec3 vR; out vec3 vN; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vR = w.xyz - cameraPosition; vN = vec3(nrm, sqrt(max(1. - dot(nrm, nrm), .02))); gl_Position = project(vR); }`;
 const GFS = /* glsl */`
-in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uWild, uGravel; uniform vec4 uPort[6], uMidB, uHole, uHill, uFarB; uniform float uPortW[6], uMouths; uniform vec4 uMouth[4]; uniform sampler2D uGP;
+in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uWild, uGravel; uniform vec4 uPort[6], uMidB, uHole, uHill, uFarB; uniform float uPortW[6], uMouths; uniform vec4 uMouth[4]; uniform sampler2D uGP, uShore; uniform float uShoreOn, uCrag;
 vec3 img(sampler2D t, vec2 u){ vec3 c = texture(t, u).rgb; return c * c * .25; }
 void main(){
-  vec3 w = vR + cameraPosition; clipLow(w.z); if (uPisteB.z > 0. && piste(w.xy).x > .5) discard; vec3 N = normalize(vN), V = -normalize(vR); float d = length(vR), ao = 1., gl = 0.;
+  vec3 w = vR + cameraPosition; clipLow(w.z); if (uPisteB.z > 0. && piste(w.xy).x > .5) discard; vec3 N = normalize(vN), V = -normalize(vR); float d = length(vR), ao = 1., gl = 0.; if (uCrag > .5) { N = normalize(cross(dFdx(vR), dFdy(vR))); if (N.z < 0.) N = -N; }
   if (uLevel > 1.5 && all(greaterThan(w.xy, uHole.xy)) && all(lessThan(w.xy, uHole.zw))) discard;
   // where a race goes into a road tunnel: x, y and height of the road at the mouth, and the way in
   if (uMouths > .5) for (int i = 0; i < 4; i++) { if (float(i) >= uMouths) break; vec2 r = w.xy - uMouth[i].xy, e = vec2(cos(uMouth[i].w), sin(uMouth[i].w)); float al = dot(r, e), ac = dot(r, vec2(-e.y, e.x)) / 4.7, up = w.z - uMouth[i].z; if (al > -2. && al < 12. && abs(ac) < 1. && up > -.3 && (up < 2.2 || length(vec2(ac, (up - 2.2) / 3.7)) < 1.)) discard; }
@@ -62,7 +62,23 @@ void main(){
     vec3 asph = vec3(.062, .063, .067) * (.8 + .4 * g2 + .5 * (g1 - .5) * near); if (uGravel > .5) asph = mix(vec3(.2, .175, .135), vec3(.15, .15, .06), smoothstep(.45, .6, g2) * .5) * (.7 + .5 * g1);     // before there was asphalt
     c = mix(c, grass, green); c = mix(c, litter, forest * (1. - paved) * (1. - road)); c = mix(c, pave, paved); c = mix(c, asph, road);
     c = mix(c, cob, sett * max(road, paved)); float kerb = (1. - smoothstep(.1, .22 + px, abs(a.r + .12))) * (1. - green) * (1. - uGravel) * exp(-d / 160.); c = mix(c, vec3(.3, .295, .285), kerb * .75);
-    float hard = max(road, paved); c = mix(c, vec3(.16, .155, .145) * (.5 + g2 + .4 * g1), rock * (1. - hard)); alb = mix(c, alb, uWild * .85 * smoothstep(3., 16., wide));
+    float hard = max(road, paved); c = mix(c, vec3(.16, .155, .145) * (.5 + g2 + .4 * g1), rock * (1. - hard));
+    // The natural shore: bare gneiss from the sea up to where the scrub begins, and loose stones in the coves. Colours from aerial photographs of 1996.
+    if (uShoreOn > .5) {
+      vec4 sh = texture(uShore, cu); float sd = sh.r * 40., n1 = texture(uNoise, w.xy * .071).r, n2 = texture(uNoise, mat2(.8, .6, -.6, .8) * w.xy * .037 + n1 * .06).g * .6 + texture(uNoise, mat2(.6, -.8, .8, .6) * w.xy * .19).r * .4, steep = smoothstep(.95, .82, N.z);
+      float rk = max(1. - smoothstep(5., 15., sd + (n1 - .5) * 16.), steep * (1. - smoothstep(20., 39., sd + (n1 - .5) * 14.)) * smoothstep(.3, .5, n2 + steep * .3)); rk *= 1. - smoothstep(.52, .62, n2) * smoothstep(.8, .92, N.z) * smoothstep(1.8, 3.2, w.z) * .9; rk = max(rk, smoothstep(1.7, 1.1, w.z) * step(sd, 14.)); rk *= 1. - hard;
+      // layers that run north-west and dip steeply
+      vec2 lay = vec2(dot(w.xy, vec2(.707)) + w.z * .45, dot(w.xy, vec2(-.707, .707)) * .16); float l1 = texture(uNoise, lay * .21).r, l2 = texture(uNoise, lay * vec2(.9, .7)).g, blot = texture(uNoise, w.xy * .047 + w.z * .02).r, fine = mix(.5, texture(uNoise, w.xy * 1.3 + w.z * .7).g, near);
+      vec3 rc = mix(vec3(.125, .115, .104), vec3(.33, .298, .262), smoothstep(.3, .68, l1 * .6 + blot * .4)) * (.66 + .4 * l2 + .3 * fine); rc = mix(rc, vec3(.075, .07, .062), smoothstep(.54, .68, blot) * .6);
+      float ck = 1. - smoothstep(.0, .018 + px * .05, abs(texture(uNoise, lay * vec2(.33, 1.1) + .3).r - .5)); rc *= 1. - .55 * ck * exp(-d / 110.);
+      rc = mix(rc, vec3(.33, .23, .05), smoothstep(.63, .72, texture(uNoise, w.xy * .31 + .5).r) * smoothstep(1., 1.5, w.z) * smoothstep(3.4, 2., w.z) * .5);
+      vec3 stone = vec3(.1); if (sh.g > .3) { vec2 cq = w.xy / .7 + (texture(uNoise, w.xy * .19).ba - .5) * .8, ci = floor(cq); float d1 = 9., d2 = 9., ch = 0.; for (int j = -1; j < 2; j++) for (int i = -1; i < 2; i++) { vec2 o = ci + vec2(i, j), q = o + .1 + .8 * vec2(hash(o), hash(o + 17.3)) - cq; float e = max(abs(q.x + q.y * .4), abs(q.y - q.x * .3)); if (e < d1) { d2 = d1; d1 = e; ch = hash(o + 5.1); } else d2 = min(d2, e); } stone = mix(vec3(.03), vec3(.2, .19, .178) * (.5 + .9 * ch), mix(.7, smoothstep(.02, .16, d2 - d1), exp(-d / 45.))); }
+      rc = mix(rc, stone, smoothstep(.35, .65, sh.g) * smoothstep(.86, .95, N.z + uCrag * .1));
+      rc = mix(rc, mix(vec3(.022, .024, .017), vec3(.05, .042, .014), step(.5, l2) * smoothstep(.5, .2, w.z)), smoothstep(1.05, .55, w.z + (n2 - .5) * .7) * .88);
+      c = mix(c, rc, rk);
+      vec3 scrub = mix(vec3(.07, .085, .026), vec3(.115, .088, .045), smoothstep(.4, .62, n2)) * (.6 + .7 * g2) * (uWinter > .5 ? vec3(1.1, .85, .7) : vec3(1.)); c = mix(c, scrub, (1. - rk) * (1. - hard) * (1. - smoothstep(14., 38., sd + (n1 - .5) * 10.)) * .85);
+      N = normalize(N + vec3(texture(uNoise, w.xy * .5 + w.z * .3).ba - .5, 0.) * rk * near * .7); }
+    alb = mix(c, alb, uWild * .85 * smoothstep(3., 16., wide));
     // Roads are ploughed and salted, bare from kerb to kerb in all weather; pavements and yards keep some of the snow.
     ploughed = max(road, smoothstep(-px - .2, px + .2, a.r)); noSnow = max(ploughed, paved * (.55 + .3 * smoothstep(.4, .6, g2)));
     gl = max(uWet * hard, uSnow * ploughed * .5) * (.18 + .55 * smoothstep(.42, .62, g2)); alb *= 1. - max(.5 * uWet * hard, .25 * uSnow * ploughed);

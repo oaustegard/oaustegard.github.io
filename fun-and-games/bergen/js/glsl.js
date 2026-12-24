@@ -3,7 +3,7 @@ import * as T from "../vendor/three-lite.js";
 const v3 = (x = 0, y = 0, z = 0) => ({ value: new T.Vector3(x, y, z) }), f = (v = 0) => ({ value: v }), tex = () => ({ value: null });
 export const U = {
   uTime: f(), uNight: f(), uWet: f(), uExp: f(1), uClip: f(-1e4), uCloud: f(.4), uFog: f(4e-5), uSun: v3(0, 0, 1), uSunC: v3(1, 1, 1), uAmbU: v3(), uAmbD: v3(), uHaze: v3(),
-  uSky: tex(), uNoise: tex(), uLamp: tex(), uGB: tex(), uCore: v3(-1500, 1500, 3200), uS0: tex(), uS1: tex(), uS2: tex(), uM0: { value: new T.Matrix4() }, uM1: { value: new T.Matrix4() }, uM2: { value: new T.Matrix4() }, uShadowOn: f(1), uRaw: f(0), uWinter: f(0), uFall: f(0), uSpring: f(0), uAA: f(1), uFlag: f(1), uSnow: f(), uBare: f(0), uPiste: tex(), uMouths: f(0), uMouth: { value: [0, 1, 2, 3].map(() => new T.Vector4()) }, uPisteB: { value: new T.Vector4() }, uFarB: { value: new T.Vector4(-36000, 60000, 68000, 80000) },
+  uSky: tex(), uNoise: tex(), uLamp: tex(), uGB: tex(), uShore: tex(), uShoreOn: f(0), uCrag: f(0), uCore: v3(-1500, 1500, 3200), uS0: tex(), uS1: tex(), uS2: tex(), uM0: { value: new T.Matrix4() }, uM1: { value: new T.Matrix4() }, uM2: { value: new T.Matrix4() }, uShadowOn: f(1), uRaw: f(0), uWinter: f(0), uFall: f(0), uSpring: f(0), uAA: f(1), uFlag: f(1), uSnow: f(), uBare: f(0), uPiste: tex(), uMouths: f(0), uMouth: { value: [0, 1, 2, 3].map(() => new T.Vector4()) }, uPisteB: { value: new T.Vector4() }, uFarB: { value: new T.Vector4(-36000, 60000, 68000, 80000) },
 };
 export const HEAD = /* glsl */`
 precision highp float; precision highp int; precision highp sampler2DShadow;

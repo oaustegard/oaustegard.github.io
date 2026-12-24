@@ -132,8 +132,13 @@ export function rainfall() {
 
 let lakeMat = null;
 // ---- built things ---------------------------------------------------------------------------------------------------
+// A quay of stone and mortar: walls that stand on the sea floor, a coping of cut stone, and iron rings to moor to.
+function quay(b, p) {
+  b.color(0x8d8880, M.stone).prism(p.r, -5, p.z - .22, p.h); const area = p.r.reduce((s, [x, y], i) => { const [u, v] = p.r[(i + 1) % p.r.length]; return s + x * v - u * y; }, 0), cx = p.r.reduce((s, q) => s + q[0], 0) / p.r.length, cy = p.r.reduce((s, q) => s + q[1], 0) / p.r.length; if (Math.abs(area) < 1) return;
+  b.color(0xa29d93, M.stone).prism(p.r.map(([x, y]) => { const L = Math.hypot(x - cx, y - cy) || 1; return [x + (x - cx) / L * .09, y + (y - cy) / L * .09]; }), p.z - .22, p.z, p.h);
+}
 export function structures(S, ground) {
-  const b = new Builder(); for (const p of S.piers) { b.color(p.c ? 0x9b9a94 : 0x8d7f6c).prism(p.r, p.z - (p.c ? 1.1 : .5), p.z, p.h); b.color(0x4a4038); for (let i = 0; i < p.r.length; i++) { const [x, y] = p.r[i], [u, v] = p.r[(i + 1) % p.r.length], L = Math.hypot(u - x, v - y); for (let k = 2; k < L; k += 6) b.tube([x + (u - x) * k / L, y + (v - y) * k / L, -3], [x + (u - x) * k / L, y + (v - y) * k / L, p.z - .4], .16, .16, 5); } }
+  const b = new Builder(); for (const p of S.piers) { if (S.stone && p.z > .8) { quay(b, p); continue; } b.color(p.c ? 0x9b9a94 : 0x8d7f6c).prism(p.r, p.z - (p.c ? 1.1 : .5), p.z, p.h); b.color(0x4a4038); for (let i = 0; i < p.r.length; i++) { const [x, y] = p.r[i], [u, v] = p.r[(i + 1) % p.r.length], L = Math.hypot(u - x, v - y); for (let k = 2; k < L; k += 6) b.tube([x + (u - x) * k / L, y + (v - y) * k / L, -3], [x + (u - x) * k / L, y + (v - y) * k / L, p.z - .4], .16, .16, 5); } }
   for (const g of S.bridges) { const P = g.p, foot = g.k === "foot" || g.w < 4, off = (i, s) => { const a = P[Math.max(0, i - 1)], c = P[Math.min(P.length - 1, i + 1)], L = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1; return [P[i][0] - (c[1] - a[1]) / L * s, P[i][1] + (c[0] - a[0]) / L * s, P[i][2] + (g.c || 0) * s]; }, w = g.w / 2, th = foot ? .35 : 1; let run = 99; const z = (q, h) => [q[0], q[1], q[2] + h];
     // Bridges that lie side by side carry one road: no railing where another deck goes on at the same height.
     const beside = S.bridges.filter((h) => h !== g && h.p.some(([x, y]) => P.some(([u, v]) => Math.hypot(x - u, y - v) < 40))), joined = (x, y, z) => beside.some((h) => { for (let i = 1; i < h.p.length; i++) { const [x0, y0, z0] = h.p[i - 1], [x1, y1] = h.p[i], u = x1 - x0, v = y1 - y0, L = Math.hypot(u, v) || 1, t = ((x - x0) * u + (y - y0) * v) / L; if (t > -.5 && t < L + .5 && Math.abs((x - x0) * v - (y - y0) * u) / L < h.w / 2 + .4 && Math.abs(z0 - z) < 1.2) return true; } return false; });
