@@ -25,6 +25,8 @@ above. The tree types in `flatoy/trees.bin.gz` also come from Copernicus Sentine
 
 The folder `flatoy/past/` has what differs from today in 1931, 1947, 1984 and 1996. Its pictures and scenes are the files of `flatoy/` changed by the sources in the last three rows of the table, so they carry the licences of those sources and of the files in `flatoy/`. Which houses stood in 1996 was checked against the aerial photographs by Fjellanger Widerøe in the table. `flatoy/past/cells.json` has one digit for every house in the squares around Flatøy: 1 if it stood in 1931, 2 if by 1947, 3 if by 1984, 4 if by 1996, and 5 if it is newer.
 
+The boats, ferries, steps and boathouses at Flatøy and the white farmhouse there are drawn by code in `js/ferries.js`, `js/shore.js` and `js/farmhouse.js`. Their sizes and routes come from ship lists, newspapers and photographs, which are listed in [`boats.md`](https://github.com/oaustegard/experiments/blob/main/bergen/results/boats.md). None of those pictures is on the page. The outlines of the quays in `flatoy/scene.json` were traced from Kartverket's topographic map, CC BY 4.0.
+
 The folder `region/` has the rest of the land on the page, as far north as Mongstad, cut into squares of 2 km. A file such as `-7_14.bin.gz` holds one
 square, named by its column and row counted from the centre of Bergen: ground, roofs, trees, lakes, bridges, street lamps and boats. `wide.bin.gz` has the hills beyond them, `homes.bin.gz` the houses
 as seen from far away, `roads.bin.gz` the main roads, and `index.json` the list of squares and the place names.

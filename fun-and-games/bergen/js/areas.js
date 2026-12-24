@@ -5,7 +5,10 @@ import { unpack, bitmap, bytes, free, Ground, Path } from "./data.js";
 import { scene, shadowScene, terrain, buildings, texture, grounds } from "./world.js";
 import { YEARS, dated } from "./past.js";
 import { Trees, sownWoods, structures, parked, lampPosts, moored, carGeo, rng, kerbs, lanes, fine } from "./props.js";
-import { streets } from "./movers.js";
+import { streets, bnrBus } from "./movers.js";
+import { ferries } from "./ferries.js";
+import { shore, BOATHOUSES } from "./shore.js";
+import { farmhouse, FARMHOUSE } from "./farmhouse.js";
 import { bridges } from "./bridges.js";
 import { summit } from "./summit.js";
 export const FLATOY = { id: "flatoy", mid: [-5300, 11960, 2700, 19460], core: [-3300, 13960, -100, 17160], centre: [-1700, 15560], boxes: [[-3300, 13960, -100, 17160], [-4060, 16620, -2540, 17560]] }, TOWN = { core: [-1500, -1700, 1700, 1500] };
@@ -54,7 +57,7 @@ export class Store {
     return this.awake ? Promise.resolve(true) : this.asked ||= (async () => { try { if (this.box) { const { A, as, blob } = this.box; let o = 0; for (let i = 0; i < A.length;) { let k = i, n = 0; while (k < A.length && (k === i || n + as[k][1] < 6e6)) n += as[k++][1]; const b = await blob.slice(o, o += n).arrayBuffer(); for (let q = 0; i < k; i++) { const [K, m] = as[i]; A[i].array = new K(b.slice(q, q += m)); } } this.box = null; } for (const [t, url, width] of this.pics) { const b = await bitmap(url, null, width); t.dispose(); t.image = b; t.needsUpdate = true; } this.awake = true; } finally { this.asked = null; } return true; })();
   }
 }
-const SIZE = { "buildings.bin.gz": 1017, "terrain.bin.gz": 2392, "height.bin.gz": 1753, "trees.bin.gz": 390, "scene.json": 258, "hill.webp": 105, "groundA.webp": 287, "groundB.webp": 296, "mid.jpg": 214 };
+const SIZE = { "buildings.bin.gz": 1017, "terrain.bin.gz": 2392, "height.bin.gz": 1753, "trees.bin.gz": 390, "scene.json": 268, "hill.webp": 105, "groundA.webp": 287, "groundB.webp": 296, "mid.jpg": 214 };
 const SPANS = 3;     // which of the parts below holds the bridges
 // Fetch and build. `far` is the satellite picture that every area shares; `year` asks for the area as it was then (past.js).
 export async function flatoy({ far, small, progress, log, rides, year = 0 }) {
@@ -64,15 +67,15 @@ export async function flatoy({ far, small, progress, log, rides, year = 0 }) {
   log("flatoy downloaded", { ms: Math.round(performance.now() - t0), mb: +(got / 1e6).toFixed(1) }); const parts = []; let p = .8, slow = 0;
   const uni = { uCore: { value: new T.Vector3(S.core[0], S.core[3], S.core[2] - S.core[0]) }, uGB: { value: tB }, uLamp: { value: null }, uGravel: { value: +old } }, then = era && dated({ B, G, H, tr, S }, P), step = async (name, f) => { progress(p += .025); await new Promise((r) => setTimeout(r, 0)); const t = performance.now(), q = gather(f); q.show(false); parts.push(q); slow = Math.max(slow, performance.now() - t); log("flatoy " + name, { ms: Math.round(performance.now() - t) }); return q.out; };
   const ground = await step("ground", () => { const g = new Ground(H, S, FLATOY.centre); then?.after(g); return g; }), n0 = grounds.length, tiles = await step("terrain", () => { terrain(G, { ga: tA, mid: tM, far, hill: tH }, [], [], S.pic || S.mid, uni, S.hill.box); return grounds.splice(n0); });
-  await step("buildings", () => { ground.tall = buildings(B, [], [], [], [], FLATOY.centre, uni); if (then?.more) buildings(then.more, [], [], [], [], FLATOY.centre, uni).forEach((z, i) => { if (z > ground.tall[i]) ground.tall[i] = z; }); }); const spans = await step("bridges", () => bridges(S.spans, ground));
+  await step("buildings", () => { ground.tall = buildings(B, [], [], [...FARMHOUSE, ...!year || year > 1990 ? BOATHOUSES : []], [], FLATOY.centre, uni); if (then?.more) buildings(then.more, [], [], [], [], FLATOY.centre, uni).forEach((z, i) => { if (z > ground.tall[i]) ground.tall[i] = z; }); }); const spans = await step("bridges", () => bridges(S.spans, ground));
   // street lamps stay off the bridges, which have their own
   const over = (q) => spans.some((b) => { const n = b.near ||= new Path(b.l.p); return n.near(q[0], q[1]).d < 16; }), split = (P) => { const out = [[]]; for (const q of P) if (over(q)) { if (out.at(-1).length) out.push([]); } else out.at(-1).push(q); return out.filter((r) => r.length > 1); };
   const trees = await step("trees", () => new Trees(tr, S, sownWoods(tr.woods, S.mid, [S.core, S.hill.box], ground, 14000, FLATOY.centre), [], FLATOY.boxes));
   const lamp = await step("lamps", () => { structures(S, ground); parked(S); return lampPosts({ ...S, roads: old ? [] : S.roads.flatMap((r) => split(r.p).map((p) => ({ ...r, p }))), walk: S.walk.flatMap(split) }, ground, ((k, l) => (x, y) => Math.max(k(x, y), l(x, y)))(kerbs(ga, S.core), lanes(rides, S.core)), spans.flatMap((b) => b.lamps)); });
-  const top = await step("summit", () => summit(S.hill, ground)), boats = await step("boats", () => moored(S, ground)), rr = rng(77), cars = await step("traffic", () => S.traffic === 0 ? { slots: [], update() {} } : streets(S.roads.map((r) => ({ ...r, path: new Path(r.p), lead: Math.hypot(r.p[0][0] + 1636, r.p[0][1] - 13888) < 60 })).filter((r) => r.path.L > 90), carGeo(), rr, { pace: [18, 11], gap: [105, 150], max: S.traffic ?? 170, side: 1.85, bus: .09 }));
+  const top = await step("summit", () => summit(S.hill, ground)), boats = await step("boats", () => { const m = moored(S, ground), f = ferries(year); shore(year, ground); farmhouse(year, ground); return { f, update(t) { m.update(t); f?.update(t); } }; }), rr = rng(77), cars = await step("traffic", () => S.traffic === 0 ? { slots: [], update() {} } : streets(S.roads.map((r) => ({ ...r, path: new Path(r.p), lead: Math.hypot(r.p[0][0] + 1636, r.p[0][1] - 13888) < 60 })).filter((r) => r.path.L > 90), carGeo(), rr, { pace: [18, 11], gap: [105, 150], max: S.traffic ?? 170, side: 1.85, bus: .09, ...(year ? { bus: year === 1984 ? .22 : .12, coach: bnrBus(11.6, year > 1990) } : {}) }));
   P = B = G = H = tr = ga = img = null; const own = uni; uni.uLamp.value = lamp; log("flatoy ready", { ms: Math.round(performance.now() - t0), slow: Math.round(slow), trees: trees.n, spans: spans.map((b) => Math.round(b.end)) });
   const bus = cars.slots.find((q) => q.bus && q.r.lead && !q.back);
-  const store = new Store(parts, [tA, tB, tM, tH].map((t, i) => [t, ...pics[i]]), [lamp]); parts[SPANS].show(true); return { year, tiles, pic: pics[0][0], store, ground, trees, own, S, cars, spans, bus, top, board(t) { bus.s = 30 - t * 18; }, 
+  const store = new Store(parts, [tA, tB, tM, tH].map((t, i) => [t, ...pics[i]]), [lamp]); parts[SPANS].show(true); return { year, tiles, pic: pics[0][0], store, ground, trees, own, S, cars, spans, bus, top, ferries: boats.f, board(t) { bus.s = 30 - t * 18; }, 
     // The bridges stand on their own from afar; the rest appears together with the cells around it.
     show(v, spans) { if (!store.awake) v = spans = false; parts.forEach((q, i) => q.show(i === SPANS ? spans : v)); }, update(t) { cars.update(t); boats.update(t); top.update(t); },
     // Let go of everything for good. The tree shapes belong to all areas and stay.

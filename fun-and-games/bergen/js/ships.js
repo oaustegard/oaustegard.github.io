@@ -2,10 +2,13 @@
 import { Builder, M, lines, lineMat } from "./build.js";
 const lerp = (a, b, t) => a + (b - a) * t, sm = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
 // Hull from three curves along its length: half-breadth at deck, keel fullness, deck height.
-function hull(b, L, B, { deck, half, full, rake = 0, stern = 0, bands, n = 40, sheer = 0 }) {
+// The Norwegian flag, flying towards -x from a pole at x, y; z is its lower edge.
+export function flag(b, x, y, z, w, hh) { b.push(x, y, z); const c = (hex) => b.color(hex, M.flag), q = (x0, x1, z0, z1, dy = 0) => { for (let i = 0; i < 6; i++) b.quad([-lerp(x0, x1, i / 6) * w, dy, z0 * hh], [-lerp(x0, x1, (i + 1) / 6) * w, dy, z0 * hh], [-lerp(x0, x1, (i + 1) / 6) * w, dy, z1 * hh], [-lerp(x0, x1, i / 6) * w, dy, z1 * hh]); }; c(0xba0c2f); q(0, 1, 0, 1); for (const e of [.012, -.012]) { c(0xf6f6f6); q(.27, .545, 0, 1, e); q(0, 1, .375, .625, e); c(0x00205b); q(.34, .475, 0, 1, e * 2); q(0, 1, .44, .56, e * 2); } b.pop(); }
+export function hull(b, L, B, { deck, half, full, rake = 0, stern = 0, bands, n = 40, sheer = 0 }) {
   const X = (t, z, D) => lerp(-L / 2, L / 2, t) + rake * sm(.75, 1, t) * (z / D) - stern * sm(.12, 0, t) * (z / D);
   for (const [z0, z1, hex, k] of bands) { const zs = [0, .25, .5, .75, 1]; for (const s of [1, -1]) { const S = []; for (let i = 0; i <= n; i++) { const t = i / n, D = deck(t), y0 = z0 === null ? D : z0 < 0 ? D + z0 * 0 + z0 : z0, y1 = z1 === null ? D : z1; S.push(zs.map((q) => { const z = lerp(Math.min(y0, D), Math.min(y1, D), q), u = Math.max(0, z / D), h = half(t) * B / 2 * lerp(full(t), 1, u ** .7); return [X(t, z, D), s * h, z]; })); } b.color(hex, k ?? M.gloss); b.loft(s > 0 ? S : S.map((r) => [...r].reverse())); } }
-  return { X, edge: (t, inset = 0) => { const D = deck(t); return [X(t, D, D), Math.max(0, half(t) * B / 2 - inset), D]; } };
+  return { X, edge: (t, inset = 0) => { const D = deck(t); return [X(t, D, D), Math.max(0, half(t) * B / 2 - inset), D]; },
+    at: (t, z, inset = 0) => { const D = deck(t); return [X(t, z, D), Math.max(0, half(t) * B / 2 * lerp(full(t), 1, Math.max(0, z / D) ** .7) - inset), z]; } };      // a point on the inside of the hull at height z
 }
 export function lehmkuhl() {
   const b = new Builder(), L = 78, B = 12.6, half = (t) => Math.min(1, sm(0, .2, t) * .45 + .55 * Math.min(1, sm(-.12, .12, t))) * Math.pow(Math.max(0, 1 - sm(.62, 1.02, t) ** 1.5), .8), deck = (t) => 5 + 1.7 * (t - .45) ** 2 * 4 * (t > .45 ? 1 : .45), full = (t) => lerp(.05, .93, sm(0, .28, t)) * lerp(1, .12, sm(.68, 1, t));
@@ -31,7 +34,7 @@ export function lehmkuhl() {
   for (const [q, r] of [[0, .98], [6, .85], [15, .62], [24, .45]]) seg.push([[f[0] - .02 * q, 0, f[2] - q], [lerp(bow[0], tip[0], r), 0, lerp(bow[2], tip[2], r)]]); for (const [a, c] of [[f, m], [m, z]]) for (const q of [0, 9, 18, 30]) seg.push([[c[0], 0, c[2] - q - 1], [a[0], 0, Math.max(9, a[2] - q - 13)]]); seg.push([[z[0], 0, z[2] - 1], [-L / 2 - 2, 0, 8]], [tip, [bow[0] - .6, 0, 1.3]]);
   for (const s of [1, -1]) seg.push([tip, [bow[0] - 7, s * 4.4, bow[2] - 1]]);
   // ensign and a pennant
-  const fl = (x, y, z, w, hh) => { b.push(x, y, z); const c = (hex) => b.color(hex, M.flag), q = (x0, x1, z0, z1, dy = 0) => { for (let i = 0; i < 6; i++) b.quad([-lerp(x0, x1, i / 6) * w, dy, z0 * hh], [-lerp(x0, x1, (i + 1) / 6) * w, dy, z0 * hh], [-lerp(x0, x1, (i + 1) / 6) * w, dy, z1 * hh], [-lerp(x0, x1, i / 6) * w, dy, z1 * hh]); }; c(0xba0c2f); q(0, 1, 0, 1); for (const e of [.012, -.012]) { c(0xf6f6f6); q(.27, .545, 0, 1, e); q(0, 1, .375, .625, e); c(0x00205b); q(.34, .475, 0, 1, e * 2); q(0, 1, .44, .56, e * 2); } b.pop(); };
+  const fl = (...q) => flag(b, ...q);
   b.color(0xf2f1ec).tube([-L / 2 - 1.2, 0, 5], [-L / 2 - 4.4, 0, 11.6], .09, .06, 6); fl(-L / 2 - 4.2, 0, 8.2, 4.4, 3.1);
   return { b, lines: [lines(seg, lineMat([.05, .045, .04], .62, 150)), lines(rat, lineMat([.05, .045, .04], .4, 60))] };
 }
