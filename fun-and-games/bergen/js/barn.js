@@ -1,4 +1,4 @@
-// The barn at Østergården on Flatøy, missing from today's map: place and size from SEFRAK, the national register of old buildings, the front from an aerial photograph of 21 June 1996 (Fjellanger Widerøe),
+// The barn at Østergården on Flatøy, torn down a couple of years ago by local account: place and size from SEFRAK, the national register of old buildings, the front from an aerial photograph of 21 June 1996 (Fjellanger Widerøe),
 // the back, the wing and the end with the loft doors from recent photographs from the ground. One roof covers the whole of it: the loft runs on across the road and stands on the wall at the far side, level with the yard up there.
 import { Builder, M } from "./build.js";
 import { prop } from "./props.js";
@@ -19,9 +19,9 @@ export function barn(year) {
   const m = -L - BAY / 2; b.color(0x6a5a48).box(m, 0, 4.24, BAY, 2 * W, .2); for (const x of [-L - .5, m - .1, -L - 2.4]) b.color(0x57483a).box(x, 0, 4.04, .2, 2 * W, .2); for (const y of [W - .1, -W + .1]) b.color(0x57483a).box(m, y, 4.04, BAY, .2, .22).color(RED).box(m, y, 4.26, BAY, .16, EAVE - 4.26);
   const g = e0 + .12, t = (x, k) => (k > 0 ? b.tri([x, W, EAVE], [x, -W, EAVE], [x, 0, RIDGE]) : b.tri([x, -W, EAVE], [x, W, EAVE], [x, 0, RIDGE])); b.color(RED).box(g + .06, 0, 4.02, .16, 2 * W, EAVE - 4.02); t(g - .02, 1); t(g + .14, -1); b.color(0x8a2b29); for (let y = -W + .2; y < W; y += .2) b.box(g - .035, y, YARD - .1, .03, .025, EAVE + (RIDGE - EAVE) * (1 - Math.abs(y) / W) - YARD);
   const tin = year > 1980; b.color(DARK).box(g - .05, 0, YARD, .06, 2.9, 2.75); for (const k of [1, -1]) { b.color(tin ? TIN : 0x5f4a38).box(g - .09, k * .7, YARD + .06, .06, 1.34, 2.6); for (let i = -3; i < 4; i++) b.color(tin ? 0x7d8282 : 0x4c3a2c).box(g - .125, k * .7 + i * .19, YARD + .06, .02, .03, 2.6); }
-  // the back: a small window by the road, and a wing under a sheet of iron from the ridge down, which is drawn from 1984 on because its age is not known
+  // the back: a small window by the road, and a wing under a sheet of iron from the ridge down, there all along by local account
   b.push(0, W, 0).color(WHITE).box(-5.9, .05, 3.3, .8, .06, .95).color(0x232a30, M.glass).box(-5.9, .09, 3.37, .62, .03, .8).pop();
-  if (tin) {
+  {
     const a = -3.55, c = .9, o = 6.2, zr = RIDGE + .2, ze = 7.3, f = (y) => zr + (ze - zr) * y / o; b.color(WALL, M.plaster).box((a + c) / 2, (W + o) / 2 - .1, -1.6, c - a, o - W, 3.7).color(RED).box((a + c) / 2, (W + o) / 2 - .1, 2.1, c - a, o - W, f(o) - 2.2);
     for (const x of [a, c]) for (const k of [1, -1]) { const q = [[x, .6, f(.6) - .12], [x, o - .1, f(o) - .12], [x, o - .1, f(o) - .3], [x, W - .3, 4.4]]; b.color(RED).quad(...(k > 0 ? q : q.reverse())); }
     b.color(0xb0a49c); for (let y = W + .2; y < o - .1; y += .36) for (const x of [a - .01, c + .01]) b.box(x, y, 2.1, .03, .06, f(y) - 2.3); b.color(0x9a9d9b); b.quad([a - .2, 0, f(0)], [c + .2, 0, f(0)], [c + .2, o + .25, f(o + .25)], [a - .2, o + .25, f(o + .25)]).quad([a - .2, o + .25, f(o + .25) - .06], [c + .2, o + .25, f(o + .25) - .06], [c + .2, 0, f(0) - .06], [a - .2, 0, f(0) - .06]);
