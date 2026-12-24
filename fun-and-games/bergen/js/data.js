@@ -87,8 +87,10 @@ export class Ground {
   // Where a walker standing at height z would put a foot at (x, y); null when a wall or the sea is in the way.
   step(x, y, z) {
     const i = this.idx(x, y), d = i >= 0 ? this.deck.get(i) : undefined; if (d !== undefined && Math.abs(d - z) < 1.6) return d;
-    if (!this.isLand(x, y)) return null; if (this.bit(this.solid, x, y)) return null; return this.shore(x, y);
+    if (!this.isLand(x, y)) return null; if (this.bit(this.solid, x, y) || this.lake(x, y)) return null; return this.shore(x, y);
   }
+  // The skating pond, unless it is frozen.
+  lake(x, y) { const p = this.pond; return p && !p.frozen && p.has(x, y) ? p : null; }
 }
 export function inside(ring, x, y) { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if (yi > y !== yj > y && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; }
 

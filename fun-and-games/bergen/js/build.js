@@ -24,11 +24,14 @@ export class Builder {
   prism(ring, z0, z1, holes = [], side = true) { const V = ring.map((q) => new T.Vector2(q[0], q[1])), Hh = holes.map((h) => h.map((q) => new T.Vector2(q[0], q[1]))); if (T.ShapeUtils.isClockWise(V)) V.reverse(); for (const h of Hh) if (!T.ShapeUtils.isClockWise(h)) h.reverse(); const f = T.ShapeUtils.triangulateShape(V, Hh), all = [...V, ...Hh.flat()], s = this.p.length / 3; for (const q of all) this.v(q.x, q.y, z1, 0, 0, 1); for (const t of f) this.i.push(s + t[0], s + t[1], s + t[2]); if (side) for (const r of [V, ...Hh]) for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; this.quad([a.x, a.y, z0], [b.x, b.y, z0], [b.x, b.y, z1], [a.x, a.y, z1]); } return this; }
   geo() { const g = new T.BufferGeometry(); g.setAttribute("position", new T.Float32BufferAttribute(this.p, 3)); g.setAttribute("nrm", new T.BufferAttribute(new Int8Array(this.n.length / 3 * 4).map((_, i) => i % 4 < 3 ? Math.round(this.n[(i >> 2) * 3 + i % 4] * 127) : 0), 4, true)); g.setAttribute("col", new T.BufferAttribute(new Uint8Array(this.c), 4)); g.setIndex(this.i); g.computeBoundingSphere(); return g; }
 }
-const VS = (inst, free) => /* glsl */`
+// Bodies that move are tied to bones: `bone` and `share` say which and how much, uClips holds the bones for each frame of each movement, and `clip` is the movement of one person: first frame, number of frames, rounds a second, where in the round.
+const RIG = /* glsl */`in vec4 bone, share, clip; uniform highp sampler2D uClips;
+mat4 rigged(){ float t = fract(uTime * clip.z + clip.w) * clip.y; int a = int(clip.x + floor(t)), b = int(clip.x + mod(floor(t) + 1., clip.y)); mat4 m = mat4(0.); for (int i = 0; i < 4; i++) { int c = int(bone[i] + .5) * 3; vec4 r[3]; for (int k = 0; k < 3; k++) r[k] = mix(texelFetch(uClips, ivec2(c + k, a), 0), texelFetch(uClips, ivec2(c + k, b), 0), fract(t)); m += share[i] * mat4(r[0].x, r[1].x, r[2].x, 0., r[0].y, r[1].y, r[2].y, 0., r[0].z, r[1].z, r[2].z, 0., r[0].w, r[1].w, r[2].w, 1.); } return m; }`;
+const VS = (inst, free, skin) => /* glsl */`
 #define ID ${inst ? "tint.w" : "uTint.w"}
-in vec3 position; in vec3 nrm; in vec4 col; ${inst ? "in mat4 instanceMatrix; in vec4 tint;" : ""} uniform vec4 uTint; uniform float uWave;
+in vec3 position; in vec3 nrm; in vec4 col; ${inst ? "in mat4 instanceMatrix; in vec4 tint;" : ""} uniform vec4 uTint; uniform float uWave; ${skin ? RIG : ""}
 out vec3 vR, vN, vC; out vec3 vL; flat out float vK; flat out float vId;
-void main(){ vec3 p = position; float k = floor(col.w + .5); vec3 nn = nrm;
+void main(){ vec3 p = position; float k = floor(col.w + .5); vec3 nn = nrm; ${skin ? "mat4 rg = rigged(); p = (rg * vec4(p, 1.)).xyz; nn = mat3(rg) * nn;" : ""}
   if (k == 9.) { if (uFlag < .5) p = vec3(0); float s = uTime * 5. + p.x * 1.3; p.y += sin(s) * .13 * clamp(-p.x * .0 + 1., 0., 1.); nn = normalize(nn + vec3(cos(s) * .35, 0, 0)); }
   if (k == 10. || k == 11.) { float s = sin(uTime * 6.5 + ID * 40.) * (k == 10. ? .32 : -.32); float dz = p.z - .88; p.x += -dz * sin(s) * step(p.z, .88); }
   if (k == 12. && (uWet < .5 || fract(ID * 7.3) > .7)) p = vec3(0);
@@ -67,11 +70,12 @@ void main(){ vec3 w = vR + cameraPosition; clipLow(w.z); vec3 N = normalize(vN),
   else if (k == 14.) { em = vC * vec3(1., .82, .58) * (.5 + .7 * smoothstep(.45, .9, fract(vL.x / 12.))) * mix(.25, 1., 1. - uNight); a *= .1; } else if (k == 5. || k == 6.) gl = .6; else if (k == 7.) em = vec3(1., .03, .01) * (.05 + .9 * uNight); else if (k == 8.) em = vec3(1., .93, .8) * (.35 + 2.6 * uNight); 
   if (vId > 98.5 || k == 30.) noSnow = 1.; vec3 c = lit(a, N, w, V, .82 + .18 * N.z, gl, 1.) + em; outC = finish(c, vR); }`;
 // Lamps, benches and the like are left out where a ski run crosses them.
-const DV = (inst, free) => /* glsl */`in vec3 position; ${inst ? "in mat4 instanceMatrix;" : ""} void main(){ mat4 mm = modelMatrix${inst ? " * instanceMatrix" : ""}; vec4 w = mm * vec4(position, 1.);${inst && !free ? " if (piste(mm[3].xy).y > .9) w = mm[3];" : ""} gl_Position = project(w.xyz - cameraPosition); }`;
+const DV = (inst, free, skin) => /* glsl */`in vec3 position; ${skin ? RIG : ""} ${inst ? "in mat4 instanceMatrix;" : ""} void main(){ mat4 mm = modelMatrix${inst ? " * instanceMatrix" : ""}; vec4 w = mm * ${skin ? "rigged() * " : ""}vec4(position, 1.);${inst && !free ? " if (piste(mm[3].xy).y > .9) w = mm[3];" : ""} gl_Position = project(w.xyz - cameraPosition); }`;
 export const propMat = (tint = [1, 1, 1], id = 0) => mat(VS(false), FS, { uTint: { value: new T.Vector4(...tint, id) } }, { side: T.DoubleSide });
 export const instMat = mat(VS(true), FS, { uTint: { value: new T.Vector4(1, 1, 1, 0) } }, { side: T.DoubleSide }), propDepth = depthMat(DV(false)), instDepth = depthMat(DV(true));
 // The same for what belongs on the run or the race course itself.
 export const freeMat = mat(VS(true, true), FS, { uTint: { value: new T.Vector4(1, 1, 1, 0) } }, { side: T.DoubleSide }), freeDepth = depthMat(DV(true, true));
+export const bodyMat = (clips) => { const u = { uTint: { value: new T.Vector4(1, 1, 1, 0) }, uClips: { value: clips } }; return { m: mat(VS(true, false, true), FS, u, { side: T.DoubleSide }), d: depthMat(DV(true, false, true), u) }; };
 // Thin rigging and cables: one-pixel lines whose opacity falls with distance.
 export const lineMat = (rgb = [.03, .028, .025], alpha = .9, reach = 260) => mat(/* glsl */`in vec3 position; out vec3 vR; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vR = w.xyz - cameraPosition; gl_Position = project(vR); }`, /* glsl */`in vec3 vR; uniform vec3 uRgb; uniform vec2 uA; void main(){ clipLow(vR.z + cameraPosition.z); vec4 c = finish(uRgb * (uAmbU + uSunC * .5), vR); outC = vec4(c.rgb, uA.x * clamp(uA.y / length(vR), .08, 1.)); }`, { uRgb: { value: new T.Vector3(...rgb) }, uA: { value: new T.Vector2(alpha, reach) } }, { transparent: true, depthWrite: false });
 export function lines(segs, m) { const g = new T.BufferGeometry(); g.setAttribute("position", new T.Float32BufferAttribute(segs.flat(2), 3)); const l = new T.LineSegments(g, m); l.renderOrder = 6; return l; }

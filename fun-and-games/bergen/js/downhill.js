@@ -8,6 +8,7 @@ import { prop, instanced, place, dodge } from "./props.js";
 import { sign, signMesh } from "./movers.js";
 import { V3, Skier, Rider } from "./figures.js";
 import { Cyclist, Copter, FRAMES } from "./bike.js";
+import { embody } from "./body.js";
 import { Open, Way, Under, Streets } from "./wild.js";
 import { Course, RACES } from "./race.js";
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), mix = (a, b, k) => a + (b - a) * k, sm = (a, b, x) => { x = clamp((x - a) / (b - a)); return x * x * (3 - 2 * x); }, wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), ease = (k, dt) => 1 - Math.exp(-k * dt), HALF = Math.PI / 2;
@@ -120,9 +121,11 @@ class Trail {
 const BIKES = { mtb: { spin: 9.5, power: 4.2, roll: [.014, .04], air: [.0042, .0076], grip: [8, 7], brake: [8, 5.5], hard: 10.5 }, road: { spin: 15, power: 4.8, roll: [.006, .1], air: [.003, .009], grip: [8.6, 3.6], brake: [7.5, 3], hard: 6 } };
 const G = 9.81, STEP = 1 / 120, calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const kmh = (v) => Math.round(v * 3.6);
+const LOOK = { road: {}, mtb: { top: 0xd98b26, trim: 0x39424a, legs: 0x39424a, sock: 0x39424a, shoe: 0x2b2e32, stripe: [.34, 0] }, ski: { top: 0x22324f, trim: 0x22324f, band: 0xece3cf, legs: 0x3b4046, glove: 0x3a2a20, shoe: 0x17191c, sock: 0x17191c, stripe: [.36, .04] }, board: { top: 0xd9552a, trim: 0x24303a, legs: 0x2c3a49, glove: 0x16181b, shoe: 0x17191c, sock: 0x17191c, stripe: [.3, 0] } };
 export class Downhill {
   constructor({ runs, ground, region, nav, state, say, woods, log, atlas, small }) { Object.assign(this, { small, runs: [...runs, ...RACES], ground, region, nav, state, say, woods, log, open: new Open(), under: new Under(atlas), streets: new Streets(atlas), riders: {}, bike: null, made: new Map(), run: null, q: { x: 0, y: 0, z: 0, a: 0, p: 0 }, wood: { x: 1e9, y: 1e9, list: [] }, tile: null }); }
-  drawn(x, y) { let z = this.tile && within(this.tile, x, y); if (z !== null && z !== undefined && this.tile) return z; for (const t of grounds) if (x >= t.box[0] && x <= t.box[2] && y >= t.box[1] && y <= t.box[3] && (z = within(t, x, y)) !== null) { this.tile = t; return z; } const c = this.region.cell(x, y); if (c?.shown) { const t = c.tile ||= { p: c.D.g.p, ix: c.D.g.ix, s: 1 / 32, x: c.x0 + 1000, y: c.y0 + 1000, z: 480 }; z = within(t, x, y); if (z !== null) { t.m = c.mat; this.tile = t; return z; } } this.tile = null; return this.ground.at(x, y); }
+  drawn(x, y) { return Math.max(this.below(x, y), this.ground.ice?.(x, y) ?? -1e9); }
+  below(x, y) { let z = this.tile && within(this.tile, x, y); if (z !== null && z !== undefined && this.tile) return z; for (const t of grounds) if (x >= t.box[0] && x <= t.box[2] && y >= t.box[1] && y <= t.box[3] && (z = within(t, x, y)) !== null) { this.tile = t; return z; } const c = this.region.cell(x, y); if (c?.shown) { const t = c.tile ||= { p: c.D.g.p, ix: c.D.g.ix, s: 1 / 32, x: c.x0 + 1000, y: c.y0 + 1000, z: 480 }; z = within(t, x, y); if (z !== null) { t.m = c.mat; this.tile = t; return z; } } this.tile = null; return this.ground.at(x, y); }
   // On the land as it is, a bridge or a pier at the height of the feet counts as ground, and the height is the mean of two points a metre apart, as under skis or wheels.
   bare(x, y) { return this.run.piste.bare?.(x, y, this.z) ?? this.ground.over(x, y, this.z) ?? this.ground.low.behind(x, y, this.z, this.ground) ?? this.drawn(x, y); }
   // The grid that says where land is has squares of two metres, so along a sea wall it counts a strip of water as land. There the ground as drawn is below the sea.
@@ -147,7 +150,7 @@ export class Downhill {
   // Skis or a snowboard on groomed snow and in winter, otherwise a bike. Only a ride that began on a road can be on the road bike.
   kind() { const s = this.state; if (this.run.piste.course) return "road"; return this.run.piste.wild && !s.cold.value ? this.run.road ? s.bike.value : "mtb" : s.gear.value; }
   // Put on what the visitor chose; a change while under way takes effect at once.
-  wear() { if (!this.run) return; const k = this.kind(); this.run.road = k === "road"; this.bike = BIKES[k] || null; this.board = k === "board"; this.rider = this.riders[k] ||= k === "ski" ? new Skier() : k === "board" ? new Rider() : new Cyclist(k); for (const q in this.riders) this.riders[q].show(q === k); for (const t of this.trails) t.m.visible = !this.bike; this.cut = true; }
+  wear() { if (!this.run) return; const k = this.kind(); this.run.road = k === "road"; this.bike = BIKES[k] || null; this.board = k === "board"; this.rider = this.riders[k] ||= embody(k === "ski" ? new Skier() : k === "board" ? new Rider() : new Cyclist(k), k, LOOK[k], { base: "data/bodies/" }); for (const q in this.riders) this.riders[q].show(q === k); for (const t of this.trails) t.m.visible = !this.bike; this.cut = true; }
   stop() { if (!this.run) return; this.run.piste.show(false); for (const k in this.riders) this.riders[k].show(false); for (const m of [this.spray, ...this.trails]) m.m.visible = false; this.copter?.show(false); dodge.want = false; this.flown = false; this.run = null; this.state.run.value = null; }
   reset() { const P = this.run.piste; Object.assign(this, { t: 0, top: 0, falls: 0, best: 0, tricks: 0, done: null, wait: 0, hud: 0, looked: -1e9, still: 0, far: 0, soaked: false }); for (const t of this.trails) t.clear(); this.spray.clear(); this.go = false; this.stand(P.from ?? 6); this.dry = [[this.x, this.y, this.z]]; this.good = [this.x, this.y]; this.low = this.z; const a = this.h; this.cam = { a, z: -1e4, up: 0, spin: 0 }; this.nav.yaw = this.nav.pitch = 0; this.seen = [0, 0]; this.rider.pose.crouch = .25; P.find(this.x, this.y); P.reset?.(this); this.tell(true); }
   // Back onto the run beside the rider, or to its top for someone already on it.

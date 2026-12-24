@@ -15,8 +15,18 @@ export function shed(t) { t.onUpdate = () => { const i = t.image; if (i?.close) 
 // ---- ground ---------------------------------------------------------------------------------------------------------
 const GVS = /* glsl */`in vec3 position; in vec2 nrm; out vec3 vR; out vec3 vN; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vR = w.xyz - cameraPosition; vN = vec3(nrm, sqrt(max(1. - dot(nrm, nrm), .02))); gl_Position = project(vR); }`;
 const GFS = /* glsl */`
-in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uWild, uGravel; uniform vec4 uPort[6], uMidB, uHole, uHill, uFarB; uniform float uPortW[6], uMouths; uniform vec4 uMouth[4]; uniform sampler2D uGP, uShore; uniform float uShoreOn, uCrag;
+in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uWild, uGravel; uniform vec4 uPort[6], uMidB, uHole, uHill, uFarB; uniform float uPortW[6], uMouths; uniform vec4 uMouth[4]; uniform sampler2D uGP, uShore, uRelief, uRough; uniform float uShoreOn, uCrag, uRoughOn;
 vec3 img(sampler2D t, vec2 u){ vec3 c = texture(t, u).rgb; return c * c * .25; }
+// Ground that nobody mows: patches of grass, moss, heather and last year's straw, a few metres across, with bare peat between them. Under trees there are bilberry, moss and dead leaves.
+vec3 heath(vec2 p, float under, float wet, float near){
+  vec2 q = mat2(.8, .6, -.6, .8) * p; float a = texture(uNoise, p * .083 + texture(uNoise, q * .021).ba * .3).r, b = texture(uNoise, q * .23).r, c = texture(uNoise, p * .61).g, f = mix(.5, texture(uNoise, q * 1.9).g, near), g = texture(uNoise, p * .013).r;
+  float dry = uWinter > .5 ? .86 : uFall > .5 ? .72 : uSpring > .5 ? .58 : .34, v = a * .5 + b * .3 + c * .2 + (g - .5) * .4;
+  vec3 straw = mix(vec3(.155, .118, .056), vec3(.225, .185, .105), c), green = mix(vec3(.052, .078, .018), vec3(.098, .118, .032), b), moss = vec3(.078, .092, .02), ling = mix(vec3(.052, .036, .026), vec3(.085, .055, .046), c), peat = vec3(.032, .025, .018);
+  if (uFall > .5) { green = mix(green, vec3(.115, .098, .03), .5); ling = mix(ling, vec3(.12, .05, .022), .35); } if (uWinter > .5) green *= vec3(.85, .72, .7);
+  vec3 o = mix(green, straw, smoothstep(dry + .1, dry - .1, v)); o = mix(o, ling, .7 * smoothstep(.50, .64, b * .55 + a * .45 + (g - .5) * .3) * (1. - under * .6)); o = mix(o, moss, smoothstep(.56, .64, texture(uNoise, q * .117 + .4).r));
+  vec3 floor1 = mix(uFall > .5 ? vec3(.135, .065, .022) : vec3(.075, .052, .03), mix(moss, green, b), smoothstep(.42, .58, a * .6 + c * .4)); o = mix(o, floor1, under * .8);
+  o = mix(o, peat, smoothstep(.62, .72, texture(uNoise, p * .171 + .7).r) * (.2 + .5 * wet)); return o * (.55 + .5 * f + .42 * c);
+}
 void main(){
   vec3 w = vR + cameraPosition; clipLow(w.z); if (uPisteB.z > 0. && piste(w.xy).x > .5) discard; vec3 N = normalize(vN), V = -normalize(vR); float d = length(vR), ao = 1., gl = 0.; if (uCrag > .5) { N = normalize(cross(dFdx(vR), dFdy(vR))); if (N.z < 0.) N = -N; }
   if (uLevel > 1.5 && all(greaterThan(w.xy, uHole.xy)) && all(lessThan(w.xy, uHole.zw))) discard;
@@ -62,7 +72,19 @@ void main(){
     vec3 asph = vec3(.062, .063, .067) * (.8 + .4 * g2 + .5 * (g1 - .5) * near); if (uGravel > .5) asph = mix(vec3(.2, .175, .135), vec3(.15, .15, .06), smoothstep(.45, .6, g2) * .5) * (.7 + .5 * g1);     // before there was asphalt
     c = mix(c, grass, green); c = mix(c, litter, forest * (1. - paved) * (1. - road)); c = mix(c, pave, paved); c = mix(c, asph, road);
     c = mix(c, cob, sett * max(road, paved)); float kerb = (1. - smoothstep(.1, .22 + px, abs(a.r + .12))) * (1. - green) * (1. - uGravel) * exp(-d / 160.); c = mix(c, vec3(.3, .295, .285), kerb * .75);
-    float hard = max(road, paved); c = mix(c, vec3(.16, .155, .145) * (.5 + g2 + .4 * g1), rock * (1. - hard));
+    float hard = max(road, paved);
+    // Flatøy: slopes, rock and undergrowth as in the laser survey, wherever nobody has built or mown
+    if (uRoughOn > .5) {
+      vec3 rq = texture(uRough, cu).rgb, rl = texture(uRelief, cu).rgb; vec2 sl = (rl.xy * 255. - 128.) / 100.; sl *= abs(sl); float keep = smoothstep(.3, .7, rq.b) * (1. - hard), wl = rq.r * (1. - hard);
+      if (uCrag < .5) N = normalize(mix(N, normalize(vec3(-sl, 1.)), keep)); float steep = smoothstep(.86, .6, N.z), under = max(forest, smoothstep(.45, .8, rq.g) * .5); rock = smoothstep(.80, .62, N.z);
+      float dens = smoothstep(.12, .55, rq.g + (texture(uNoise, w.xy * .29).r - .5) * .5); vec3 hv = heath(w.xy, under, smoothstep(.995, .97, N.z), near); hv = mix(hv, hv * vec3(.62, .7, .55), dens * .7); c = mix(c, mix(hv, alb, .18), smoothstep(.1, .45, wl + (g1 - .5) * .3 * near) * (1. - uCrag));
+      vec2 lay = vec2(dot(w.xy, vec2(.707)) + w.z * .45, dot(w.xy, vec2(-.707, .707)) * .22); float n1 = texture(uNoise, w.xy * .071).r, n2 = texture(uNoise, lay * .33).r, n3 = texture(uNoise, lay * vec2(1.1, .9)).g;
+      float rk = smoothstep(.3, .52, max(rl.b * keep, rock * .75) + (n1 - .5) * .5 + (g1 - .5) * .2 * near) * (1. - hard) * (1. - uCrag); vec3 rc = mix(vec3(.105, .102, .094), vec3(.23, .222, .205), smoothstep(.3, .7, n1 * .5 + n2 * .5)) * (.62 + .36 * n2 + .42 * n3);
+      rc = mix(rc, vec3(.27, .275, .24), smoothstep(.52, .7, n3) * smoothstep(.4, .7, n2) * .35); rc = mix(rc, vec3(.045, .045, .04), smoothstep(.55, .7, texture(uNoise, vec2(dot(w.xy, normalize(vec2(-N.y, N.x) + 1e-4)) * .5, w.z * .06)).r) * steep * .75);
+      rc *= 1. - .6 * (1. - smoothstep(.0, .02 + px * .05, abs(n2 - .5))) * exp(-d / 80.); rc = mix(rc, mix(vec3(.05, .064, .014), vec3(.1, .098, .03), n3), smoothstep(.5, .62, texture(uNoise, w.xy * .13 + w.z * .1).r) * smoothstep(.55, .85, N.z) * .9); c = mix(c, rc, rk);
+      N = normalize(N + vec3(texture(uNoise, w.xy * .37 + w.z * .2).ba - .5, 0.) * (wl * .55 + rk * .5) * near + vec3(texture(uNoise, w.xy * .11).ba - .5, 0.) * wl * .3 * exp(-d / 300.)); ao *= 1. - .25 * dens * wl; rock *= 1. - rk;
+    }
+    c = mix(c, vec3(.16, .155, .145) * (.5 + g2 + .4 * g1), rock * (1. - hard));
     // The natural shore: bare gneiss from the sea up to where the scrub begins, and loose stones in the coves. Colours from aerial photographs of 1996.
     if (uShoreOn > .5) {
       vec4 sh = texture(uShore, cu); float sd = sh.r * 40., n1 = texture(uNoise, w.xy * .071).r, n2 = texture(uNoise, mat2(.8, .6, -.6, .8) * w.xy * .037 + n1 * .06).g * .6 + texture(uNoise, mat2(.6, -.8, .8, .6) * w.xy * .19).r * .4, steep = smoothstep(.95, .82, N.z);
@@ -265,7 +287,7 @@ void main(){
   float calm = texture(uNoise, p / 420. + .2).r; float amp = mix(.10, .26, smoothstep(.35, .62, calm)) * (1. + .8 * smoothstep(-300., -900., p.x + p.y * .3) ) * (1. + uWet * .4); s *= amp * mix(1., .6, smoothstep(300., 4000., d));
   vec3 N = normalize(vec3(-s, 1.)); float nv = max(dot(N, V), .02), F = .02 + .98 * pow(1. - nv, 5.); F = mix(F, min(F, .62), smoothstep(200., 3000., d));
   vec3 R = reflect(-V, N); R.z = abs(R.z) + .01; vec3 rf = sky(R);
-  if (uHasR > .5) { vec4 q = uRM * vec4(w, 1.); vec2 uv = q.xy / q.w + s * vec2(.34, .6) * min(1., 30. / d + .12); vec2 dv = vec2(0., .012 + .02 * min(1., 60. / d)); vec3 r = texture(uRefl, uv, 1.).rgb, r1 = texture(uRefl, uv + dv, 1.5).rgb, r2 = texture(uRefl, uv - dv, 1.5).rgb; r = (r * r * 2. + r1 * r1 + r2 * r2); vec2 e = min(uv, 1. - uv); rf = mix(rf, r, smoothstep(0., .03, min(e.x, e.y))); }
+  if (uHasR > .5) { vec4 q = uRM * vec4(w, 1.); vec2 uv = q.xy / q.w + s * vec2(.274, .536) * min(1., 30. / d + .12); vec2 dv = vec2(0., .012 + .02 * min(1., 60. / d)); vec3 r = texture(uRefl, uv, 1.).rgb, r1 = texture(uRefl, uv + dv, 1.5).rgb, r2 = texture(uRefl, uv - dv, 1.5).rgb; r = (r * r * 2. + r1 * r1 + r2 * r2); vec2 e = min(uv, 1. - uv); rf = mix(rf, r, smoothstep(0., .03, min(e.x, e.y))); }
   float sh = shadow(w, vec3(0, 0, 1)) * cloudShade(w); vec3 body = vec3(.012, .032, .036) * (uAmbU * 1.6 + uSunC * max(uSun.z, 0.) * sh * .9);
   vec3 c = mix(body, rf, F); vec3 H = normalize(V + uSun); float sp = mix(260., 70., smoothstep(50., 2500., d)); c += uSunC * sh * pow(max(dot(N, H), 0.), sp) * (sp + 2.) * min(.035, .6 * pow(.04 + .96 * pow(1. - max(dot(V, H), 0.), 5.), 2.)) * step(.001, uSun.z);
   c += lamps(p, 1.) * .03; if (uWet > .5) { vec2 rq = p * 2.4; vec2 id = floor(rq); float k = fract(t * 1.3 + hash(id)), rr = length(fract(rq) - .5); c += .05 * uAmbU * (1. - smoothstep(0., .06, abs(rr - k * .45))) * (1. - k) * exp(-d / 25.); }

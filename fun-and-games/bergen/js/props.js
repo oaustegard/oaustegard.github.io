@@ -18,6 +18,8 @@ export function prop(b, tint, id, shadow = true) { const m = new T.Mesh(b.geo(),
 const TVS = (dep) => /* glsl */`
 in vec3 position; in vec3 nrm; in vec2 uv; in vec4 tA; in vec3 tB; out vec3 vR; out vec3 vN; out vec4 vT; out vec2 vU;
 void main(){ float h = tA.w, r = tB.x, s = tB.z; float a = s * 6.283, c = cos(a), q = sin(a); vec3 p = position; bool trunk = uv.x < -.5; if (piste(tA.xy).x > -.4 * r) h = r = 0.; if (uv.x < -1.5) { p.xy *= r; p.z *= h; p += nrm * (-uv.x - 2.) * h; } else if (trunk) { p.xy *= h * .028; p.z *= h * .5; } else { p.xy *= r; p.z = p.z * h; }
+  // Out on Flatøy nobody has pruned them: they lean, bend and spread to one side.
+  if (tA.y > 13900. && (tB.y < .5 || tB.y > 1.5)) { float k = tB.y < .5 ? 1. : .55, t = clamp(p.z / max(h, .1), 0., 1.), u = fract(s * 17.3), v = fract(s * 41.7); if (!trunk) { p.x *= 1. + .35 * u * k; p.y *= 1. - .2 * u * k; } p.x += h * k * ((u - .4) * .34 * t * t + .05 * sin(t * 5.5 + v * 6.3) * t); p.y += h * k * ((v - .5) * .22 * t * t + .04 * sin(t * 7. + u * 6.3) * t); }
   if (tB.y > 1.5 && tB.y < 2.5 && !trunk && h < 8.) { float k = mix(2.1, 1., clamp((h - 2.) / 6., 0., 1.)); p.z = h * max(1. - (1. - p.z / h) * k, .04 + .1 * p.z / h); }
   p.xy = mat2(c, q, -q, c) * p.xy; float sway = sin(uTime * 1.1 + s * 20. + p.x) * .012 * h * position.z * position.z; p.x += sway; vN = normalize(vec3(mat2(c, q, -q, c) * nrm.xy, nrm.z)); vec3 w = p + tA.xyz; vR = w - cameraPosition; vU = uv; vT = vec4(position.z, tB.y + (h < 8.5 && tA.z < 60. ? .2 : 0.), s, trunk ? 1. : 0.); gl_Position = project(vR); }`;
 // The kind in tB.y: 0 broadleaved, 1 spruce, 2 pine, 3 juniper. Broadleaved crowns follow the season: fresh green and some blossom, summer green, a hue of its own for each tree in autumn, and in winter bare twigs.
@@ -98,7 +100,7 @@ export class Trees {
   constructor(D, S, extra, clear = [], boxes = null) {
     const rail = new Set(); for (const q of S.funicular.flat()) if (q[3] < .5) for (let a = -5; a <= 5; a += 2) for (let b = -5; b <= 5; b += 2) rail.add(Math.round((q[0] + a) / 2) + "," + Math.round((q[1] + b) / 2));
     const t = D.T || join16(D.t), n = t.length / 6, [ox, oy] = D.meta.origin || [0, 0], C = 110, cells = new Map(), put = (x, y, z, h, r, c, s) => { if (boxes && !boxes.some((b) => x > b[0] && x < b[2] && y > b[1] && y < b[3])) return; const k = Math.floor(x / C) + "," + Math.floor(y / C) + "," + c; let q = cells.get(k); if (!q) cells.set(k, q = []); q.push(x, y, z, h, r, c, s); };
-    for (let i = 0; i < n; i++) if (!rail.has(Math.round(t[i] / 20) + "," + Math.round(t[i + n] / 20)) && !clear.some((q) => Math.hypot(t[i] / 10 - q[0], t[i + n] / 10 - q[1]) < q[2])) put(ox + t[i] / 10, oy + t[i + n] / 10, t[i + 2 * n] / 20, t[i + 3 * n] / 10, Math.max(.8, t[i + 4 * n] / 100), t[i + 5 * n], (i * .6180339) % 1); for (const e of extra || []) put(...e);
+    for (let i = 0; i < n; i++) if (!rail.has(Math.round(t[i] / 20) + "," + Math.round(t[i + n] / 20)) && !clear.some((q) => q.call ? q(ox + t[i] / 10, oy + t[i + n] / 10) : Math.hypot(t[i] / 10 - q[0], t[i + n] / 10 - q[1]) < q[2])) put(ox + t[i] / 10, oy + t[i + n] / 10, t[i + 2 * n] / 20, t[i + 3 * n] / 10, Math.max(.8, t[i + 4 * n] / 100), t[i + 5 * n], (i * .6180339) % 1); for (const e of extra || []) put(...e);
     const { base, leaf, m, mn, dm, dn } = kit(); this.cells = []; this.n = 0; this.leaf = leaf; this.swap = []; this.bare = false;
     this.base = base;
     // Two nested grids: small cells carry the detailed trees near the camera, large cells carry the simplest ones everywhere else.
