@@ -98,7 +98,7 @@ first place.
   its long side is more than 4 times its short side (2.5 times for Nemotron). Each cut follows the emptiest path from edge to edge, so it
   runs between lines, also when the page is tilted, and a paragraph or table that a cut divides is joined again. A tall
   page with several columns of text can come out in the wrong order when it is cut; crop it to one column at a time to avoid
-  that. PP-OCRv6 does not shrink pages: it reads every large page in overlapping tiles ([write-up](https://github.com/oaustegard/experiments/blob/main/page-slices/RESULTS.md)).
+  that. For PP-OCRv6, this page cuts every large image into overlapping tiles. Cutting cannot be turned off ([write-up on slicing](https://github.com/oaustegard/experiments/blob/main/page-slices/RESULTS.md)).
 - **PDFs are hybrid**: each page first tries pdf.js's embedded text layer (exact,
   instant, no model). Only text-less pages (scans) fall through to OCR, so a
   born-digital PDF never loads an OCR model. Any page can be forced through OCR
