@@ -10,6 +10,8 @@ funicular Fløibanen, the cable car Ulriksbanen, boats and buses. The Light menu
 Ski when the season is winter, starts a ride on Telemark skis or a snowboard in winter, and on a mountain bike or a road bike in the other seasons. The road bike stays on the roads and starts on the nearest one, if there is one within 1.5 km.
 The others start where you are, on one of 65 named hilltops, or at the top of a laid-out run: Ulriken and Fløyen for skis and the snowboard, Håøy for the mountain bike too. The Bike menu also has two courses of the 2017 cycling world championships in Bergen, one lap of the road race and the men's time trial. They are ridden on the road bike, with other riders on the road and spectators along it, and choosing one in winter changes the season to summer. G also starts a ride, and the About text on the page lists the keys.
 
+Near Flatøy a row of buttons at the top shows the island as it was in 1931, 1947, 1984 or 1996, and the button Today goes back. `js/past.js` makes the changes to today's Flatøy, from the files in `data/flatoy/past/`.
+
 The write-up and the scripts that build `data/` are in the
 [experiments repository](https://github.com/oaustegard/experiments/tree/main/bergen). The README at the
 root of that repository lists the [URL parameters](https://github.com/oaustegard/experiments#bergen--bergen-and-alver-from-open-survey-data-to-walk-and-fly-through).

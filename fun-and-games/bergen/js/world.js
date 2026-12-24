@@ -15,7 +15,7 @@ export function shed(t) { t.onUpdate = () => { const i = t.image; if (i?.close) 
 // ---- ground ---------------------------------------------------------------------------------------------------------
 const GVS = /* glsl */`in vec3 position; in vec2 nrm; out vec3 vR; out vec3 vN; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vR = w.xyz - cameraPosition; vN = vec3(nrm, sqrt(max(1. - dot(nrm, nrm), .02))); gl_Position = project(vR); }`;
 const GFS = /* glsl */`
-in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uWild; uniform vec4 uPort[6], uMidB, uHole, uHill, uFarB; uniform float uPortW[6], uMouths; uniform vec4 uMouth[4]; uniform sampler2D uGP;
+in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uWild, uGravel; uniform vec4 uPort[6], uMidB, uHole, uHill, uFarB; uniform float uPortW[6], uMouths; uniform vec4 uMouth[4]; uniform sampler2D uGP;
 vec3 img(sampler2D t, vec2 u){ vec3 c = texture(t, u).rgb; return c * c * .25; }
 void main(){
   vec3 w = vR + cameraPosition; clipLow(w.z); if (uPisteB.z > 0. && piste(w.xy).x > .5) discard; vec3 N = normalize(vN), V = -normalize(vR); float d = length(vR), ao = 1., gl = 0.;
@@ -59,15 +59,15 @@ void main(){
     vec3 cob = vec3(.215, .205, .195) * (.62 + .5 * mix(.5, hash(floor(st)), 1. - smoothstep(.03, .16, fs)) + .32 * g2) * (1. - .6 * sj);
     vec3 grass = mix(vec3(.075, .115, .028), vec3(.12, .14, .045), g2) * (.65 + .7 * mix(.5, g1, near)); grass = mix(grass, alb, .3 + .38 * uWild); if (uWinter > .5) grass *= vec3(1.02, .84, .8);
     vec3 litter = mix(vec3(.05, .055, .025), vec3(.09, .075, .04), g1) * (.6 + g2); if (uFall > .5) { vec2 lp = w.xy * 6.; float lh = hash(floor(lp)), ls = step(length(fract(lp) - .5), .36); vec3 lc = lh > .965 ? vec3(.25, .13, .02) : lh > .93 ? vec3(.2, .055, .015) : vec3(.1, .05, .02); grass = mix(grass, lc, step(.9, lh) * ls * near * smoothstep(.4, .62, g2)); litter = mix(litter, mix(vec3(.15, .07, .02), vec3(.09, .045, .02), g1), .6); }
-    vec3 asph = vec3(.062, .063, .067) * (.8 + .4 * g2 + .5 * (g1 - .5) * near); 
+    vec3 asph = vec3(.062, .063, .067) * (.8 + .4 * g2 + .5 * (g1 - .5) * near); if (uGravel > .5) asph = mix(vec3(.2, .175, .135), vec3(.15, .15, .06), smoothstep(.45, .6, g2) * .5) * (.7 + .5 * g1);     // before there was asphalt
     c = mix(c, grass, green); c = mix(c, litter, forest * (1. - paved) * (1. - road)); c = mix(c, pave, paved); c = mix(c, asph, road);
-    c = mix(c, cob, sett * max(road, paved)); float kerb = (1. - smoothstep(.1, .22 + px, abs(a.r + .12))) * (1. - green) * exp(-d / 160.); c = mix(c, vec3(.3, .295, .285), kerb * .75);
+    c = mix(c, cob, sett * max(road, paved)); float kerb = (1. - smoothstep(.1, .22 + px, abs(a.r + .12))) * (1. - green) * (1. - uGravel) * exp(-d / 160.); c = mix(c, vec3(.3, .295, .285), kerb * .75);
     float hard = max(road, paved); c = mix(c, vec3(.16, .155, .145) * (.5 + g2 + .4 * g1), rock * (1. - hard)); alb = mix(c, alb, uWild * .85 * smoothstep(3., 16., wide));
     // Roads are ploughed and salted, bare from kerb to kerb in all weather; pavements and yards keep some of the snow.
     ploughed = max(road, smoothstep(-px - .2, px + .2, a.r)); noSnow = max(ploughed, paved * (.55 + .3 * smoothstep(.4, .6, g2)));
     gl = max(uWet * hard, uSnow * ploughed * .5) * (.18 + .55 * smoothstep(.42, .62, g2)); alb *= 1. - max(.5 * uWet * hard, .25 * uSnow * ploughed);
     // streets the lamp map does not reach are still drivable at night: a faint glow along carriageways
-    em = uNight * road * .012;
+    em = uNight * road * .012 * (1. - uGravel);
     N = normalize(N + vec3(texture(uNoise, w.xy * .21).ba - .5, 0.) * (green * .5 + .08) * near);
   } else ao = .92;
   if (uWinter > .5) { float sn = smoothstep(210., 420., w.z + (g3 - .5) * 260. + (g2 - .5) * 90.) * smoothstep(.55, .8, N.z); alb = mix(alb, mix(alb * vec3(1.05, .85, .7), vec3(.72, .75, .8), sn), (.55 + .45 * sn) * (1. - ploughed)); }
@@ -80,14 +80,14 @@ export const groundDepth = depthMat(`in vec3 position; out vec2 vP; void main(){
 export const grounds = [];      // the detailed ground of the two squares as drawn: vertices, triangles, place, scale and outline of each tile
 
 // The ground's material. Level 0 and 1 are detailed ground, 2 the coarse hills; `box` is what tex.mid covers, `more` replaces uniforms.
-export const groundMat = (tex, level, box, more = {}) => mat(GVS, GFS, { uGA: { value: tex.ga }, uMid: { value: tex.mid }, uFar: { value: tex.far }, uLevel: { value: level }, uWild: { value: 1 }, uHole: { value: new T.Vector4(0, 0, 0, 0) }, uMidB: { value: new T.Vector4(box[0], box[3], box[2] - box[0], box[3] - box[1]) }, uGP: { value: tex.mid }, uHill: { value: new T.Vector4(0, 0, 0, 0) }, uPort: { value: NOPORT }, uPortW: { value: [0, 0, 0, 0, 0, 0] }, ...more });
+export const groundMat = (tex, level, box, more = {}) => mat(GVS, GFS, { uGA: { value: tex.ga }, uMid: { value: tex.mid }, uFar: { value: tex.far }, uLevel: { value: level }, uWild: { value: 1 }, uGravel: { value: 0 }, uHole: { value: new T.Vector4(0, 0, 0, 0) }, uMidB: { value: new T.Vector4(box[0], box[3], box[2] - box[0], box[3] - box[1]) }, uGP: { value: tex.mid }, uHill: { value: new T.Vector4(0, 0, 0, 0) }, uPort: { value: NOPORT }, uPortW: { value: [0, 0, 0, 0, 0, 0] }, ...more });
 const NOPORT = Array.from({ length: 6 }, () => new T.Vector4(1e6, 1e6, 0, 0));
 // `box` is what tex.mid covers, `own` the uniforms that belong to this area, `hill` the box of an extra ground map, tex.hill.
 export function terrain(D, tex, ports, track, box, own = {}, hill) {
   // The railway lies in a shallow cutting: ground near the open track is held below the rails.
   const near = new Map(); for (const q of track) if (q[3] < .5) for (let a = -8; a <= 8; a += 4) for (let b = -8; b <= 8; b += 4) { const k = Math.round((q[0] + a) / 8) * 4096 + Math.round((q[1] + b) / 8); (near.get(k) || near.set(k, new Set()).get(k)).add(q); }
   const cut = (x, y, z, l, raw, s, oz) => { if (l) return raw; const S = near.get(Math.round(x / 8) * 4096 + Math.round(y / 8)); if (!S) return raw; let m = z; for (const q of S) { const d = Math.hypot(q[0] - x, q[1] - y); if (d < 9) m = Math.min(m, q[2] - .3 + Math.max(0, d - 4.6) * 1.1); } return m < z ? (m - oz) / s : raw; };
-  const P = join16(D.p), nv = P.length / 3, I = join32(D.i), mats = [0, 1].map((l) => groundMat(tex, l, box, { uWild: { value: 0 }, uGP: { value: tex.hill || tex.mid }, uHill: { value: hill ? new T.Vector4(hill[0], hill[3], hill[2] - hill[0], hill[3] - hill[1]) : new T.Vector4(0, 0, 0, 0) }, uPort: { value: Array.from({ length: 6 }, (_, i) => new T.Vector4(...(ports[i] || [1e6, 1e6, 0, 0]).slice(0, 4))) }, uPortW: { value: Array.from({ length: 6 }, (_, i) => ports[i]?.[4] || 0) }, ...own }));
+  const P = D.P || join16(D.p), nv = P.length / 3, I = D.I || join32(D.i), mats = [0, 1].map((l) => groundMat(tex, l, box, { uWild: { value: 0 }, uGP: { value: tex.hill || tex.mid }, uHill: { value: hill ? new T.Vector4(hill[0], hill[3], hill[2] - hill[0], hill[3] - hill[1]) : new T.Vector4(0, 0, 0, 0) }, uPort: { value: Array.from({ length: 6 }, (_, i) => new T.Vector4(...(ports[i] || [1e6, 1e6, 0, 0]).slice(0, 4))) }, uPortW: { value: Array.from({ length: 6 }, (_, i) => ports[i]?.[4] || 0) }, ...own }));
   for (const [l, ox, oy, oz, s, v0, vc, i0, ic, z0, z1] of D.meta.tiles) {
     const p = new Int16Array(vc * 4), n = new Int8Array(vc * 4); for (let i = 0; i < vc; i++) { p[i * 4] = P[v0 + i]; p[i * 4 + 1] = P[v0 + nv + i]; p[i * 4 + 2] = cut(P[v0 + i] * s + ox, P[v0 + nv + i] * s + oy, P[v0 + 2 * nv + i] * s + oz, l, P[v0 + 2 * nv + i], s, oz); n[i * 4] = D.n[v0 + i]; n[i * 4 + 1] = D.n[v0 + nv + i]; }
     const g = new T.BufferGeometry(); g.setAttribute("position", attr(p, 4)); g.setAttribute("nrm", attr(n, 4, true)); const ix = cumsum(I.slice(i0, i0 + ic)); g.setIndex(attr(vc < 65536 ? new Uint16Array(ix) : new Uint32Array(ix), 1)); let r = 0; for (let i = 0; i < vc; i++) r = Math.max(r, Math.hypot(p[i * 4], p[i * 4 + 1], p[i * 4 + 2])); g.boundingSphere = new T.Sphere(new T.Vector3(), r);
@@ -183,7 +183,7 @@ void main(){
     a *= .78 + .42 * g2 + .15 * (g1 - .5) * exp(-d / 80.); a = mix(a, vec3(.05, .06, .025), smoothstep(.58, .78, g2) * .35 * step(pitch, .8)); }
   outC = finish(lit(a, N, w, V, .93, gl, vZ), vR); }`;
 // `fronts` are the photographed gables: anything surveyed that pokes out in front of one is pushed back behind it. `track` points cut openings.
-// `gone` are points inside buildings that a hand-built model replaces, `paint` recolours a few whose roofs told us little about their walls.
+// `D.drop` are the numbers of buildings that did not stand yet, `gone` points inside buildings that a hand-built model replaces, `paint` recolours a few whose roofs told us little about their walls.
 export function buildings(D, fronts, track, gone = [], paint = [], mid = [0, 0], area = {}) {
   const FR = fronts.map((f) => { const dx = f.b[0] - f.a[0], dy = f.b[1] - f.a[1], L = Math.hypot(dx, dy); return { x: f.a[0], y: f.a[1], tx: dx / L, ty: dy / L, nx: dy / L, ny: -dx / L, L }; }), back = (q, ox, oy, k) => { const x = q[k] / 80 + ox, y = q[k + 1] / 80 + oy; for (const f of FR) { const t = (x - f.x) * f.tx + (y - f.y) * f.ty, n = (x - f.x) * f.nx + (y - f.y) * f.ny; if (t > -.3 && t < f.L + .3 && n > -.05 && n < 3.5) { q[k] -= (n + .05) * f.nx * 80; q[k + 1] -= (n + .05) * f.ny * 80; return; } } };
   const opens = (x0, y0, x1, y1) => { const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, L = Math.hypot(x1 - x0, y1 - y0) || 1; for (const [x, y] of track) { if (Math.abs(x - mx) > 20 || Math.abs(y - my) > 20) continue; const t = ((x - x0) * (x1 - x0) + (y - y0) * (y1 - y0)) / L, n = Math.abs((x - x0) * (y1 - y0) - (y - y0) * (x1 - x0)) / L; if (t > -1.6 && t < L + 1.6 && n < 2.2) return true; } return false; };
@@ -192,7 +192,7 @@ export function buildings(D, fronts, track, gone = [], paint = [], mid = [0, 0],
   const P = join16(D.p), nv = P.length / 3, I = join32(D.i), Bi = cumsum(join32(D.b)), Wl = join16(D.w), nw = Wl.length / 8, Wb = cumsum(join32(D.wb));
   // the buildings whose roofs cover a point
   const under = (pts) => { const hit = pts.map(() => new Set()); for (const [ox, oy, , v0, , i0, ic] of D.meta.tiles) { const L = pts.map((p, i) => [(p[0] - ox) * 80, (p[1] - oy) * 80, i]).filter((q) => Math.abs(q[0]) < 32767 && Math.abs(q[1]) < 32767); if (!L.length || !ic) continue; const ix = cumsum(I.slice(i0, i0 + ic)); for (let i = 0; i < ic; i += 3) { const a = v0 + ix[i], b = v0 + ix[i + 1], c = v0 + ix[i + 2], x = P[a], y = P[nv + a], x1 = P[b], y1 = P[nv + b], x2 = P[c], y2 = P[nv + c]; for (const [u, v, j] of L) { const s = (x1 - x) * (v - y) - (y1 - y) * (u - x), t = (x2 - x1) * (v - y1) - (y2 - y1) * (u - x1), w = (x - x2) * (v - y2) - (y - y2) * (u - x2); if ((s >= 0 && t >= 0 && w >= 0) || (s <= 0 && t <= 0 && w <= 0)) hit[j].add(Bi[a]); } } } return hit; };
-  const lost = new Set(under(gone).flatMap((s) => [...s])); under(paint.map((q) => q.at)).forEach((s, i) => { for (const b of s) { const o = (Math.floor(b / 512) * 512 + b % 512) * 16, q = paint[i]; for (let k = 0; k < 3; k++) { if (q.wall) bt[o + k] = q.wall[k]; if (q.roof) bt[o + 4 + k] = q.roof[k]; } if (q.style !== undefined) bt[o + 3] = q.style; } });
+  const drop = D.drop || new Set(), lost = new Set([...drop, ...under(gone).flatMap((s) => [...s])]); under(paint.map((q) => q.at)).forEach((s, i) => { for (const b of s) { const o = (Math.floor(b / 512) * 512 + b % 512) * 16, q = paint[i]; for (let k = 0; k < 3; k++) { if (q.wall) bt[o + k] = q.wall[k]; if (q.roof) bt[o + 4 + k] = q.roof[k]; } if (q.style !== undefined) bt[o + 3] = q.style; } });
   const tall = new Float32Array(1000 * 1000), mark = (x, y, z) => { const c = Math.floor((x - mid[0]) / 8) + 500, r = Math.floor((y - mid[1]) / 8) + 500, i = r * 1000 + c; if (c >= 0 && r >= 0 && c < 1000 && r < 1000 && tall[i] < z) tall[i] = z; };
   const t = new T.DataTexture(bt, 2048, Math.ceil(nb / 512), T.RGBAFormat, T.FloatType); t.needsUpdate = true; const own = { ...area, uB: { value: t } };
   const wm = mat(WVS, WFS, own, { side: T.DoubleSide }), rm = mat(RVS, RFS, own, { side: T.DoubleSide });
@@ -200,7 +200,7 @@ export function buildings(D, fronts, track, gone = [], paint = [], mid = [0, 0],
     const bs = new T.Sphere(new T.Vector3(0, 0, ((z0 + z1) / 2 - oz) * 80), Math.hypot(260 * 1.15, 260 * 1.15, (z1 - z0) / 2) * 80);
     const near = ox > -120 && ox < 420 && oy > -60 && oy < 460;
     if (ic) {
-      const p = new Int16Array(vc * 4); for (let i = 0; i < vc; i++) { p[i * 4] = P[v0 + i]; p[i * 4 + 1] = P[v0 + nv + i]; p[i * 4 + 2] = P[v0 + 2 * nv + i]; p[i * 4 + 3] = Bi[v0 + i]; mark(ox + p[i * 4] / 80, oy + p[i * 4 + 1] / 80, oz + p[i * 4 + 2] / 80); if (near) back(p, ox, oy, i * 4); }
+      const p = new Int16Array(vc * 4); for (let i = 0; i < vc; i++) { p[i * 4] = P[v0 + i]; p[i * 4 + 1] = P[v0 + nv + i]; p[i * 4 + 2] = P[v0 + 2 * nv + i]; p[i * 4 + 3] = Bi[v0 + i]; if (!drop.has(Bi[v0 + i])) mark(ox + p[i * 4] / 80, oy + p[i * 4 + 1] / 80, oz + p[i * 4 + 2] / 80); if (near) back(p, ox, oy, i * 4); }
       const ix = cumsum(I.slice(i0, i0 + ic)), n = new Float32Array(vc * 3); for (let i = 0; i < ic; i += 3) { const a = ix[i] * 4, b = ix[i + 1] * 4, c = ix[i + 2] * 4, x1 = p[b] - p[a], y1 = p[b + 1] - p[a + 1], z_1 = p[b + 2] - p[a + 2], x2 = p[c] - p[a], y2 = p[c + 1] - p[a + 1], z2 = p[c + 2] - p[a + 2]; let nx = y1 * z2 - z_1 * y2, ny = z_1 * x2 - x1 * z2, nz = x1 * y2 - y1 * x2; if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; } if (lost.has(p[a + 3])) { ix[i + 1] = ix[i + 2] = ix[i]; continue; } for (const k of [ix[i], ix[i + 1], ix[i + 2]]) { n[k * 3] += nx; n[k * 3 + 1] += ny; n[k * 3 + 2] += nz; } }
       const n8 = new Int8Array(vc * 4); for (let i = 0; i < vc; i++) { const l = Math.hypot(n[i * 3], n[i * 3 + 1], n[i * 3 + 2]) || 1; for (let k = 0; k < 3; k++) n8[i * 4 + k] = n[i * 3 + k] / l * 127; }
       const g = new T.BufferGeometry(); g.setAttribute("position", attr(p, 4)); g.setAttribute("nrm", attr(n8, 4, true)); g.setIndex(attr(vc < 65536 ? new Uint16Array(ix) : new Uint32Array(ix), 1)); g.boundingSphere = bs; scene.add(cast(fixed(new T.Mesh(g, rm), [ox, oy, oz], 1 / 80), plainDepth));

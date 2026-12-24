@@ -2,8 +2,9 @@
 import * as T from "../vendor/three-lite.js";
 import { U } from "./glsl.js";
 import { unpack, bitmap, bytes, Ground, Path } from "./data.js";
-import { scene, shadowScene, terrain, buildings, texture } from "./world.js";
-import { Trees, sownWoods, structures, parked, lampPosts, moored, carGeo, rng, kerbs, lanes } from "./props.js";
+import { scene, shadowScene, terrain, buildings, texture, grounds } from "./world.js";
+import { YEARS, dated } from "./past.js";
+import { Trees, sownWoods, structures, parked, lampPosts, moored, carGeo, rng, kerbs, lanes, fine } from "./props.js";
 import { streets } from "./movers.js";
 import { bridges } from "./bridges.js";
 import { summit } from "./summit.js";
@@ -14,7 +15,9 @@ export const nearFlatoy = (x, y) => gap(FLATOY.core, x, y), nearTown = (x, y) =>
 // One ground for the camera and the walker: each question goes to the detailed square it falls in, to the cell loaded there, or to the coarse hills.
 export class Lands {
   constructor(first, region, low) { this.low = low; this.all = [[first, [TOWN.core]]]; this.first = first; this.region = region; }
-  add(g, boxes) { this.all.push([g, boxes]); }
+  // The ground of an area; another one for the same boxes takes its place.
+  add(g, boxes) { const e = this.all.find((q) => q[1] === boxes); if (e) e[0] = g; else this.all.push([g, boxes]); }
+  remove(g) { this.all = this.all.filter((q) => q[0] !== g); }
   of(x, y) { for (const [g, B] of this.all) if (B.some((b) => inBox(b, x, y))) return g; return this.region.cell(x, y)?.ground || this.all.find(([g]) => inBox(g.m.mid.box, x, y))?.[0]; }
   hills(x, y) { return this.region.hill(x, y); }
   at(x, y) { const g = this.of(x, y); return g ? g.at(x, y) : this.hills(x, y); }
@@ -53,25 +56,27 @@ export class Store {
 }
 const SIZE = { "buildings.bin.gz": 1017, "terrain.bin.gz": 2392, "height.bin.gz": 1753, "trees.bin.gz": 390, "scene.json": 258, "hill.webp": 105, "groundA.webp": 287, "groundB.webp": 296, "mid.jpg": 214 };
 const SPANS = 3;     // which of the parts below holds the bridges
-// Fetch and build. `far` is the satellite picture that every area shares.
-export async function flatoy({ far, small, progress, log, rides }) {
-  let got = 0; const total = Object.values(SIZE).reduce((a, b) => a + b) * 1000, on = (n) => { got += n; progress(Math.min(.8, got / total * .8)); }, D = (n) => "data/flatoy/" + n, t0 = performance.now();
-  const half = small ? 1600 : 0, pics = [["groundA.webp", half], ["groundB.webp", half], ["mid.jpg"], ["hill.webp"]].map(([n, w]) => [D(n), w]);
-  let [B, G, H, tr, S, ...img] = await Promise.all([...["buildings", "terrain", "height", "trees"].map((n) => unpack(D(n + ".bin.gz"), on)), bytes(D("scene.json"), on).then((b) => JSON.parse(new TextDecoder().decode(b))), ...pics.map(([u, w]) => bitmap(u, on, w))]), ga = img[0]; const [tA, tB, tM, tH] = img.map((q) => texture(q));
+// Fetch and build. `far` is the satellite picture that every area shares; `year` asks for the area as it was then (past.js).
+export async function flatoy({ far, small, progress, log, rides, year = 0 }) {
+  const era = YEARS.find((q) => q.year === year), old = !!era?.old; let got = 0; const total = [...Object.values(SIZE), ...(era?.kb || [])].reduce((a, b) => a + b) * 1000, on = (n) => { got += n; progress(Math.min(.8, got / total * .8)); }, D = (n) => "data/flatoy/" + n, t0 = performance.now();
+  const half = small ? 1600 : 0, pics = [...(era ? [[`past/${year}a.webp`, half], [`past/${year}b.webp`, half], [`past/${year}m.jpg`]] : [["groundA.webp", half], ["groundB.webp", half], ["mid.jpg"]]), ["hill.webp"]].map(([n, w]) => [D(n), w]);
+  let [P, B, G, H, tr, S, ...img] = await Promise.all([era && unpack(D(`past/${year}.bin.gz`), on), ...["buildings", "terrain", "height", "trees"].map((n) => unpack(D(n + ".bin.gz"), on)), bytes(D("scene.json"), on).then((b) => JSON.parse(new TextDecoder().decode(b))), ...pics.map(([u, w]) => bitmap(u, on, w))]), ga = img[0]; const [tA, tB, tM, tH] = img.map((q) => texture(q));
   log("flatoy downloaded", { ms: Math.round(performance.now() - t0), mb: +(got / 1e6).toFixed(1) }); const parts = []; let p = .8, slow = 0;
-  const uni = { uCore: { value: new T.Vector3(S.core[0], S.core[3], S.core[2] - S.core[0]) }, uGB: { value: tB }, uLamp: { value: null } }, step = async (name, f) => { progress(p += .025); await new Promise((r) => setTimeout(r, 0)); const t = performance.now(), q = gather(f); q.show(false); parts.push(q); slow = Math.max(slow, performance.now() - t); log("flatoy " + name, { ms: Math.round(performance.now() - t) }); return q.out; };
-  const ground = await step("ground", () => new Ground(H, S, FLATOY.centre)); await step("terrain", () => terrain(G, { ga: tA, mid: tM, far, hill: tH }, [], [], S.pic || S.mid, uni, S.hill.box));
-  await step("buildings", () => { ground.tall = buildings(B, [], [], [], [], FLATOY.centre, uni); }); const spans = await step("bridges", () => bridges(S.spans, ground));
+  const uni = { uCore: { value: new T.Vector3(S.core[0], S.core[3], S.core[2] - S.core[0]) }, uGB: { value: tB }, uLamp: { value: null }, uGravel: { value: +old } }, then = era && dated({ B, G, H, tr, S }, P), step = async (name, f) => { progress(p += .025); await new Promise((r) => setTimeout(r, 0)); const t = performance.now(), q = gather(f); q.show(false); parts.push(q); slow = Math.max(slow, performance.now() - t); log("flatoy " + name, { ms: Math.round(performance.now() - t) }); return q.out; };
+  const ground = await step("ground", () => { const g = new Ground(H, S, FLATOY.centre); then?.after(g); return g; }), n0 = grounds.length, tiles = await step("terrain", () => { terrain(G, { ga: tA, mid: tM, far, hill: tH }, [], [], S.pic || S.mid, uni, S.hill.box); return grounds.splice(n0); });
+  await step("buildings", () => { ground.tall = buildings(B, [], [], [], [], FLATOY.centre, uni); if (then?.more) buildings(then.more, [], [], [], [], FLATOY.centre, uni).forEach((z, i) => { if (z > ground.tall[i]) ground.tall[i] = z; }); }); const spans = await step("bridges", () => bridges(S.spans, ground));
   // street lamps stay off the bridges, which have their own
   const over = (q) => spans.some((b) => { const n = b.near ||= new Path(b.l.p); return n.near(q[0], q[1]).d < 16; }), split = (P) => { const out = [[]]; for (const q of P) if (over(q)) { if (out.at(-1).length) out.push([]); } else out.at(-1).push(q); return out.filter((r) => r.length > 1); };
   const trees = await step("trees", () => new Trees(tr, S, sownWoods(tr.woods, S.mid, [S.core, S.hill.box], ground, 14000, FLATOY.centre), [], FLATOY.boxes));
-  const lamp = await step("lamps", () => { structures(S, ground); parked(S); return lampPosts({ ...S, roads: S.roads.flatMap((r) => split(r.p).map((p) => ({ ...r, p }))), walk: S.walk.flatMap(split) }, ground, ((k, l) => (x, y) => Math.max(k(x, y), l(x, y)))(kerbs(ga, S.core), lanes(rides, S.core)), spans.flatMap((b) => b.lamps)); });
-  const top = await step("summit", () => summit(S.hill, ground)), boats = await step("boats", () => moored(S, ground)), rr = rng(77), cars = await step("traffic", () => streets(S.roads.map((r) => ({ ...r, path: new Path(r.p), lead: Math.hypot(r.p[0][0] + 1636, r.p[0][1] - 13888) < 60 })).filter((r) => r.path.L > 90), carGeo(), rr, { pace: [18, 11], gap: [105, 150], max: 170, side: 1.85, bus: .09 }));
-  B = G = H = tr = ga = img = null; const own = uni; uni.uLamp.value = lamp; log("flatoy ready", { ms: Math.round(performance.now() - t0), slow: Math.round(slow), trees: trees.n, spans: spans.map((b) => Math.round(b.end)) });
+  const lamp = await step("lamps", () => { structures(S, ground); parked(S); return lampPosts({ ...S, roads: old ? [] : S.roads.flatMap((r) => split(r.p).map((p) => ({ ...r, p }))), walk: S.walk.flatMap(split) }, ground, ((k, l) => (x, y) => Math.max(k(x, y), l(x, y)))(kerbs(ga, S.core), lanes(rides, S.core)), spans.flatMap((b) => b.lamps)); });
+  const top = await step("summit", () => summit(S.hill, ground)), boats = await step("boats", () => moored(S, ground)), rr = rng(77), cars = await step("traffic", () => S.traffic === 0 ? { slots: [], update() {} } : streets(S.roads.map((r) => ({ ...r, path: new Path(r.p), lead: Math.hypot(r.p[0][0] + 1636, r.p[0][1] - 13888) < 60 })).filter((r) => r.path.L > 90), carGeo(), rr, { pace: [18, 11], gap: [105, 150], max: S.traffic ?? 170, side: 1.85, bus: .09 }));
+  P = B = G = H = tr = ga = img = null; const own = uni; uni.uLamp.value = lamp; log("flatoy ready", { ms: Math.round(performance.now() - t0), slow: Math.round(slow), trees: trees.n, spans: spans.map((b) => Math.round(b.end)) });
   const bus = cars.slots.find((q) => q.bus && q.r.lead && !q.back);
-  const store = new Store(parts, [tA, tB, tM, tH].map((t, i) => [t, ...pics[i]]), [lamp]); parts[SPANS].show(true); return { store, ground, trees, own, S, cars, spans, bus, top, board(t) { bus.s = 30 - t * 18; }, 
+  const store = new Store(parts, [tA, tB, tM, tH].map((t, i) => [t, ...pics[i]]), [lamp]); parts[SPANS].show(true); return { year, tiles, pic: pics[0][0], store, ground, trees, own, S, cars, spans, bus, top, board(t) { bus.s = 30 - t * 18; }, 
     // The bridges stand on their own from afar; the rest appears together with the cells around it.
-    show(v, spans) { if (!store.awake) v = spans = false; parts.forEach((q, i) => q.show(i === SPANS ? spans : v)); }, update(t) { cars.update(t); boats.update(t); top.update(t); } };
+    show(v, spans) { if (!store.awake) v = spans = false; parts.forEach((q, i) => q.show(i === SPANS ? spans : v)); }, update(t) { cars.update(t); boats.update(t); top.update(t); },
+    // Let go of everything for good. The tree shapes belong to all areas and stay.
+    drop() { const mine = new Set(), mats = new Set(); store.awake = false; for (const q of parts) { scene.remove(q.g); shadowScene.remove(q.s); q.g.traverse((m) => { mine.add(m); const g = m.geometry; if (!g) return; if (g.attributes.tA) { for (const k of ["position", "nrm", "uv"]) g.deleteAttribute(k); g.index = null; } g.dispose(); if (m.isInstancedMesh) { m.dispose(); m.twin?.dispose(); } const u = m.material?.uniforms; u?.uB?.value?.dispose(); u?.uPlate?.value?.dispose(); if (u?.uCore === own.uCore) mats.add(m.material); }); } for (const m of mats) m.dispose(); for (let i = fine.length - 1; i >= 0; i--) if (mine.has(fine[i][0])) fine.splice(i, 1); for (const t of [tA, tB, tM, tH, lamp]) { t.image?.close?.(); t.dispose(); } } };
 }
 // Point the shared shader uniforms (street light, ground cover, position in the detailed square) at one area.
 export function use(own) { U.uCore.value.copy(own.uCore.value); U.uGB.value = own.uGB.value; U.uLamp.value = own.uLamp.value; }

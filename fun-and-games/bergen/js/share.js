@@ -3,7 +3,7 @@ import { state } from "./ui.js";
 import { REACH } from "./nav.js";
 export const SEASONS = ["spring", "summer", "autumn", "winter"], WEATHER = ["fair", "overcast", "rain", "snow"], SPEEDS = [.5, 1, 2, 4, 8], GEAR = ["ski", "board"], BIKES = ["mtb", "road"];
 export const Q = new URLSearchParams(location.search);
-const OWN = new Set(["at", "cam", "walk", "glide", "ride", "outside", "look", "run", "tour", "stop", "hour", "season", "weather", "live", "speed", "paused", "ui", "t", "on", "km"]), start = [...Q].filter(([k]) => !OWN.has(k)), deg = 180 / Math.PI, r1 = (v) => Math.round(v * 10) / 10, clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const OWN = new Set(["at", "cam", "walk", "glide", "ride", "outside", "look", "run", "tour", "stop", "hour", "season", "weather", "live", "speed", "paused", "ui", "t", "on", "km", "year"]), start = [...Q].filter(([k]) => !OWN.has(k)), deg = 180 / Math.PI, r1 = (v) => Math.round(v * 10) / 10, clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const num = (k, lo, hi) => { const v = Q.get(k), n = Number(v); return v === null || v.trim() === "" || !Number.isFinite(n) ? null : clamp(n, lo, hi); }, list = (k, n) => { const a = (Q.get(k) || "").split(",").map(Number); return a.length === n && a.every(Number.isFinite) ? a : null; }, one = (k, of) => { const v = Q.get(k); return of.includes(v) ? v : null; };
 // Settings that need no scene: read before the first light is computed. Anything malformed keeps its default.
 export function readSettings() {
@@ -13,7 +13,7 @@ export function readSettings() {
   return num("t", 0, 1e9) ?? 40;
 }
 // Where to begin: a tour, a ride, a free camera, or a named place.
-export function readView() { const cam = list("cam", 5), look = list("look", 2); return { tour: Q.get("tour"), stop: Math.round(num("stop", 1, 99) ?? 1) - 1, ride: Q.get("ride"), outside: Q.get("outside") === "1", inside: Q.get("outside") === "0", look: look && look.map((v) => v / deg), run: num("run", 0, 1e4), km: num("km", 0, 100), cam: cam && { p: [clamp(cam[0], ...REACH.x), clamp(cam[1], ...REACH.y), clamp(cam[2], .5, REACH.z)], yaw: cam[3] / deg, pitch: clamp(cam[4], -86, 83) / deg, walk: Q.get("walk") === "1", glide: Q.get("glide") === "1" }, at: Q.get("at") || "vagen" }; }
+export function readView() { const cam = list("cam", 5), look = list("look", 2); return { year: num("year", 0, 9999), tour: Q.get("tour"), stop: Math.round(num("stop", 1, 99) ?? 1) - 1, ride: Q.get("ride"), outside: Q.get("outside") === "1", inside: Q.get("outside") === "0", look: look && look.map((v) => v / deg), run: num("run", 0, 1e4), km: num("km", 0, 100), cam: cam && { p: [clamp(cam[0], ...REACH.x), clamp(cam[1], ...REACH.y), clamp(cam[2], .5, REACH.z)], yaw: cam[3] / deg, pitch: clamp(cam[4], -86, 83) / deg, walk: Q.get("walk") === "1", glide: Q.get("glide") === "1" }, at: Q.get("at") || "vagen" }; }
 function params(moment) {
   const s = state, n = s.nav, o = [], add = (k, v) => o.push([k, String(v)]);
   if (s.tour.value) { add("tour", s.tour.value.id); if (s.tour.value.n) add("stop", s.tour.value.n + 1); }
@@ -22,6 +22,7 @@ function params(moment) {
   else { add("cam", [n.p.x, n.p.y, n.p.z, n.heading ?? 0, n.pitch * deg].map(r1).join(",")); if (n.mode === "walk") add("walk", 1); }
   return light();
   function light() {
+  if (s.year.value) add("year", s.year.value);
   if (s.live.value) add("live", 1); else { if (s.hour.value !== 17) add("hour", Math.round(s.hour.value * 100) / 100); if (s.season.value !== "summer") add("season", s.season.value); }
   if (!s.real.value) add("weather", WEATHER[s.weather.value]); else if (!s.live.value && o.some(([k]) => k === "hour" || k === "season")) add("weather", "now"); if (s.speed.value !== 1) add("speed", s.speed.value); if (s.paused.value) add("paused", 1); if (s.bare.value && !moment) add("ui", 0); if (moment || s.paused.value) add("t", Math.round(s.now()));
   return o; }

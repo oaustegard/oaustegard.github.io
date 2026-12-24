@@ -7,7 +7,7 @@ const aim = (p, l) => { const d = [l[0] - p[0], l[1] - p[1], l[2] - p[2]]; retur
 export const words = (t) => t.join(" ").split(/\s+/).length, seconds = (s) => Math.max(s.secs || 0, Math.round(5 + words(s.text) / 2.7));
 export class Guide {
   constructor(tours, nav, state, hooks) { Object.assign(this, { tours, nav, state, hooks, cur: null, n: 0, k: 0, t: 0, free: false }); for (const t of tours) t.minutes = Math.max(1, Math.round(t.stops.reduce((a, s) => a + seconds(s) + 5, 0) / 60)); }
-  start(id, n = 0, keep = false, cut = false) { const t = this.tours.find((x) => x.id === id); if (!t) return false; this.cur = t; if (t.light && !keep) this.hooks.light(t.light); this.show({ auto: true }); this.go(Math.max(0, Math.min(t.stops.length - 1, n)), cut); return true; }
+  start(id, n = 0, keep = false, cut = false) { const t = this.tours.find((x) => x.id === id); if (!t) return false; this.hooks.began?.(); this.cur = t; if (t.light && !keep) this.hooks.light(t.light); this.show({ auto: true }); this.go(Math.max(0, Math.min(t.stops.length - 1, n)), cut); return true; }
   show(o) { const t = this.cur, s = t.stops[this.n]; this.state.tour.value = { id: t.id, name: t.name, of: t.stops.length, n: this.n, title: s.title, text: s.text, wait: seconds(s), there: false, ...(this.state.tour.value?.id === t.id ? { auto: this.state.tour.value.auto } : {}), ...o }; }
   async go(n, cut = false) {
     const t = this.cur, s = t.stops[n], nav = this.nav; if (!s) return; this.n = n; this.t = this.k = 0; this.free = false; this.show({ there: false }); const turn = this.turn = (this.turn || 0) + 1; if (s.area) { await this.hooks.area(s.area); if (this.turn !== turn || this.cur !== t) return; }

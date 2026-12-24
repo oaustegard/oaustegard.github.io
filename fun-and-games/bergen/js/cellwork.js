@@ -62,7 +62,7 @@ function ground(D) {
 export function heightAt(hg, x, y) { const u = Math.max(0, Math.min(799.999, (x + H) / STEP)), v = Math.max(0, Math.min(799.999, (y + H) / STEP)), c = u | 0, r = v | 0, f = u - c, g = v - r, i = r * G + c; let s = 0, w = 0; for (const [z, k] of [[hg[i], (1 - f) * (1 - g)], [hg[i + 1], f * (1 - g)], [hg[i + G], (1 - f) * g], [hg[i + G + 1], f * g]]) if (z > SEA) { s += z * (k + 1e-6); w += k + 1e-6; } return w ? s / w : SEA; }
 
 const FLOOR = [2.75, 3.5, 3.45, 4.5, 6, 3];
-function houses(D, gone) {
+function houses(D, gone, era) {
   if (!D.hv) return null;
   const V = join16(D.hv), nv = V.length / 3, nb = D.hn.length / 3, zb = join16(D.hz), rows = Math.ceil(nb / 512), bt = new Float32Array(2048 * rows * 4), P = new Int16Array(nv * 4), N = new Float32Array(nv * 3), tall = new Int16Array(250 * 250).fill(SEA), solid = new Uint8Array(C * C / 8);
   let nw = 0, nf = 0; for (let b = 0; b < nb; b++) { nw += D.hn[nb + b]; nf += D.hn[2 * nb + b]; }
@@ -71,7 +71,7 @@ function houses(D, gone) {
     const n = D.hn[b], k = D.hn[nb + b], t = D.hn[2 * nb + b], z0 = zb[b] / 16, st = D.hc[b]; let x = sx, y = sy, z = 0, top = 0, cx = 0, cy = 0;
     for (let i = 0; i < n; i++) { if (i) { x += V[v + i]; y += V[v + i + nv]; } else { sx = x = (x + V[v]) << 16 >> 16; sy = y = (y + V[v + nv]) << 16 >> 16; } z += V[v + i + 2 * nv]; const o = (v + i) * 4, h = (z0 + z / 16 - Z0) * Q; P[o] = Math.max(-32700, Math.min(32700, x)); P[o + 1] = Math.max(-32700, Math.min(32700, y)); P[o + 2] = h; P[o + 3] = b; top = Math.max(top, z / 16); cx += x / n; cy += y / n; const c = Math.floor((x + H) / 256), r = Math.floor((y + H) / 256); if (c >= 0 && r >= 0 && c < 250 && r < 250) tall[r * 250 + c] = Math.max(tall[r * 250 + c], h); }
     const o = (Math.floor(b / 512) * 512 + b % 512) * 16; for (let q = 0; q < 3; q++) { bt[o + q] = sq(D.hc[(1 + q) * nb + b]); bt[o + 4 + q] = sq(D.hc[(4 + q) * nb + b]); } const low = z0 - D.hb[b] / 8; bt[o + 3] = st; bt[o + 7] = (b * .61803399) % 1; bt[o + 8] = z0; bt[o + 9] = low; bt[o + 10] = z0 + top; bt[o + 11] = FLOOR[st];
-    if (!gone.some((g) => Math.hypot(g[0] * Q - cx, g[1] * Q - cy) < g[2] * Q)) {
+    if (!(era?.codes[b] > era?.max) && !gone.some((g) => Math.hypot(g[0] * Q - cx, g[1] * Q - cy) < g[2] * Q)) {
       for (let i = 0; i < t; i++) {
         let a = v + D.hf[f + i], e = v + D.hf[f + t + i], c = v + D.hf[f + 2 * t + i]; const [A, B, K] = [a * 4, e * 4, c * 4], x1 = P[B] - P[A], y1 = P[B + 1] - P[A + 1], z1 = P[B + 2] - P[A + 2], x2 = P[K] - P[A], y2 = P[K + 1] - P[A + 1], z2 = P[K + 2] - P[A + 2]; let nx = y1 * z2 - z1 * y2, ny = z1 * x2 - x1 * z2, nz = x1 * y2 - y1 * x2; if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; } for (const q of [a, e, c]) { N[q * 3] += nx; N[q * 3 + 1] += ny; N[q * 3 + 2] += nz; } ri[rt++] = a; ri[rt++] = e; ri[rt++] = c;
         raster((P[A] + H) / Q - .5, (P[A + 1] + H) / Q - .5, (P[B] + H) / Q - .5, (P[B + 1] + H) / Q - .5, (P[K] + H) / Q - .5, (P[K + 1] + H) / Q - .5, C, (c, r) => { const q = r * C + c; solid[q >> 3] |= 128 >> (q & 7); });
@@ -105,8 +105,8 @@ function glow(D) {
   for (let i = 0; i < k; i++) { const x = L[i] / 8, y = L[i + k] / 8, a = D.la[i] / 255 * 6.2832 + Math.PI; lamps.set([x, y, a], i * 3); const u = (x + 1000 + Math.cos(a) * 1.4) / 2.5 - .5, v = (1000 - y - Math.sin(a) * 1.4) / 2.5 - .5, R = 10.4; for (let r = Math.max(0, Math.ceil(v - R)); r <= Math.min(n - 1, v + R); r++) for (let c = Math.max(0, Math.ceil(u - R)); c <= Math.min(n - 1, u + R); c++) { const q = r * n + c; o[q] = Math.min(255, o[q] + f(Math.hypot(c - u, r - v) / R)); } }
   return { lampMap: o, lamps };
 }
-async function cell({ url, gone, px }) {
-  const D = await unpack(url), t0 = performance.now(), pic = new Blob([D.g], { type: "image/webp" }), [ga, mid] = await Promise.all([image(pic, px), image(D.c)]), [i, j] = D.meta.cell, g = ground(D), t = trees(D, g.hg, i, j), h = houses(D, gone || []), l = glow(D);
+async function cell({ url, gone, px, era }) {
+  const D = await unpack(url), t0 = performance.now(), pic = new Blob([D.g], { type: "image/webp" }), [ga, mid] = await Promise.all([image(pic, px), image(D.c)]), [i, j] = D.meta.cell, g = ground(D), t = trees(D, g.hg, i, j), h = houses(D, gone || [], era), l = glow(era?.old ? {} : D); if (era?.old) D.meta.boats = [];
   const pairs = (q) => { const o = []; for (let k = 0; k < q.length; k += 2) o.push([q[k] + i * C + C / 2, q[k + 1] + j * C + C / 2]); return o; }; for (const l of D.meta.lakes) { l.r = pairs(l.r); l.h = l.h.map(pairs); }
   const out = { meta: D.meta, pic, ga, mid, g, t, h, ...l, ms: Math.round(performance.now() - t0) }, tr = [ga, mid]; for (const o of [g, t, h || {}, l]) for (const v of Object.values(o)) if (ArrayBuffer.isView(v)) tr.push(v.buffer); return [out, [...new Set(tr)]];
 }

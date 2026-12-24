@@ -100,9 +100,9 @@ function krossnes(S, g) {
   prop(b); finish(l, E, -3.57, S.lamps, 9.5, 0, l.L, -1); return { l, edge: () => E, end: l.L, lamps: S.lamps, mid };
 }
 
-// Builds all three, lays their decks into the walkable ground, and returns the lines that traffic follows.
+// Builds those that stand in the year shown, lays their decks into the walkable ground, and returns the lines that traffic follows.
 export function bridges(spans, g) {
-  const by = Object.fromEntries(spans.map((s) => [s.name, s])), out = [nordhordland(by.Nordhordlandsbrua, g), hagelsund(by["Gamle Hagelsundbrua"], g), krossnes(by.Krossnessundbrua, g)];
+  const make = { Nordhordlandsbrua: nordhordland, "Gamle Hagelsundbrua": hagelsund, Krossnessundbrua: krossnes }, out = spans.map((s) => make[s.name](s, g));
   for (const q of out) for (let s = 0; s <= q.end + 6; s += .5) { const [r, L] = q.edge(s); for (let o = r + .5; o < L - .3; o += .5) { const v = q.l.at(s, o); g.set(v[0], v[1], v[2] + .03); } g.lift(q.l.raw(s)[0], q.l.raw(s)[1], q.l.raw(s)[2] + 3); }
   return out;
 }
