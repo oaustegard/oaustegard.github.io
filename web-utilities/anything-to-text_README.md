@@ -93,6 +93,12 @@ first place.
   tokens a second, so a dense page takes well under a minute. It comes from the
   [nemotron-parse-pack](https://austegard.com/experiments/nemotron-parse-pack/web/) experiment.
   Without WebGPU it falls back to PP-OCRv6 small.
+- **Very long pages** (a screenshot of a whole article, a long receipt, a wide strip) are cut into
+  slices, because every OCR model shrinks a page until its longest side fits and the print gets too small. A page more than 4 times
+  longer than wide is cut (2.5 times for Nemotron). Each cut follows the emptiest path from edge to edge, so it
+  runs between lines, also when the page is tilted, and a paragraph or table that a cut divides is joined again. A long
+  page with several columns of text can come out in the wrong order, one slice after the other. PP-OCRv6 reads every
+  large page in overlapping tiles instead ([write-up](https://github.com/oaustegard/experiments/blob/main/page-slices/RESULTS.md)).
 - **PDFs are hybrid**: each page first tries pdf.js's embedded text layer (exact,
   instant, no model). Only text-less pages (scans) fall through to OCR, so a
   born-digital PDF never loads an OCR model. Any page can be forced through OCR

@@ -887,7 +887,7 @@ const PDF_DOC_OPTS = {
 };
 
 
-const BUILD = "2026-12-24-pleias"; /* keep equal to anything-to-text_build.json */
+const BUILD = "2026-12-24-slices"; /* keep equal to anything-to-text_build.json */
 const relay = (window.Relay || { start() { return this; }, log() {}, warn() {}, error() {} }).start({ page: "anything-to-text", build: BUILD });
 window.a2tRelay = relay; /* the transcriber module below logs through the same relay */
 /* With logging on (?log=1), count the GPU buffers every engine creates and destroys, so the log shows live
@@ -1206,6 +1206,7 @@ async function recognizeIndra(pg, canvas, reader = indra, engine = "indra") {
   pg.words = wordBoxes(items, sw, sh);
   /* boxes of a page Indra turned are in the turned frame, not the preview's */
   pg.turned = !!(page.rotation || page.vertical);
+  pg.rotation = page.rotation || 0;
   pg.markdown = page.markdown;
   pg.text = page.markdown || pg.lines.join("\n");
   pg.engine = engine;
@@ -2100,10 +2101,51 @@ function indraFallback(role) {
   return sub;
 }
 
+/* ---------- very tall and very wide pages ----------
+   Every OCR model shrinks a page until its longest side fits, so a screenshot of a whole article or a long
+   receipt reaches it as a thin strip. Such a page is cut into slices first (oaustegard/experiments page-slices):
+   each cut follows the emptiest path from edge to edge, so it runs between lines, also on a tilted page. The
+   slices are read one by one and joined in order. SLICE_OVER: how many times longer than wide a page must be;
+   Nemotron takes the whole page as one 1664 x 2048 image, so it loses print sooner. PP-OCRv6 is not here:
+   recognizeTiled cuts every large page for it. */
+const SLICES = "https://experiments.austegard.com/page-slices/web/slices.js";
+const SLICE_OVER = { indra: 4, indratiny: 4, pleias: 4, ocria: 4, tesseract: 4, nemotron: 2.5 };
+async function readOcr(model, out, canvas, role) {
+  const over = SLICE_OVER[model], W = canvas.width, H = canvas.height;
+  if (!over || Math.max(W, H) <= over * Math.min(W, H)) return readWhole(model, out, canvas, role);
+  let mod, slices = null;
+  try {
+    mod = await import(window.SLICES_URL || SLICES);
+    slices = mod.planSlices(canvasToGray(canvas), { over });
+  } catch (e) { relay.warn("slicing failed, reading the page whole", { e: (e && e.message) || String(e) }); }
+  if (!slices) return readWhole(model, out, canvas, role);
+  relay.log("slices", { image: out.image, w: W, h: H, model, slices: slices.map(s => [s.w, s.h, s.crossed]) });
+  const parts = [];
+  for (let i = 0; i < slices.length; i++) {
+    const part = { image: out.image + " (part " + (i + 1) + " of " + slices.length + ")" };
+    const cv = mod.cutCanvas(canvas, slices[i]);
+    /* a model that could not start hands the first part to its substitute; the rest go there too */
+    try { await readWhole(i ? parts[0].model : model, part, cv, role); } finally { freeCanvas(cv); }
+    parts.push(part);
+  }
+  const order = mod.sliceOrder(parts.map(p => ({ rotation: p.rotation, lines: p.lines }))), read = order.map(i => parts[i]);
+  /* boxes from a part's own 0..1 to the page's; a part the model turned has them in another frame */
+  const place = (list, i) => (list || []).map(b => ({ ...b, x: (b.x * parts[i].pageW + slices[i].x) / W, y: (b.y * parts[i].pageH + slices[i].y) / H,
+                                                       w: b.w * parts[i].pageW / W, h: b.h * parts[i].pageH / H }));
+  const count = parts.reduce((n, p) => n + p.lines.length, 0);
+  Object.assign(out, {
+    source: "ocr", model: parts[0].model, engine: parts[0].engine, pageW: W, pageH: H, turned: parts.some(p => p.turned),
+    lines: read.flatMap(p => p.lines), words: order.flatMap(i => place(parts[i].words, i)), segments: order.flatMap(i => place(parts[i].segments, i)),
+    markdown: parts.some(p => p.markdown) ? mod.joinMarkdown(read.map(p => p.markdown || p.text), order.turned % 180 ? null : slices) : null,
+    meanConf: count ? parts.reduce((n, p) => n + (p.meanConf || 0) * p.lines.length, 0) / count : 0,
+  });
+  out.text = out.markdown || out.lines.join("\n");
+}
+
 /* Read one rendered page with one model. The result (source, lines, text, markdown,
    segments, meanConf, engine, model, pageW/H) is written onto `out`: the page itself for
    the primary model, page.alt for the compare model. */
-async function readOcr(model, out, canvas, role) {
+async function readWhole(model, out, canvas, role) {
   const t0 = performance.now();
   out.markdown = null; out.engine = null; out.model = model; out.turned = false;
   if (model === "indratiny") {
