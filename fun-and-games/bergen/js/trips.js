@@ -22,7 +22,10 @@ class Trip {
     this.halts = m.stops.map(([name, i], k) => ({ name, i: Math.round(i), stay: k === 0 || k === m.stops.length - 1 || /terminal/.test(name) })); for (const h of this.halts) if (h.stay) v[h.i] = 0; v[0] = v[n - 1] = 0;
     for (let i = 1; i < n; i++) v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * PULL * (s[i] - s[i - 1]))); for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * PULL * (s[i + 1] - s[i])));
     this.wait = new Map(this.halts.filter((h) => h.stay && h.i > 0 && h.i < n - 1).map((h) => [h.i, HALT])); t[0] = 4; for (let i = 1; i < n; i++) t[i] = t[i - 1] + (this.wait.get(i - 1) || 0) + 2 * (s[i] - s[i - 1]) / Math.max(.8, v[i] + v[i - 1]); this.T = t[n - 1];
+    const long = m.tubes.find(([a, b]) => s[b] - s[a] > 1500); this.quit = Infinity; if (long) for (let i = long[1]; i > long[0]; i--) if (this.deep(i)) this.quit = i;
   }
+  // Nothing outside can be seen from here: a tunnel, with more than 300 m to either end.
+  deep(i) { const { s } = this, d = s[Math.floor(i)]; return this.tubes.some(([a, b]) => d - s[a] > 300 && s[b] - d > 300); }
   // How far the bus has come after so many seconds.
   far(c) { const { t, s, n } = this; if (c <= t[0]) return 0; if (c >= t[n - 1]) return this.L; let a = 0, b = n - 1; while (b - a > 1) { const m = (a + b) >> 1; t[m] <= c ? a = m : b = m; } const w = this.wait.get(a) || 0, f = Math.max(0, c - t[a] - w) / (t[b] - t[a] - w || 1); return s[a] + (s[b] - s[a]) * Math.min(1, f); }
   at(d, o) { const { s, P, n } = this; d = Math.max(0, Math.min(this.L, d)); let a = 0, b = n - 1; while (b - a > 1) { const m = (a + b) >> 1; s[m] <= d ? a = m : b = m; } const f = (d - s[a]) / (s[b] - s[a] || 1); for (let k = 0; k < 3; k++) o[k] = P[a * 3 + k] + (P[b * 3 + k] - P[a * 3 + k]) * f; o.i = a + f; return o; }
@@ -38,10 +41,14 @@ export class Trips {
   stop() { this.on = null; this.see(this.bus, false); dodge.want = false; }
   // The bus on the road, by two points an axle distance apart; `dark` tells the cabin how far into a tunnel it is, and `tuck` pulls the outside camera in under its roof.
   move(dt, aboard = false) {
-    const t = this.on, q = this.q; if (!t) return; this.clock = Math.min(t.T + 1, this.clock + dt); const d = Math.max(3.2, Math.min(t.L - 3.2, t.far(this.clock))); t.at(d + 3, A); t.at(d - 3, B); const dx = A[0] - B[0], dy = A[1] - B[1], i = this.i = (A.i + B.i) / 2;
+    const t = this.on, q = this.q; if (!t) return; this.clock = Math.min(t.T + 1, this.clock + dt); const d = this.d = Math.max(3.2, Math.min(t.L - 3.2, t.far(this.clock))); t.at(d + 3, A); t.at(d - 3, B); const dx = A[0] - B[0], dy = A[1] - B[1], i = this.i = (A.i + B.i) / 2;
     q.x = (A[0] + B[0]) / 2; q.y = (A[1] + B[1]) / 2; q.z = (A[2] + B[2]) / 2 + .05; q.a = Math.atan2(dy, dx); q.p = Math.atan2(A[2] - B[2], Math.hypot(dx, dy) || 1); q.dark = q.tuck = 0; for (const [a, b] of t.tubes) { q.dark = Math.max(q.dark, Math.min(1, (i - a) / 6, (b - i) / 6)); q.tuck = Math.max(q.tuck, Math.min(1, (i - a + 1) / 5, (b + 8 - i) / 3)); }
     this.bus.rotation.set(0, -q.p, q.a, "ZYX"); this.bus.position.set(q.x, q.y, q.z); this.bus.updateMatrixWorld(true); this.see(this.bus, !aboard); dodge.want = true; dodge.x = q.x + dx * 1.5; dodge.y = q.y + dy * 1.5;
   }
+  // Points along the road from here to `m` metres on, with their distance, but none from which only the walls of a tunnel can be seen.
+  ahead(m) { const t = this.on, out = []; for (let a = 0; a <= m; a += 250) { t.at(this.d + a, A); if (!t.deep(A.i)) out.push([A[0], A[1], a]); if (this.d + a >= t.L) break; } return out; }
+  // The bus has left the town for good: it is well into the long tunnel, or past it.
+  gone() { return !!this.on && this.i > this.on.quit; }
   // What the display in the bus says.
   sign() { const t = this.on; if (!t) return ""; const L = t.halts, h = L.find((q) => q.i > this.i + 2); return this.clock >= t.T ? `${L.at(-1).name}, last stop` : h ? `Next stop: ${h.name}` : `Next stop: ${L.at(-1).name}`; }
   // Tubes with a road, walls and lamps, and a concrete face with a dark opening at each end.

@@ -5,7 +5,7 @@ import { scene, shadowScene, cast, plainDepth, groundDepth, texture, groundMat, 
 import { kit, TFS, structures, moored, instanced, place, bound, fine, prop, carGeo, CARS, rng, dodge } from "./props.js";
 import { Builder, M } from "./build.js";
 import { busGeo } from "./movers.js";
-import { bitmap, inside, join16, join32, planks, CARRIES } from "./data.js";
+import { free, bitmap, inside, join16, join32, planks, CARRIES } from "./data.js";
 const C = 2000, SC = 1 / 32, Z0 = 480, SEA = (-3 - Z0) * 32, G = 801, attr = (a, n, norm = false) => new T.BufferAttribute(a, n, norm), gap = (x0, y0, x, y) => Math.hypot(Math.max(x0 - x, 0, x - x0 - C), Math.max(y0 - y, 0, y - y0 - C));
 
 // ---- workers --------------------------------------------------------------------------------------------------------
@@ -73,7 +73,7 @@ function hang(bridges) {
 }
 
 // Vertex data that nothing reads again is dropped from memory as soon as the graphics card has it.
-const NONE = new Uint8Array(0), once = (a, n, norm) => attr(a, n, norm).onUpload(function () { this.array = NONE; });
+const NONE = new Uint8Array(0), once = (a, n, norm) => attr(a, n, norm).onUpload(function () { free(this.array); this.array = NONE; });
 const FULL = 350;     // on a phone, squares farther off than this get a smaller picture of their ground
 // ---- a cell in the scene --------------------------------------------------------------------------------------------
 const pole = () => { const b = new Builder(); b.color(0x6d7478, M.gloss).tube([0, 0, 0], [0, 0, 7.2], .075, .05, 5).tube([0, 0, 7.2], [1.5, 0, 7.5], .04, .035, 4); b.color(0x3a3f42, M.gloss).box(1.65, 0, 7.46, .62, .2, .08); b.color(0xffd9a0, M.glow).box(1.65, 0, 7.41, .5, .16, .05); return b.geo(); }; let lampGeo = null, none = null;
@@ -101,7 +101,7 @@ class Cell {
   thin(eye, k) { for (const q of this.trees) { const d = Math.max(1, Math.hypot(q.x - eye.x, q.y - eye.y, q.z - eye.z) - 420); q.f.instanceCount = Math.ceil(q.n * Math.min(1, (900 * k / d) ** 1.4)); } }
   drop() {
     this.gone = true;
-    this.show(false); scene.remove(this.g); shadowScene.remove(this.s); const mine = new Set(); this.g.traverse((o) => { if (!o.geometry) return; const g = o.geometry; mine.add(o); if (g.attributes.position === puff.p) { g.deleteAttribute("position"); g.index = null; } g.dispose(); if (o.material !== pm && o.material.uniforms?.uCore === this.own.uCore) o.material.dispose(); if (o.isInstancedMesh) { o.dispose(); o.twin?.dispose(); } }); for (let i = fine.length - 1; i >= 0; i--) if (mine.has(fine[i][0])) fine.splice(i, 1); for (const t of this.tex) { t.image?.close?.(); t.dispose(); } this.D = this.ground = this.boats = this.late = null;
+    this.show(false); scene.remove(this.g); shadowScene.remove(this.s); const mine = new Set(); this.g.traverse((o) => { if (!o.geometry) return; const g = o.geometry; mine.add(o); if (g.attributes.position === puff.p) { g.deleteAttribute("position"); g.index = null; } g.dispose(); if (o.material !== pm && o.material.uniforms?.uCore === this.own.uCore) o.material.dispose(); if (o.isInstancedMesh) { o.dispose(); o.twin?.dispose(); } }); for (let i = fine.length - 1; i >= 0; i--) if (mine.has(fine[i][0])) fine.splice(i, 1); for (const t of this.tex) { t.image?.close?.(); t.dispose(); } const { g, t } = this.D || {}; if (g) free(g.hg, g.land, this.ground.solid, this.ground.tall, t.A, t.K); this.D = this.ground = this.boats = this.late = null;
   }
 }
 
@@ -152,13 +152,13 @@ export class Region {
     this.hills = { a: hills, box, w, h }; const m = groundMat({ ga: this.sat, mid: this.sat, far: this.sat }, 2, [0, 0, 1, 1], { uHole: { value: this.hole } }), G = new Map(); for (const b of blocks) { const k = Math.floor(b.i / 4) + "_" + Math.floor(b.j / 4); (G.get(k) || G.set(k, []).get(k)).push(b); }
     for (const [k, B] of G) {
       const [gi, gj] = k.split("_").map((v) => v * 4), sum = (f) => B.reduce((s, b) => s + f(b), 0), nv = sum((b) => b.p.length / 4), P = new B[0].p.constructor(nv * 4), N = new B[0].nr.constructor(nv * 4), g = new T.BufferGeometry(), q = { g, parts: [], mesh: null }, lo = Math.min(...B.map((b) => b.lo)), hi = Math.max(...B.map((b) => b.hi)); let o = 0;
-      for (const b of B) { P.set(b.p, o * 4); N.set(b.nr, o * 4); const n = b.p.length / 4, x = (b.i - gi) * 200, y = (b.j - gj) * 200, ix = new Uint32Array(b.ix.length); for (let v = o; v < o + n; v++) { P[v * 4] += x; P[v * 4 + 1] += y; } for (let v = 0; v < ix.length; v++) ix[v] = b.ix[v] + o; const part = { ix, on: true, q }; q.parts.push(part); this.wide.set(b.i + "_" + b.j, part); o += n; }
-      g.setAttribute("position", attr(P, 4)); g.setAttribute("nrm", attr(N, 4, true)); const I = new (nv < 65536 ? Uint16Array : Uint32Array)(sum((b) => b.ix.length)); g.setIndex(attr(I, 1)); g.index.setUsage(T.DynamicDrawUsage); g.boundingBox = new T.Box3(new T.Vector3(0, 0, lo * 4), new T.Vector3(800, 800, hi * 4)); g.boundingSphere = new T.Sphere(new T.Vector3(400, 400, (lo + hi) * 2), Math.hypot(566, (hi - lo) / 20));
+      for (const b of B) { P.set(b.p, o * 4); N.set(b.nr, o * 4); const n = b.p.length / 4, x = (b.i - gi) * 200, y = (b.j - gj) * 200, part = { ix: b.ix, o, on: true, q }; for (let v = o; v < o + n; v++) { P[v * 4] += x; P[v * 4 + 1] += y; } free(b.p, b.nr); q.parts.push(part); this.wide.set(b.i + "_" + b.j, part); o += n; }
+      g.setAttribute("position", once(P, 4)); g.setAttribute("nrm", once(N, 4, true)); const I = new (nv < 65536 ? Uint16Array : Uint32Array)(sum((b) => b.ix.length)); g.setIndex(attr(I, 1)); g.index.setUsage(T.DynamicDrawUsage); g.boundingBox = new T.Box3(new T.Vector3(0, 0, lo * 4), new T.Vector3(800, 800, hi * 4)); g.boundingSphere = new T.Sphere(new T.Vector3(400, 400, (lo + hi) * 2), Math.hypot(566, (hi - lo) / 20));
       const e = q.mesh = new T.Mesh(g, m); e.position.set(gi * C, gj * C, 0); e.scale.set(10, 10, .25); e.updateMatrixWorld(true); e.matrixAutoUpdate = false; scene.add(cast(e, plainDepth)); this.patch.add(q);
     }
     for (const [k, c] of this.all) if (c.shown) this.cover(k, true); this.mend();
   }
-  mend() { for (const q of this.patch) { let n = 0; for (const p of q.parts) if (p.on) { q.g.index.array.set(p.ix, n); n += p.ix.length; } q.g.index.needsUpdate = true; q.g.setDrawRange(0, n); q.mesh.visible = q.mesh.twin.visible = n > 0; } this.patch.clear(); }
+  mend() { for (const q of this.patch) { let n = 0; for (const p of q.parts) if (p.on) { const I = q.g.index.array, { ix, o } = p; for (let v = 0; v < ix.length; v++) I[n++] = ix[v] + o; } q.g.index.needsUpdate = true; q.g.setDrawRange(0, n); q.mesh.visible = q.mesh.twin.visible = n > 0; } this.patch.clear(); }
   setHomes(D) { this.homes = homes(D); for (const [k, c] of this.all) if (c.shown) this.cover(k, true); }
   setRoads(D) { this.traffic = new Traffic(D, this.small); this.traffic.off = !!this.era?.old; }
   cover(k, v) { const w = this.wide.get(k), m = this.homes?.get(k); if (w && w.on === v) { w.on = !v; this.patch.add(w.q); } if (m) { const far = !v && !(this.era?.old && k in this.era.codes); m.visible = far; if (m.twin) m.twin.visible = far; } }
@@ -166,12 +166,17 @@ export class Region {
   cell(x, y) { const c = this.all.get(Math.floor(x / C) + "_" + Math.floor(y / C)); return c?.ground ? c : null; }
   // Which cells should be there for a camera at p: those within reach, and all around a detailed square that is in reach.
   want(p, R = this.R) { const out = []; for (const k in this.index) { const [i, j] = k.split("_").map(Number), d = Math.hypot(gap(i * C, j * C, p.x, p.y), Math.max(0, p.z - 700) * .8); if (d < R) out.push([d, k]); } for (const q of [this.town, this.inner]) { const b = q.box, d = Math.hypot(Math.max(b[0] - p.x, 0, p.x - b[2]), Math.max(b[1] - p.y, 0, p.y - b[3])); if (d < R * 1.1 && p.z < 3500) for (const k of q.ids) if (!out.some((o) => o[1] === k)) out.push([d + 1, k]); } return out.sort((a, b) => a[0] - b[0]); }
+  // On a bus trip they are the ones beside the road ahead: `p` are points along it with their distance from here, and `r` is how far to its sides.
+  along({ p, r }, more = 0) {
+    const out = [], near = (b, x, y) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - y, 0, y - b[3])), all = new Set(); for (const [q, m] of [[this.town, r], [this.inner, this.R * 1.1]]) if (p.some(([x, y]) => near(q.box, x, y) < m + more)) for (const k of q.ids) all.add(k);
+    for (const k in this.index) { if (!this.townUp && this.townSet.has(k)) continue; const [i, j] = k.split("_").map(Number); let m = all.has(k) ? 4000 : 1e9; for (const [x, y, a] of p) { const d = gap(i * C, j * C, x, y); if (d < r + more) m = Math.min(m, a + d); } if (m < 1e9) out.push([m, k]); } return out.sort((a, b) => a[0] - b[0]);
+  }
   async load(k, old = null) {
     const c = new Cell(k); if (!old) this.all.set(k, c); c.era = this.era; this.busy++; const [i, j] = [c.i, c.j], t = performance.now();
-    try { const D = await this.crew.ask("cell", { url: this.base + k + ".bin.gz", px: this.small && gap(c.x0, c.y0, this.eye.x, this.eye.y) > FULL ? 512 : 0, era: this.era && { old: this.era.old, max: this.era.max, codes: this.era.codes[k] || "" }, gone: this.gone.filter((g) => Math.floor(g[0] / C) === i && Math.floor(g[1] / C) === j).map((g) => [g[0] - c.x0 - 1000, g[1] - c.y0 - 1000, g[2] || 14]) }); this.ready.push([c, D, old]); this.stat = { k, ms: Math.round(performance.now() - t), work: D.ms }; }
+    try { const D = await this.crew.ask("cell", { url: this.base + k + ".bin.gz", px: this.small && (this.route?.fast || gap(c.x0, c.y0, this.eye.x, this.eye.y) > FULL) ? 512 : 0, era: this.era && { old: this.era.old, max: this.era.max, codes: this.era.codes[k] || "" }, gone: this.gone.filter((g) => Math.floor(g[0] / C) === i && Math.floor(g[1] / C) === j).map((g) => [g[0] - c.x0 - 1000, g[1] - c.y0 - 1000, g[2] || 14]) }); this.ready.push([c, D, old]); this.stat = { k, ms: Math.round(performance.now() - t), work: D.ms }; }
     catch (e) { if (this.all.get(k) === c) this.all.delete(k); const n = (this.failed.get(k)?.n || 0) + 1; this.failed.set(k, { n, t: performance.now() }); this.log?.("cell failed", { k, n, e: String(e?.message || e).slice(0, 200) }); } finally { this.busy--; }
   }
-  attach() { const q = this.ready.shift(); if (!q) { for (const c of this.all.values()) if (c.late) { c.late(); return true; } return false; } const [c, D, old] = q; if (c.era !== this.era || old && this.all.get(c.id) !== old) { D.ga.close?.(); D.mid.close?.(); if (this.all.get(c.id) === c) this.all.delete(c.id); return true; } if (old) { const v = old.shown; old.drop(); this.all.set(c.id, c); c.show(v); } scene.add(c.g); shadowScene.add(c.s); c.build(D, this.sat, null); this.fresh = true; return true; }
+  attach() { const q = this.ready.shift(); if (!q) { for (const c of this.all.values()) if (c.late) { c.late(); return true; } return false; } const [c, D, old] = q; if (c.era !== this.era || this.route && this.far && !this.far.has(c.id) || old && this.all.get(c.id) !== old) { D.ga.close?.(); D.mid.close?.(); if (this.all.get(c.id) === c) this.all.delete(c.id); return true; } if (old) { const v = old.shown; old.drop(); this.all.set(c.id, c); c.show(v); } scene.add(c.g); shadowScene.add(c.s); c.build(D, this.sat, null); this.fresh = true; return true; }
   // The houses around Flatøy follow the year it is shown in: `codes` has a digit for every house of a cell, and those above `max` were built later.
   // The cells concerned are built again and take the place of the present ones as they come in.
   dated(era) { if (this.era === era) return; this.era = era; const L = Object.keys(this.codes ||= era.codes); if (this.traffic) this.traffic.off = !!era?.old; for (const k of L) { const c = this.all.get(k); if (c?.D) this.load(k, c); if (this.homes) this.cover(k, !!c?.shown); } }
@@ -183,9 +188,9 @@ export class Region {
   }
   update(cam, t, k, now) {
     this.eye.copy(cam); const p = cam;
-    if (now - (this.tick || 0) > 200) { this.tick = now; const L = this.want(p); if (this.goal) { if (now > this.goal.until) this.goal = null; else L.push(...this.want(this.goal, Math.min(this.R, 1700))); } const keep = new Set(L.map((o) => o[1])); for (const [, q] of L) { if (this.busy >= (this.small ? 2 : 4)) break; const f = this.failed.get(q); if (!this.all.has(q) && !(f && now - f.t < 4000 * 2 ** f.n)) this.load(q); }
-      const far = new Set(this.want(p, this.R + (this.small ? 700 : 1300)).map((o) => o[1])); for (const [q, c] of this.all) if (c.D && !far.has(q) && !keep.has(q)) { this.cover(q, false); c.drop(); this.all.delete(q); this.fresh = true; } }
-    this.attach(); this.reveal(); const C2 = [...this.all.values()]; for (const c of C2) { if (!c.shown) continue; c.thin(p, k * tu.uThin.value / 900); const d = gap(c.x0, c.y0, p.x, p.y); if (c.boats && d < 500) c.boats.update(t); if (this.small && (d < FULL ? c.px < 1024 : d > FULL + 250 && c.px > 512)) c.sharpen(d < FULL ? 1024 : 512); } const changed = this.fresh; this.grove.fill(C2, p.x, p.y, this.fresh, Math.min(1, k)); this.fresh = false; this.traffic?.update(t, p); return changed;
+    if (now - (this.tick || 0) > 200) { this.tick = now; const L = this.route ? this.along(this.route) : this.want(p); if (this.goal) { if (now > this.goal.until) this.goal = null; else L.push(...this.want(this.goal, Math.min(this.R, 1700))); } const keep = new Set(L.map((o) => o[1])); for (const [, q] of L) { if (this.busy >= (this.small ? 2 : 4)) break; const f = this.failed.get(q); if (!this.all.has(q) && !(f && now - f.t < 4000 * 2 ** f.n)) this.load(q); }
+      const far = this.far = new Set((this.route ? this.along(this.route, 250) : this.want(p, this.R + (this.small ? 700 : 1300))).map((o) => o[1]).concat(...keep)); for (const [q, c] of this.all) if (c.D && !far.has(q)) { this.cover(q, false); c.drop(); this.all.delete(q); this.fresh = true; } }
+    this.attach(); this.reveal(); const C2 = [...this.all.values()]; for (const c of C2) { if (!c.shown) continue; c.thin(p, k * tu.uThin.value / 900); const d = gap(c.x0, c.y0, p.x, p.y); if (c.boats && d < 500) c.boats.update(t); if (this.small && !this.route?.fast && (d < FULL ? c.px < 1024 : d > FULL + 250 && c.px > 512)) c.sharpen(d < FULL ? 1024 : 512); } const changed = this.fresh; this.grove.fill(C2, p.x, p.y, this.fresh, Math.min(1, k)); this.fresh = false; this.traffic?.update(t, p); return changed;
   }
   // Which detailed square the camera is in, if any.
   area(x, y, north) { const b = this.town.box, c = this.inner.box; return x > b[0] && x < b[2] && y > b[1] && y < b[3] ? "town" : north && this.whole && x > c[0] && x < c[2] && y > c[1] && y < c[3] ? "flatoy" : null; }

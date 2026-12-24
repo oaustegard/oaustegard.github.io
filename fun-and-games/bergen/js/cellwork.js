@@ -1,7 +1,7 @@
 // Worker: fetches one 2 km cell written by pipeline/cells.py and turns it into vertex arrays, textures and lookup grids.
 // Positions are in 1/32 m from the middle of the cell, heights in 1/32 m from 480 m above the sea.
 import Delaunator from "../vendor/delaunator.js";
-import { unpack, join16, join32, cumsum } from "./data.js";
+import { unpack, join16, join32, cumsum, free } from "./data.js";
 const Q = 32, Z0 = 480, C = 2000, H = C / 2 * Q, G = 801, STEP = 80, SEA = (-3 - Z0) * Q;     // height grid: 801 x 801 points, 2.5 m apart
 const sq = (v) => (v / 255) ** 2, hash = (a, b) => { let h = Math.imul(a, 374761393) + Math.imul(b, 668265263) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
 const image = (a, width) => createImageBitmap(a instanceof Blob ? a : new Blob([a], { type: "image/webp" }), { colorSpaceConversion: "none", premultiplyAlpha: "none", ...(width ? { resizeWidth: width, resizeHeight: width, resizeQuality: "medium" } : {}) });
@@ -108,7 +108,7 @@ function glow(D) {
 async function cell({ url, gone, px, era }) {
   const D = await unpack(url), t0 = performance.now(), pic = new Blob([D.g], { type: "image/webp" }), [ga, mid] = await Promise.all([image(pic, px), image(D.c)]), [i, j] = D.meta.cell, g = ground(D), t = trees(D, g.hg, i, j), h = houses(D, gone || [], era), l = glow(era?.old ? {} : D); if (era?.old) D.meta.boats = [];
   const pairs = (q) => { const o = []; for (let k = 0; k < q.length; k += 2) o.push([q[k] + i * C + C / 2, q[k + 1] + j * C + C / 2]); return o; }; for (const l of D.meta.lakes) { l.r = pairs(l.r); l.h = l.h.map(pairs); }
-  const out = { meta: D.meta, pic, ga, mid, g, t, h, ...l, ms: Math.round(performance.now() - t0) }, tr = [ga, mid]; for (const o of [g, t, h || {}, l]) for (const v of Object.values(o)) if (ArrayBuffer.isView(v)) tr.push(v.buffer); return [out, [...new Set(tr)]];
+  const out = { meta: D.meta, pic, ga, mid, g, t, h, ...l, ms: Math.round(performance.now() - t0) }, tr = [ga, mid]; for (const o of [g, t, h || {}, l]) for (const v of Object.values(o)) if (ArrayBuffer.isView(v)) tr.push(v.buffer); const keep = new Set(tr); free(...Object.values(D).filter((v) => ArrayBuffer.isView(v) && !keep.has(v.buffer))); return [out, [...keep]];
 }
 
 // The coarse hills: one small mesh for each 2 km square, its surface at the treetops, with an apron so that no gap shows at its edges.

@@ -1,7 +1,7 @@
 // The second detailed area: Flatøy and its bridges, 15 km north of the city. Nothing here is fetched until someone goes there.
 import * as T from "../vendor/three-lite.js";
 import { U } from "./glsl.js";
-import { unpack, bitmap, bytes, Ground, Path } from "./data.js";
+import { unpack, bitmap, bytes, free, Ground, Path } from "./data.js";
 import { scene, shadowScene, terrain, buildings, texture, grounds } from "./world.js";
 import { YEARS, dated } from "./past.js";
 import { Trees, sownWoods, structures, parked, lampPosts, moored, carGeo, rng, kerbs, lanes, fine } from "./props.js";
@@ -47,7 +47,7 @@ export class Store {
   }
   rest() {
     if (!this.awake || this.asked) return; this.awake = false; for (const q of this.parts) { q.show(false); q.g.traverse((m) => { m.geometry?.dispose(); if (m.isInstancedMesh) { m.dispose(); m.twin?.dispose(); } }); }
-    const A = this.arrays(), as = A.map((a) => a.array); this.box = { A, as: as.map((v) => [v.constructor, v.byteLength]), blob: new Blob(as) }; for (const a of A) a.array = new a.array.constructor(0);
+    const A = this.arrays(), as = A.map((a) => a.array); this.box = { A, as: as.map((v) => [v.constructor, v.byteLength]), blob: new Blob(as) }; for (const a of A) a.array = new a.array.constructor(0); free(...as);
     for (const [t] of this.pics) { t.image?.close?.(); t.image = new ImageData(1, 1); t.dispose(); } for (const t of this.plain) t.dispose();
   }
   wake() {

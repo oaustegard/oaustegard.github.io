@@ -14,13 +14,17 @@ export async function unpack(url, onBytes) {
   const n = new DataView(b.buffer).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(b.subarray(4, 4 + n))), a = {};
   // Every array gets memory of its own, so that a small one kept for later does not hold on to the whole file.
   for (const [k, [t, shape, off]] of Object.entries(head.arrays)) { const o = b.byteOffset + 4 + n + off; a[k] = Object.assign(new T[t](b.buffer.slice(o, o + shape.reduce((x, y) => x * y, 1) * T[t].BYTES_PER_ELEMENT)), { shape }); }
-  return { ...a, meta: head.meta };
+  free(b); return { ...a, meta: head.meta };
 }
 export function join16(s) { const n = s.length / 2, o = new Int16Array(n); for (let i = 0; i < n; i++) o[i] = s[i] | s[i + n] << 8; return o; }
 export function join32(s) { const n = s.length / 4, o = new Int32Array(n), a = n, b = 2 * n, c = 3 * n; for (let i = 0; i < n; i++) o[i] = s[i] | s[i + a] << 8 | s[i + b] << 16 | s[i + c] << 24; return o; }
 export function cumsum(a, from = 0, to = a.length) { let s = 0; for (let i = from; i < to; i++) a[i] = s += a[i]; return a; }
 // `width` asks for a smaller copy; a browser that cannot scale gives the full picture.
-export async function bitmap(url, onBytes, width) { const b = url instanceof Blob ? url : new Blob([await bytes(url, onBytes)]); return createImageBitmap(b, { colorSpaceConversion: "none", premultiplyAlpha: "none", ...(width ? { resizeWidth: width, resizeQuality: "high" } : {}) }); }
+// Pictures to be scaled are unpacked one after the other, as each takes 40 MB at its full size.
+let turn = Promise.resolve();
+export async function bitmap(url, onBytes, width) { const b = url instanceof Blob ? url : new Blob([await bytes(url, onBytes)]), f = () => createImageBitmap(b, { colorSpaceConversion: "none", premultiplyAlpha: "none", ...(width ? { resizeWidth: width, resizeQuality: "high" } : {}) }); if (!width) return f(); const p = turn.then(f); turn = p.catch(() => {}); return p; }
+// Moving an array's memory to nowhere gives it back at once. Otherwise it waits for the garbage collector, which runs far behind on a fast ride.
+export const free = (...L) => { for (const a of L) if (a?.buffer?.byteLength) a.buffer.transfer?.(0); };
 
 // Decks are kept as one height per square metre. This reads them as one smooth surface.
 export function planks(at, x, y, z) { const u = Math.floor(x - .5) + .5, v = Math.floor(y - .5) + .5; let s = 0, w = 0; for (let k = 0; k < 4; k++) { const a = u + (k & 1), b = v + (k >> 1), d = at(a, b); if (d === undefined || Math.abs(d - z) > 1.6) continue; const q = (1 - Math.abs(x - a)) * (1 - Math.abs(y - b)); s += d * q; w += q; } return w > .5 ? s / w : null; }

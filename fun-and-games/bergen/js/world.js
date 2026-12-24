@@ -91,7 +91,7 @@ export function terrain(D, tex, ports, track, box, own = {}, hill) {
   for (const [l, ox, oy, oz, s, v0, vc, i0, ic, z0, z1] of D.meta.tiles) {
     const p = new Int16Array(vc * 4), n = new Int8Array(vc * 4); for (let i = 0; i < vc; i++) { p[i * 4] = P[v0 + i]; p[i * 4 + 1] = P[v0 + nv + i]; p[i * 4 + 2] = cut(P[v0 + i] * s + ox, P[v0 + nv + i] * s + oy, P[v0 + 2 * nv + i] * s + oz, l, P[v0 + 2 * nv + i], s, oz); n[i * 4] = D.n[v0 + i]; n[i * 4 + 1] = D.n[v0 + nv + i]; }
     const g = new T.BufferGeometry(); g.setAttribute("position", attr(p, 4)); g.setAttribute("nrm", attr(n, 4, true)); const ix = cumsum(I.slice(i0, i0 + ic)); g.setIndex(attr(vc < 65536 ? new Uint16Array(ix) : new Uint32Array(ix), 1)); let r = 0; for (let i = 0; i < vc; i++) r = Math.max(r, Math.hypot(p[i * 4], p[i * 4 + 1], p[i * 4 + 2])); g.boundingSphere = new T.Sphere(new T.Vector3(), r);
-    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < vc; i++) { x0 = Math.min(x0, p[i * 4]); x1 = Math.max(x1, p[i * 4]); y0 = Math.min(y0, p[i * 4 + 1]); y1 = Math.max(y1, p[i * 4 + 1]); } grounds.push({ p, ix: g.index.array, x: ox, y: oy, z: oz, s, box: [x0 * s + ox, y0 * s + oy, x1 * s + ox, y1 * s + oy], m: mats[l] });
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < vc; i++) { x0 = Math.min(x0, p[i * 4]); x1 = Math.max(x1, p[i * 4]); y0 = Math.min(y0, p[i * 4 + 1]); y1 = Math.max(y1, p[i * 4 + 1]); } grounds.push({ get p() { return g.attributes.position.array; }, get ix() { return g.index.array; }, x: ox, y: oy, z: oz, s, box: [x0 * s + ox, y0 * s + oy, x1 * s + ox, y1 * s + oy], m: mats[l] });
     const m = fixed(new T.Mesh(g, mats[l]), [ox, oy, oz], s); scene.add(cast(m, groundDepth));
   }
   quays(D.coast, own);
