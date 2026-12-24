@@ -2,10 +2,10 @@
 // quays restored, and that year's roads, bridges, trees and boats used. What changes in each year is written by pipeline/past.py, and the sources are in data/LICENSE.md.
 import { join16, join32, cumsum } from "./data.js";
 export const YEARS = [
-  { year: 1931, about: "From a map surveyed 1926 to 1931. No bridges and no car ferry: fjord steamers and rowing boats.", old: true, kb: [118, 69, 130, 174] },
-  { year: 1947, about: "From a map surveyed 1926 to 1931 and revised in 1947. M/F Torefjell takes cars through Hagelsundet, past Flatøy.", old: true, kb: [121, 72, 132, 174] },
-  { year: 1984, about: "Bridges lead to Meland and Knarvik. Car ferries cross to Steinestø and Salhus on the Bergen side.", kb: [128, 297, 203, 182] },
-  { year: 1996, about: "Two years after Nordhordlandsbrua, the bridge towards Bergen, took over from the ferries.", kb: [93, 304, 220, 184] },
+  { year: 1931, about: "From a map surveyed 1926 to 1931. No bridges and no car ferry: fjord steamers and rowing boats.", old: true, kb: [138, 69, 130, 174] },
+  { year: 1947, about: "From a map surveyed 1926 to 1931 and revised in 1947. M/F Torefjell takes cars through Hagelsundet, past Flatøy.", old: true, kb: [146, 72, 132, 174] },
+  { year: 1984, about: "Bridges lead to Meland and Knarvik. Car ferries cross to Steinestø and Salhus on the Bergen side.", kb: [130, 297, 208, 182] },
+  { year: 1996, about: "Two years after Nordhordlandsbrua, the bridge towards Bergen, took over from the ferries.", kb: [93, 304, 218, 184] },
 ];
 const on = (a, i) => a[i >> 3] >> (7 - (i & 7)) & 1;
 // Heights of the ground as it was, on a 2 m grid with gaps where nothing changed: metres at a point, or null.
@@ -23,7 +23,8 @@ function waterline({ a, m, at }) {
     for (let j = 0; j + 1 < cut.length; j += 2) { const [A, B] = [cut[j], cut[j + 1]], mx = (A[0] + B[0]) / 2, my = (A[1] + B[1]) / 2, nx = B[1] - A[1], ny = A[0] - B[0], up = (at(mx + nx, my + ny) ?? -3) > (at(mx - nx, my - ny) ?? -3); out.push(up ? [A[0], A[1], B[0], B[1]] : [B[0], B[1], A[0], A[1]]); } }
   return out;
 }
-// The ground as drawn has few corners where it is flat today. Its triangles are halved wherever the ground was different, until no side there is longer than `side`, 5 m.
+// The ground as drawn has few corners where it is flat today. Its triangles are halved wherever the ground was different, until no side there is longer than `side`, 5 m,
+// or, where the ground bends as at the edge of a road, more than 13 cm off it.
 // Whether a side is halved depends on that side alone, so the triangles on both sides of it still meet.
 export function reshape(G, at, side = 5) {
   const P = G.P || join16(G.p), nv = P.length / 3, I = G.I || join32(G.i), out = [], N = [], ix = [], tiles = []; let v0 = 0, i0 = 0;
@@ -31,7 +32,7 @@ export function reshape(G, at, side = 5) {
     if (at.only && !at.near(ox, oy)) { const cut = (A, k) => A.subarray(a0 + k * nv, a0 + k * nv + vc); out.push([0, 1, 2].map((k) => cut(P, k))); N.push([cut(G.n, 0), cut(G.n, 1)]); ix.push(I.subarray(b0, b0 + ic)); tiles.push([l, ox, oy, oz, s, v0, vc, i0, ic, z0, z1]); v0 += vc; i0 += ic; continue; }
     const X = [], Y = [], Z = [], nx = [], ny = [], own = [], H = (i) => at(X[i] * s + ox, Y[i] * s + oy); for (let i = 0; i < vc; i++) { X.push(P[a0 + i]); Y.push(P[a0 + nv + i]); Z.push(P[a0 + 2 * nv + i]); nx.push(G.n[a0 + i]); ny.push(G.n[a0 + nv + i]); own.push(H(i)); }
     let T = Array.from(cumsum(I.slice(b0, b0 + ic))); const mids = new Map(), split = new Map();
-    const cut = (a, b) => { const k = a < b ? a * 4e6 + b : b * 4e6 + a; let d = split.get(k); if (d === undefined) { const dx = (X[a] - X[b]) * s, dy = (Y[a] - Y[b]) * s, L = Math.hypot(dx, dy); d = false; if (L > side) { d = own[a] !== null || own[b] !== null; for (let t = 3; !d && t < L; t += 3) d = at((X[b] * s + dx * t / L) + ox, (Y[b] * s + dy * t / L) + oy) !== null; } split.set(k, d); } return d; };
+    const cut = (a, b) => { const k = a < b ? a * 4e6 + b : b * 4e6 + a; let d = split.get(k); if (d === undefined) { const dx = (X[a] - X[b]) * s, dy = (Y[a] - Y[b]) * s, L = Math.hypot(dx, dy); d = false; if (L <= side) { if (L > 1.8 && !at.only && at.near(ox, oy)) { const za = own[a] ?? Z[a] * s + oz, zb = own[b] ?? Z[b] * s + oz; for (let t = .25; !d && t < 1; t += .25) { const h = at(X[b] * s + dx * t + ox, Y[b] * s + dy * t + oy); d = h !== null && Math.abs(h - zb - (za - zb) * t) > .13; } } } else { d = own[a] !== null || own[b] !== null; for (let t = 3; !d && t < L; t += 3) d = at((X[b] * s + dx * t / L) + ox, (Y[b] * s + dy * t / L) + oy) !== null; } split.set(k, d); } return d; };
     const mid = (a, b) => { const k = a < b ? a * 4e6 + b : b * 4e6 + a; let i = mids.get(k); if (i === undefined) { mids.set(k, i = X.length); X.push(Math.round((X[a] + X[b]) / 2)); Y.push(Math.round((Y[a] + Y[b]) / 2)); Z.push(Math.round((Z[a] + Z[b]) / 2)); nx.push(Math.round((nx[a] + nx[b]) / 2)); ny.push(Math.round((ny[a] + ny[b]) / 2)); own.push(H(i)); } return i; };
     if (own.some((q) => q !== null) || at.near(ox, oy)) for (let turn = 0, more = true; more && turn < 9; turn++) { more = false; const R = []; for (let i = 0; i < T.length; i += 3) { let [a, b, c] = [T[i], T[i + 1], T[i + 2]], n = +cut(a, b) + cut(b, c) + cut(c, a); if (!n) { R.push(a, b, c); continue; } more = true; if (n === 3) { const d = mid(a, b), e = mid(b, c), f = mid(c, a); R.push(a, d, f, d, b, e, f, e, c, d, e, f); continue; } while (!cut(a, b) || n === 2 && !cut(b, c)) [a, b, c] = [b, c, a]; const d = mid(a, b); if (n === 1) { R.push(a, d, c, d, b, c); continue; } const e = mid(b, c); R.push(d, b, e, a, d, e, a, e, c); } T = R; }
     const n = X.length; for (let i = 0; i < n; i++) if (own[i] !== null) { const x = X[i] * s + ox, y = Y[i] * s + oy, h = own[i], e = (at(x + 2, y) ?? h) - (at(x - 2, y) ?? h), f = (at(x, y + 2) ?? h) - (at(x, y - 2) ?? h), L = Math.hypot(e / 4, f / 4, 1); Z[i] = Math.max(-32700, Math.min(32700, Math.round((h - oz) / s))); nx[i] = Math.round(-e / 4 / L * 127); ny[i] = Math.round(-f / 4 / L * 127); }

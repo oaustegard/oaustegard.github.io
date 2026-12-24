@@ -59,7 +59,7 @@ void main(){
     vec3 a = (texture(uGA, cu).rgb - .50196) * 10.625, b = texture(uGB, cu).rgb; float wide = max(fwidth(w.x) + fwidth(w.y), .02), px = min(wide, 4.);   // the maps only know the first five metres from an edge
     #define M(v) smoothstep(-px - .12, px + .12, v)
     float road = M(a.r), paved = M(a.g), green = M(a.b), sett = smoothstep(.35, .65, b.r), forest = smoothstep(.35, .65, b.g); ao = b.b * b.b * .15 + b.b * .85;
-    float near = exp(-d / 90.);
+    float near = exp(-d / 90.), grav = uGravel > .75 ? 1. : uGravel > .25 ? sett : 0.; if (uGravel > .25) sett = 0.;     // before there was asphalt; in 1984 the third channel says where
     vec3 grit = vec3(.165, .16, .15) * (.72 + .5 * g2 + .25 * g1 * near);
     vec3 c = mix(grit, alb * 1.05, mix(.35, 1., uWild));
     // joints between slabs and setts
@@ -69,14 +69,15 @@ void main(){
     vec3 cob = vec3(.215, .205, .195) * (.62 + .5 * mix(.5, hash(floor(st)), 1. - smoothstep(.03, .16, fs)) + .32 * g2) * (1. - .6 * sj);
     vec3 grass = mix(vec3(.075, .115, .028), vec3(.12, .14, .045), g2) * (.65 + .7 * mix(.5, g1, near)); grass = mix(grass, alb, .3 + .38 * uWild); if (uWinter > .5) grass *= vec3(1.02, .84, .8);
     vec3 litter = mix(vec3(.05, .055, .025), vec3(.09, .075, .04), g1) * (.6 + g2); if (uFall > .5) { vec2 lp = w.xy * 6.; float lh = hash(floor(lp)), ls = step(length(fract(lp) - .5), .36); vec3 lc = lh > .965 ? vec3(.25, .13, .02) : lh > .93 ? vec3(.2, .055, .015) : vec3(.1, .05, .02); grass = mix(grass, lc, step(.9, lh) * ls * near * smoothstep(.4, .62, g2)); litter = mix(litter, mix(vec3(.15, .07, .02), vec3(.09, .045, .02), g1), .6); }
-    vec3 asph = vec3(.062, .063, .067) * (.8 + .4 * g2 + .5 * (g1 - .5) * near); if (uGravel > .5) asph = mix(vec3(.2, .175, .135), vec3(.15, .15, .06), smoothstep(.45, .6, g2) * .5) * (.7 + .5 * g1);     // before there was asphalt
+    vec3 asph = vec3(.062, .063, .067) * (.8 + .4 * g2 + .5 * (g1 - .5) * near); vec3 gravel = mix(vec3(.2, .175, .135), vec3(.15, .15, .06), smoothstep(.45, .6, g2) * .5) * (.7 + .5 * g1); asph = mix(asph, gravel, grav); pave = mix(pave, gravel, grav);
     c = mix(c, grass, green); c = mix(c, litter, forest * (1. - paved) * (1. - road)); c = mix(c, pave, paved); c = mix(c, asph, road);
-    c = mix(c, cob, sett * max(road, paved)); float kerb = (1. - smoothstep(.1, .22 + px, abs(a.r + .12))) * (1. - green) * (1. - uGravel) * exp(-d / 160.); c = mix(c, vec3(.3, .295, .285), kerb * .75);
+    c = mix(c, cob, sett * max(road, paved)); float kerb = (1. - smoothstep(.1, .22 + px, abs(a.r + .12))) * (1. - green) * (1. - grav) * exp(-d / 160.); c = mix(c, vec3(.3, .295, .285), kerb * .75);
     float hard = max(road, paved);
     // Flatøy: slopes, rock and undergrowth as in the laser survey, wherever nobody has built or mown
     if (uRoughOn > .5) {
       vec3 rq = texture(uRough, cu).rgb, rl = texture(uRelief, cu).rgb; vec2 sl = (rl.xy * 255. - 128.) / 100.; sl *= abs(sl); float keep = smoothstep(.3, .7, rq.b) * (1. - hard), wl = rq.r * (1. - hard);
-      if (uCrag < .5) N = normalize(mix(N, normalize(vec3(-sl, 1.)), keep)); float steep = smoothstep(.86, .6, N.z), under = max(forest, smoothstep(.45, .8, rq.g) * .5); rock = smoothstep(.80, .62, N.z);
+      vec3 Ns = normalize(vec3(-sl, 1.)); if (uGravel > .25) keep *= smoothstep(.7, .92, dot(N, Ns));     // in earlier years, not where the ground has been dug or built up since
+      if (uCrag < .5) N = normalize(mix(N, Ns, keep)); float steep = smoothstep(.86, .6, N.z), under = max(forest, smoothstep(.45, .8, rq.g) * .5); rock = smoothstep(.80, .62, N.z);
       float dens = smoothstep(.12, .55, rq.g + (texture(uNoise, w.xy * .29).r - .5) * .5); vec3 hv = heath(w.xy, under, smoothstep(.995, .97, N.z), near); hv = mix(hv, hv * vec3(.62, .7, .55), dens * .7); c = mix(c, mix(hv, alb, .18), smoothstep(.1, .45, wl + (g1 - .5) * .3 * near) * (1. - uCrag));
       vec2 lay = vec2(dot(w.xy, vec2(.707)) + w.z * .45, dot(w.xy, vec2(-.707, .707)) * .22); float n1 = texture(uNoise, w.xy * .071).r, n2 = texture(uNoise, lay * .33).r, n3 = texture(uNoise, lay * vec2(1.1, .9)).g;
       float rk = smoothstep(.3, .52, max(rl.b * keep, rock * .75) + (n1 - .5) * .5 + (g1 - .5) * .2 * near) * (1. - hard) * (1. - uCrag); vec3 rc = mix(vec3(.105, .102, .094), vec3(.23, .222, .205), smoothstep(.3, .7, n1 * .5 + n2 * .5)) * (.62 + .36 * n2 + .42 * n3);
@@ -105,7 +106,7 @@ void main(){
     ploughed = max(road, smoothstep(-px - .2, px + .2, a.r)); noSnow = max(ploughed, paved * (.55 + .3 * smoothstep(.4, .6, g2)));
     gl = max(uWet * hard, uSnow * ploughed * .5) * (.18 + .55 * smoothstep(.42, .62, g2)); alb *= 1. - max(.5 * uWet * hard, .25 * uSnow * ploughed);
     // streets the lamp map does not reach are still drivable at night: a faint glow along carriageways
-    em = uNight * road * .012 * (1. - uGravel);
+    em = uNight * road * .012 * (1. - grav);
     N = normalize(N + vec3(texture(uNoise, w.xy * .21).ba - .5, 0.) * (green * .5 + .08) * near);
   } else ao = .92;
   if (uWinter > .5) { float sn = smoothstep(210., 420., w.z + (g3 - .5) * 260. + (g2 - .5) * 90.) * smoothstep(.55, .8, N.z); alb = mix(alb, mix(alb * vec3(1.05, .85, .7), vec3(.72, .75, .8), sn), (.55 + .45 * sn) * (1. - ploughed)); }
