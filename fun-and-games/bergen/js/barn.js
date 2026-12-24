@@ -31,7 +31,7 @@ export function barn(year) {
 const HILL = [[-0.77,0.63,1.51,2.86,3.58],[-0.64,0.76,1.58,2.89,3.65],[-0.55,0.85,1.67,2.93,3.72],[-0.46,0.95,1.82,3.05,3.85],[-0.26,1.21,1.97,3.19,3.98],[-0.14,1.52,2.27,3.42,4.11],[0.03,1.89,2.67,3.7,4.24],[0.23,2.3,3.06,3.99,4.51],[0.32,2.77,3.56,4.45,4.78],[0.6,3.38,4.16,4.85,5.03],[0.83,3.92,4.67,5.05,5.28],[0.91,4.24,4.8,5.28,5.43],[1.09,4.35,4.91,5.41,5.58],[1.29,4.38,4.93,5.37,5.6],[1.44,4.3,4.86,5.34,5.62],[1.58,4.35,4.89,5.4,5.68],[1.88,4.47,5,5.5,5.74],[2.14,4.54,5.12,5.53,5.64],[2.2,4.75,5.22,5.48,5.54],[2.28,4.76,5.21,5.46,5.49],[2.47,4.66,5.2,5.4,5.44],[2.59,4.81,5.14,5.32,5.46],[2.81,4.83,5.09,5.28,5.48]];
 function cutting(b) {
   const n = HILL.length, R = (i, k) => { const v = Math.sin(i * 127.1 + k * 311.7) * 43758.5; return v - Math.floor(v); }, F = -10.75, ROCK = [0x8a8780, 0x7b7973, 0x96918a, 0x6f6d69, 0x858b80];
-  const P = HILL.map(([lane, a, c, d, e], i) => { const y = i - 10, w = Math.min(1, .15 + Math.min(i, n - 1 - i) * .4), top = Math.min(lane + (a - lane) * w, y > -4 && y < 5 ? 4.02 : 9), mid = lane + (top - lane) * (.5 + .24 * Math.sin(i * .8 + 1) + .14 * R(i, 9)); return { y, top, mid, lane, back: [[F - .32, y, top], [-13, y, Math.max(top, c * w + top * (1 - w)) + .05], [-14.4, y, d + .05], [-15.4, y, e - .2]] }; });
+  const P = HILL.map(([lane, a, c, d, e], i) => { const y = i - 10, w = Math.min(1, .15 + Math.min(i, n - 1 - i) * .4), top = Math.min(lane + (a - lane) * w, y > -4 && y < 5 ? 4.02 : 9), mid = lane + (top - lane) * (.5 + .24 * Math.sin(i * .8 + 1) + .14 * R(i, 9)); return { y, top, mid, lane, back: [[F - .32, y, top], [-13, y, Math.max(top, c) + .05], [-14.4, y, d + .05], [-15.4, y, e - .2]] }; });
   const face = (p, i) => [0, .3, .62, 1].map((t, k) => [F - (k === 3 ? .02 : .32 * R(i, k)), p.y + (k % 3 && i && i < n - 1 ? .5 * R(i, k + 4) - .25 : 0), p.lane - .6 + (p.mid - p.lane + .6) * t]);
   for (let i = 1; i < n; i++) {
     const p = P[i - 1], q = P[i], a = face(p, i - 1), c = face(q, i);
@@ -39,5 +39,5 @@ function cutting(b) {
     b.color(STONE, M.stone).quad([F, p.y, p.mid - .05], [F, q.y, q.mid - .05], [F, q.y, q.top], [F, p.y, p.top]).quad([F, p.y, p.top], [F, q.y, q.top], q.back[0], p.back[0]);
     for (let k = 1; k < 4; k++) b.color(0x586238).quad(p.back[k - 1], q.back[k - 1], q.back[k], p.back[k]);
   }
-  for (const i of [0, n - 1]) { const p = P[i], u = [p.back[0], p.back[1], [-13, p.y, p.lane - .6], [F, p.y, p.lane - .6]], v = [F, p.y, p.top]; b.color(0x586238); for (const g of [[v, ...u.slice(0, 1), u[2], u[3]], [u[0], u[1], u[2], u[2]]]) b.quad(...g).quad(g[3], g[2], g[1], g[0]); }
+  for (const i of [0, n - 1]) { const p = P[i], u = [[F, p.y, p.top], ...p.back], z = p.lane - .8; b.color(0x586238); for (let k = 1; k < u.length; k++) { const g = [u[k - 1], u[k], [u[k][0], p.y, z], [u[k - 1][0], p.y, z]]; b.quad(...g).quad(g[3], g[2], g[1], g[0]); } }
 }
