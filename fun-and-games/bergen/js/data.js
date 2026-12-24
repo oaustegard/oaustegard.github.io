@@ -49,6 +49,8 @@ export class Ground {
   }
   idx(x, y) { const c = Math.floor(x - this.b[0]), r = Math.floor(this.b[3] - y); return c < 0 || r < 0 || c >= this.W || r >= this.H ? -1 : r * this.W + c; }
   set(x, y, z, foot) { const i = this.idx(x, y), k = Math.floor(x) * 1e6 + Math.floor(y); if (!foot) this.foot.delete(k); else if (i >= 0 ? this.deck.has(i) : this.out.has(k)) { if (!this.foot.has(k)) return; } else this.foot.add(k); if (i >= 0) this.deck.set(i, z); else this.out.set(k, z); }
+  // A quay with straight sides, from `a` to `b` metres out along the direction n, `half` to each side; its height goes from z0 to z1.
+  quay([x, y, n], a, b, half, z0, z1 = z0) { const c = Math.cos(n), s = Math.sin(n), k = Math.ceil((b - a) * 2), m = Math.ceil(half * 4); for (let i = 0; i <= k; i++) for (let j = 0; j <= m; j++) { const t = i / k, u = a + (b - a) * t, v = (j / m * 2 - 1) * half; this.set(x + c * u - s * v, y + s * u + c * v, z0 + (z1 - z0) * t, true); } }
   stamp(ring, z) {
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const [x, y] of ring) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     for (let x = Math.floor(x0) + .5; x <= x1 + 1; x++) for (let y = Math.floor(y0) + .5; y <= y1 + 1; y++) if (inside(ring, x, y)) this.set(x, y, z, true);
@@ -76,6 +78,7 @@ export class Ground {
   top(x, y, z) { const i = this.idx(x, y), d = i >= 0 ? this.deck.get(i) : undefined; return d !== undefined && d < z + 2 ? d : this.at(x, y); }
   // The deck of a bridge or pier within 1.6 m of height z; null where there is none.
   over(x, y, z) { return this.deck.size ? planks((u, v) => { const i = this.idx(u, v); return i < 0 ? undefined : this.deck.get(i); }, x, y, z) : null; }
+  outer(x, y) { return this.out.get(Math.floor(x) * 1e6 + Math.floor(y)); }
   beyond(x, y, z) { return this.out.size ? planks((u, v) => this.out.get(Math.floor(u) * 1e6 + Math.floor(v)), x, y, z) : null; }
   // Keep walkers out of a circle: statues, counters, the trunk of a tree.
   block(x, y, r) { for (let i = Math.floor(x - r); i <= x + r; i++) for (let j = Math.floor(y - r); j <= y + r; j++) { if (Math.hypot(i + .5 - x, j + .5 - y) > r + .3) continue; const k = this.idx(i + .5, j + .5); if (k >= 0) this.solid[k >> 3] |= 128 >> (k & 7); } }

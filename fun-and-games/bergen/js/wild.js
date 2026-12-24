@@ -72,6 +72,8 @@ export class Streets {
     }
     return { x, y, R, n, s, d: c.getImageData(0, 0, n, n).data };
   }
+  // Metres from here to the edge of the picture that has been read.
+  room(x, y) { const w = this.w; return w ? w.R - Math.max(Math.abs(x - w.x), Math.abs(y - w.y)) : 0; }
   async load(x, y) { this.busy = true; try { this.w = await this.read(Math.round(x), Math.round(y)); } finally { this.busy = false; } }
   at(x, y) {
     const w = this.w; if (!this.busy && (!w || Math.abs(x - w.x) > REACH * .5 || Math.abs(y - w.y) > REACH * .5)) this.load(x, y).catch(() => { this.w = null; }); if (!w) return null;
