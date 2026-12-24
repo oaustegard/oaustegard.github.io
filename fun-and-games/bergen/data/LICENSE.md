@@ -7,8 +7,8 @@
 | [Entur](https://developer.entur.org), national journey planner | Norwegian Licence for Open Government Data (NLOD) | bus routes in `scene.json`; the bus trips in `region/trips.bin.gz` |
 | Contains modified Copernicus Sentinel data 2019–2025 | [Copernicus Sentinel terms](https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice): free use with this credit | `mid.jpg` and `region/sat.webp` (ground colours around the centre and out to the horizon); ground colours and tree types in the files of `region/`; tree types in `flatoy/trees.bin.gz` |
 | ["Brygge Norway 2005-08-18"](https://commons.wikimedia.org/wiki/File:Brygge_Norway_2005-08-18.jpg) by Gerd A.T. Mueller, cropped and straightened | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) | `bryggen.webp`, which is shared under the same licence |
-| ["View of Bergen from Fløyen"](https://commons.wikimedia.org/wiki/File:2023-07-01-View_of_Bergen_from_Fl%C3%B8yen-6713.jpg) by Superbass | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | sampled wall and roof colours in `buildings.bin.gz` |
-| [Aerial photographs of Flatøy](https://www.nb.no/items/URN:NBN:no-nb_digifoto_AE0100049716_1376), 21 June 1996, by Fjellanger Widerøe, from the National Library of Norway | public domain, according to the library | sampled wall and roof colours in `flatoy/buildings.bin.gz` and `region/homes.bin.gz` |
+| ["View of Bergen from Fløyen"](https://commons.wikimedia.org/wiki/File:2023-07-01-View_of_Bergen_from_Fl%C3%B8yen-6713.jpg) by Superbass | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | sampled wall and roof colours in `buildings.bin.gz`, and of some houses near the centre in the files of `region/` |
+| 64 aerial photographs of Flatøy, 21 June 1996 ([one of them](https://www.nb.no/items/URN:NBN:no-nb_digifoto_AE0100049716_1376); the others are listed in [`wideroe.json`](https://github.com/oaustegard/experiments/blob/main/bergen/pipeline/wideroe.json) by the last number in that address), by Fjellanger Widerøe, from the National Library of Norway | public domain, according to the library | sampled wall and roof colours in `flatoy/buildings.bin.gz` and `region/homes.bin.gz` |
 
 `buildings.bin.gz` and `scene.json` combine several sources. Anyone reusing one of them whole should credit every source listed for
 it. The OpenStreetMap-derived data in them is a derived database, shared under the ODbL.
@@ -18,7 +18,7 @@ Which streets those are was found with the traces on cyclingstage.com, which are
 
 The folder `flatoy/` has the files for Flatøy, an island north of Bergen, and the floating bridge that leads there. Each file there has the
 same sources from Kartverket, OpenStreetMap and Copernicus Sentinel as the file of the same name for the centre of Bergen, listed
-above. `hill.webp`, which exists only in `flatoy/`, shows the ground on Håøy, the hill on the island. The paragraph above on combined files applies to these files too. They contain nothing from the two photographs of Bergen in the table. The colours of 145 buildings in `flatoy/buildings.bin.gz` were sampled from the aerial photographs of 1996.
+above. The tree types in `flatoy/trees.bin.gz` also come from Copernicus Sentinel, and the colours of 145 buildings in `flatoy/buildings.bin.gz` from the aerial photographs of 1996. Neither of the two photographs of Bergen was used for the folder. `hill.webp`, which exists only in `flatoy/`, shows the ground on Håøy, the hill on the island. What is said above about reusing `buildings.bin.gz` and `scene.json` applies to the files of those names in `flatoy/` too.
 
 The folder `region/` has the rest of the land on the page, as far north as Mongstad, cut into squares of 2 km. A file such as `-7_14.bin.gz` holds one
 square, named by its column and row counted from the centre of Bergen: ground, roofs, trees, lakes, bridges, street lamps and boats. `wide.bin.gz` has the hills beyond them, `homes.bin.gz` the houses
@@ -29,7 +29,7 @@ as seen from far away, `roads.bin.gz` the main roads, and `index.json` the list 
 In all the files of `region/`, terrain, roofs and
 trees are from Kartverket; footprints, roads, water, lamps and place names are from OpenStreetMap; ground colours and tree types are
 from Copernicus Sentinel. Each file in `region/` carries the licences that the table gives for its sources. In `region/`, too, the colours of some houses
-near the centre of Bergen were sampled from "View of Bergen from Fløyen".
+near the centre of Bergen were sampled from "View of Bergen from Fløyen", and those of the 145 buildings at Flatøy in `homes.bin.gz` from the aerial photographs of 1996.
 
 The page fetches the weather from [MET Norway](https://www.met.no), which publishes its forecasts under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
