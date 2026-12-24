@@ -2,7 +2,8 @@
 
 | Source | Licence | Used in |
 |---|---|---|
-| © [Kartverket](https://hoydedata.no), terrain and surface models | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | `terrain.bin.gz` (ground mesh), `height.bin.gz` (ground heights for walking), `trees.bin.gz`; roof shapes in `buildings.bin.gz`; parked cars, moored boats and heights in `scene.json` |
+| [GNM Body v4.0](https://github.com/google/GNM) by Google, a statistical model of the human body | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) | the riders, hikers and skaters in `bodies/`; `bodies/NOTICE` lists the changes |
+| © [Kartverket](https://hoydedata.no), terrain and surface models | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | `terrain.bin.gz` (ground mesh), `height.bin.gz` (ground heights for walking), `trees.bin.gz`; roof shapes in `buildings.bin.gz`; parked cars, moored boats and heights in `scene.json`; in `flatoy/`, `relief.webp` (slopes and bare rock), `rough.webp` (undergrowth) and `pond.bin.gz` (the ground around a pond) |
 | © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) | [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/) | `groundA.webp`, `groundB.webp` and `flatoy/hill.webp` (roads, paving, lawns, footpaths); footprints and some colours in `buildings.bin.gz`; tracks, roads, piers, lakes and lamps in `scene.json` |
 | [Entur](https://developer.entur.org), national journey planner | Norwegian Licence for Open Government Data (NLOD) | bus routes in `scene.json`; the bus trips in `region/trips.bin.gz` |
 | Contains modified Copernicus Sentinel data 2019–2025 | [Copernicus Sentinel terms](https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice): free use with this credit | `mid.jpg` and `region/sat.webp` (ground colours around the centre and out to the horizon); ground colours and tree types in the files of `region/`; tree types in `flatoy/trees.bin.gz` |
@@ -21,9 +22,9 @@ Which streets those are was found with the traces on cyclingstage.com, which are
 
 The folder `flatoy/` has the files for Flatøy, an island north of Bergen, and the floating bridge that leads there. Each file there has the
 same sources from Kartverket, OpenStreetMap and Copernicus Sentinel as the file of the same name for the centre of Bergen, listed
-above. The tree types in `flatoy/trees.bin.gz` also come from Copernicus Sentinel, and the colours of 145 buildings in `flatoy/buildings.bin.gz` from the aerial photographs of 1996. Neither of the two photographs of Bergen was used for the folder. `hill.webp`, which exists only in `flatoy/`, shows the ground on Håøy, the hill on the island. `relief.webp` (slopes and bare rock), `rough.webp` (undergrowth) and `pond.bin.gz` (the ground around the pond Skøytedammen), which also exist only there, are made from Kartverket's laser survey alone (CC BY 4.0). What is said above about reusing `buildings.bin.gz` and `scene.json` applies to the files of those names in `flatoy/` too.
+above. The tree types in `flatoy/trees.bin.gz` also come from Copernicus Sentinel, and the colours of 145 buildings in `flatoy/buildings.bin.gz` from the aerial photographs of 1996. Neither of the two photographs of Bergen was used for the folder. `hill.webp`, which exists only in `flatoy/`, shows the ground on Håøy, the hill on the island. What is said above about reusing `buildings.bin.gz` and `scene.json` applies to the files of those names in `flatoy/` too.
 
-The folder `flatoy/past/` has what differs from today in 1931, 1947, 1984 and 1996. Its pictures and scenes are the files of `flatoy/` changed by the sources in the last three rows of the table, so they carry the licences of those sources and of the files in `flatoy/`. Which houses stood in 1996 was checked against the aerial photographs by Fjellanger Widerøe in the table. `flatoy/past/cells.json` has one digit for every house in the squares around Flatøy: 1 if it stood in 1931, 2 if by 1947, 3 if by 1984, 4 if by 1996, and 5 if it is newer.
+The folder `flatoy/past/` has what differs from today in 1931, 1947, 1984 and 1996. Its pictures and scenes are the files of `flatoy/` changed by the historical maps, the building register and the SEFRAK register in the table, so they carry the licences of those sources and of the files in `flatoy/`. Which houses stood in 1996 was checked against the aerial photographs by Fjellanger Widerøe in the table. `flatoy/past/cells.json` has one digit for every house in the squares around Flatøy: 1 if it stood in 1931, 2 if by 1947, 3 if by 1984, 4 if by 1996, and 5 if it is newer.
 
 The boats, ferries, steps and boathouses at Flatøy, the white farmhouse, the barn and the rocky shore there are drawn by code in `js/ferries.js`, `js/shore.js`, `js/farmhouse.js`, `js/barn.js` and `js/rocks.js`. Their sizes and routes come from ship lists, newspapers, registers and photographs, which are listed in [`boats.md`](https://github.com/oaustegard/experiments/blob/main/bergen/results/boats.md). None of those pictures is on the page. The outlines of the quays in `flatoy/scene.json` were traced from Kartverket's topographic map, CC BY 4.0.
 
@@ -37,8 +38,6 @@ In all the files of `region/`, terrain, roofs and
 trees are from Kartverket; footprints, roads, water, lamps and place names are from OpenStreetMap; ground colours and tree types are
 from Copernicus Sentinel. Each file in `region/` carries the licences that the table gives for its sources. In `region/`, too, the colours of some houses
 near the centre of Bergen were sampled from "View of Bergen from Fløyen", and those of the 145 buildings at Flatøy in `homes.bin.gz` from the aerial photographs of 1996.
-
-The folder `bodies/` has the bodies of riders, hikers and skaters. They are derived from GNM Body v4.0 by Google, under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0); `bodies/NOTICE` lists the changes.
 
 The page fetches the weather from [MET Norway](https://www.met.no), which publishes its forecasts under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
