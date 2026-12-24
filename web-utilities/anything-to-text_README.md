@@ -9,7 +9,7 @@ file by type:
 
 | Input | Engine | Output |
 |---|---|---|
-| Images (`png`, `jpg`, …) | OCR: **Indra OCR** (needs WebGPU) by default, **Indra Tiny** (about 1 MB, Apache-2.0, WebGPU or CPU), **OCRia-nano-1** (WebGPU lines, or Markdown tables on the CPU), PaddleOCR **PP-OCRv6** (packed on WebGPU, onnxruntime-web otherwise) **Tesseract** (fine-tuned English) or **Nemotron 3.5 Parse** (large, most layout-aware); optionally a second model to compare against | Markdown (Indra, Indra Tiny, OCRia on the CPU, Nemotron) or text lines in reading order, with confidence |
+| Images (`png`, `jpg`, …) | OCR: **Indra OCR** (needs WebGPU) by default, **Indra Tiny** (about 1 MB, Apache-2.0, WebGPU or CPU), **Pleias-OCR** (formulas and handwriting, needs WebGPU), **OCRia-nano-1** (WebGPU lines, or Markdown tables on the CPU), PaddleOCR **PP-OCRv6** (packed on WebGPU, onnxruntime-web otherwise) **Tesseract** (fine-tuned English) or **Nemotron 3.5 Parse** (large, most layout-aware); optionally a second model to compare against | Markdown (Indra, Indra Tiny, Pleias-OCR, OCRia on the CPU, Nemotron) or text lines in reading order, with confidence |
 | PDFs | pdf.js text layer when present, OCR fallback otherwise | per-page text, exact where the PDF is born-digital |
 | Audio / video (`mp4`, `mov`, `mkv`, `webm`, `mp3`, `wav`, `m4a`, `flac`, `ogg`, …) | Speech-to-text — **Whisper**, from quantized packs on a WebGPU engine ([whisper-pack](https://github.com/oaustegard/experiments/tree/main/whisper-pack)), or via Transformers.js | timestamped transcript, editable, with per-segment playback |
 | Documents (`docx`, `pptx`, `xlsx`, `odt`, EPUB, HTML, LaTeX, … — full list below) | **pandoc** 3.10, the official WebAssembly build, in a web worker | Markdown (GitHub or pandoc) or plain text |
@@ -47,6 +47,16 @@ first place.
   and the models from Cloudflare R2 storage on first use. Given the same pixels it writes the same
   Markdown as Datalab's Python package on its ten test pages; its reading accuracy has not been
   scored ([write-up](https://github.com/oaustegard/experiments/blob/main/indra-tiny/RESULTS.md)).
+- **Pleias-OCR** ([PleIAs/Pleias-OCR](https://huggingface.co/PleIAs/Pleias-OCR), 28M parameters,
+  MIT) is the one to try on formulas and handwriting. It writes Markdown with headings, reading order,
+  tables (as HTML) and formulas (as LaTeX), and turns a sideways page. It reads Latin, Cyrillic, Greek,
+  Chinese, Japanese, Korean, Arabic, Hebrew and most other major scripts. It downloads about 10 MB on
+  first use and more the first time a page needs the models for formulas, handwriting or another script,
+  up to 31 MB. On a 480-page sample of Omni Parse Bench it scores 66.2 against Indra's 69.5; it looked
+  better on formulas and handwriting and worse on tables and pages in many languages. It is an unofficial
+  port ([page](https://experiments.austegard.com/pleias-ocr/web/),
+  [write-up](https://github.com/oaustegard/experiments/blob/main/pleias-ocr/RESULTS.md)). It needs WebGPU;
+  without it the page is read with PP-OCRv6 small.
 - **OCRia-nano-1** ([llamaindex/OCRia-nano-1](https://huggingface.co/llamaindex/OCRia-nano-1),
   8.1M parameters). With WebGPU it runs from int8-packed weights on WGSL kernels with a JS port of
   LiteParse's OCR page logic: about 4 MB on first run and about 1 s per page, returning text
@@ -92,7 +102,7 @@ first place.
   and, once the clicks stop, the page is read again with every model that is on, from
   the turned pixels, so the text, the word boxes and the exports share one frame. The
   turn is kept when results are cleared and written to the `.json` as `rotation`.
-  Indra and Indra Tiny turn a sideways page by themselves; the PP-OCRv6 and Tesseract models do not.
+  Indra, Indra Tiny and Pleias-OCR turn a sideways page by themselves; the PP-OCRv6 and Tesseract models do not.
 - **Auto-rotate** (on by default, `rot=off` in the address to disable): before a page is
   read, a PP-OCRv6 model (the primary, else the compare model; else Tesseract) checks its
   orientation on a copy of at most 1280 px. Text lines that come out taller than wide mean
@@ -101,7 +111,7 @@ first place.
   and that wins only by 8 points. A page that reads confidently upright costs one extra
   pass; when no verdict is clear the page is left as it is. The card says `turned N° (auto)`;
   a turn made with the buttons replaces it and is never overridden. With Indra, Indra Tiny,
-  OCRia or Nemotron alone there is no PP-OCRv6 or Tesseract model to ask, so Auto-rotate does nothing.
+  Pleias-OCR, OCRia or Nemotron alone there is no PP-OCRv6 or Tesseract model to ask, so Auto-rotate does nothing.
 - **PDF layers**: by default a page is read flattened, as a viewer shows it. Every
   image is composited, including the JBIG2 and JPEG 2000 layers that compressed scans
   use for the text over a JPEG background, and filled-in form fields and FreeText notes
@@ -114,7 +124,7 @@ first place.
   page's render, tiles and pdf.js images are freed as soon as it is read, and only the
   previews near the screen keep a decoded image, so a long scan needs no more memory than
   a short one.
-- **Exports**: copy all text, `.txt`, `.md` (Markdown when the engine writes it: Indra, Indra Tiny,
+- **Exports**: copy all text, `.txt`, `.md` (Markdown when the engine writes it: Indra, Indra Tiny, Pleias-OCR,
   OCRia on the CPU or Nemotron; plain text lines otherwise), `.json` (with normalized bounding boxes and
   per-segment confidence), and `.html` (an absolutely-positioned text layer that
   preserves the original page geometry — columns and tables survive). JSON and HTML
