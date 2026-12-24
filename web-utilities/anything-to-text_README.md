@@ -52,7 +52,7 @@ first place.
   tables (as HTML) and formulas (as LaTeX), and turns a sideways page. It reads Latin, Cyrillic, Greek,
   Chinese, Japanese, Korean, Arabic, Hebrew and most other major scripts. It downloads about 10 MB on
   first use and more the first time a page needs the models for formulas, handwriting or another script,
-  up to 31 MB. On a 480-page sample of Omni Parse Bench it scores 66.2 against Indra's 69.5; it looked
+  up to 31 MB. On 480 pages of Omni Parse Bench, a test of document reading scored out of 100, it gets 66.2 and Indra 69.5; it looked
   better on formulas and handwriting and worse on tables and pages in many languages. It is an unofficial
   port ([page](https://experiments.austegard.com/pleias-ocr/web/),
   [write-up](https://github.com/oaustegard/experiments/blob/main/pleias-ocr/RESULTS.md)). It needs WebGPU;
@@ -65,7 +65,7 @@ first place.
   Markdown, at a few seconds per scanned page; that path downloads about 14 MB: the
   5.7 MB runtime from jsdelivr and 8 MB of int8-packed weights from
   [austegard.com/experiments/ocria-pack](https://austegard.com/experiments/ocria-pack/web/). On
-  Omni Parse Bench it scores 67.7 against Indra's 71.7 (tables 73.8 against 59.9). Its weights are
+  2,544 pages of Omni Parse Bench it scores 67.7 against Indra's 71.7; on tables OCRia gets 73.8 and Indra 59.9. Its weights are
   under the OCRia-nano-1 Model License, a modified OpenRAIL-M: commercial use only for
   organizations under $2M in revenue and funding, and no use in a competing document-parsing
   service; see the experiment's NOTICE.
@@ -94,11 +94,11 @@ first place.
   [nemotron-parse-pack](https://austegard.com/experiments/nemotron-parse-pack/web/) experiment.
   Without WebGPU it falls back to PP-OCRv6 small.
 - **Very long pages** (a screenshot of a whole article, a long receipt, a wide strip) are cut into
-  slices, because every OCR model shrinks a page until its longest side fits and the print gets too small. A page more than 4 times
-  longer than wide is cut (2.5 times for Nemotron). Each cut follows the emptiest path from edge to edge, so it
-  runs between lines, also when the page is tilted, and a paragraph or table that a cut divides is joined again. A long
-  page with several columns of text can come out in the wrong order, one slice after the other. PP-OCRv6 reads every
-  large page in overlapping tiles instead ([write-up](https://github.com/oaustegard/experiments/blob/main/page-slices/RESULTS.md)).
+  slices, because most OCR models shrink a page until its longest side fits, and the print gets too small. A page is cut when
+  its long side is more than 4 times its short side (2.5 times for Nemotron). Each cut follows the emptiest path from edge to edge, so it
+  runs between lines, also when the page is tilted, and a paragraph or table that a cut divides is joined again. A tall
+  page with several columns of text can come out in the wrong order when it is cut; crop it to one column at a time to avoid
+  that. PP-OCRv6 does not shrink pages: it reads every large page in overlapping tiles ([write-up](https://github.com/oaustegard/experiments/blob/main/page-slices/RESULTS.md)).
 - **PDFs are hybrid**: each page first tries pdf.js's embedded text layer (exact,
   instant, no model). Only text-less pages (scans) fall through to OCR, so a
   born-digital PDF never loads an OCR model. Any page can be forced through OCR
