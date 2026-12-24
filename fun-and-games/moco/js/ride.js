@@ -3,6 +3,7 @@
 import * as T from "../vendor/three-lite.js";
 import { U } from "./glsl.js";
 import { Cyclist } from "./bike.js";
+import { embody } from "./body.js";
 import { Peloton } from "./peloton.js";
 import { Signs } from "./signs.js";
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x)), ease = (k, dt) => 1 - Math.exp(-k * dt), wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), V3 = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z), UP = V3(0, 0, 1);
@@ -13,7 +14,7 @@ export class Rider {
   // Pedal without holding a key. Braking ends it.
   cruise(v = !this.auto) { this.auto = v; this.tell(true); }
   start({ route = null, s = 0, from = null }) {
-    this.figure ||= new Cyclist("road"); this.figure.show(true); Object.assign(this, { on: true, route, s, v: 0, w: 0, off: 0, shift: 0, edge: 1.2, wide: 3, lean: 0, turn: 0, crank: 0, roll: 0, grade: 0, time: 0, gone: 0, climbed: 0, base: null, tuck: 0, auto: false, cam: null, z: null, slow: 0, looked: 0, done: false });
+    this.figure ||= embody(new Cyclist("road"), "road", {}, { base: "data/bodies/", fail: (e) => this.log?.("body failed", { e: String(e).slice(0, 200) }) }); this.figure.show(true); Object.assign(this, { on: true, route, s, v: 0, w: 0, off: 0, shift: 0, edge: 1.2, wide: 3, lean: 0, turn: 0, crank: 0, roll: 0, grade: 0, time: 0, gone: 0, climbed: 0, base: null, tuck: 0, auto: false, cam: null, z: null, slow: 0, looked: 0, done: false });
     if (route) { const p = route.pose(s), [x, y, dx, dy] = p; this.edge = 1.4; this.mid = 0; this.lane(p, this); this.off = this.edge; Object.assign(this, { x: x + dy * this.off, y: y - dx * this.off, h: Math.atan2(dy, dx) }); } else Object.assign(this, { x: from[0], y: from[1], h: from[2] }); this.z = this.level(this.x, this.y, from?.[3] ?? this.ground.at(this.x, this.y) + 1); this.view = Math.PI / 2 - this.h; this.nav.yaw = this.nav.pitch = 0; this.nav.turned = 0; if (route) { (this.pack ||= new Peloton(this)).start(); this.signs ||= new Signs(this.ground); } else this.pack?.stop(); this.signs?.hide(); this.learn(); this.tell(true);
   }
   // The turns of the ride, once the map of the streets is there.

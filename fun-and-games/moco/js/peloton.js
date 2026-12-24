@@ -5,17 +5,20 @@ import { scene, cast } from "./world.js";
 import { instanced } from "./props.js";
 import { V3, UP, pill, SKIN } from "./figures.js";
 import { Cyclist, FRAMES } from "./bike.js";
+import { embody } from "./body.js";
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x)), ease = (k, dt) => 1 - Math.exp(-k * dt), wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), G = 9.81, m4 = new T.Matrix4(), WHITE = 0xffffff;
 const lin = (h) => [h >> 16, h >> 8 & 255, h & 255].map((v) => (v / 255) ** 2.2);
 // jersey, bike, helmet
 const COLOURS = [[0xd8402f, 0x20262c, 0xf0efe9], [0xf2b632, 0x2d5fa8, 0x23272b], [0x2b8c86, 0xe8e6df, 0x2b8c86], [0xe9e6de, 0xc23b2e, 0xc23b2e], [0x6b4a9c, 0x3b3f45, 0xf0efe9]];
+// who they are: 0 a man, 1 a woman, or in between
+const FOLK = [{ shape: 0, skin: 0xd8a688 }, { shape: 1, skin: 0xe2b598, hair: 0x6b4423 }, { shape: .1, skin: 0x8a5a3c, hair: 0x14100e }, { shape: .9, skin: 0xc8946f }, { shape: 0, skin: 0xe0b091, hair: 0x8a8580 }];
 // Several cyclists in the draw calls of one: each part is a set of copies, tinted for the rider it belongs to.
 class Bunch extends Cyclist {
   constructor(L) {
     const which = { frame: 1, steer: 1, torso: 0, upper: 0, head: 2 }; let part = 0; const order = ["frame", "seat", "steer", "wheel", "wheel", "crank", "pedal", "pedal", "foot", "foot", "shin", "shin", "thigh", "thigh", "hips", "torso", "upper", "upper", "fore", "fore", "head", "goggles"];
     super("road", { paint: [WHITE, M.tintgloss], top: [WHITE, M.tint], helmet: [WHITE, M.tintgloss], band: 0x23272b, trim: 0x23272b, make: (f) => { const b = new Builder(), c = which[order[part++]]; f(b); return instanced(b.geo(), L.length, (i) => [...(c === undefined ? [1, 1, 1] : lin(L[i][c])), 99]); } }); this.n = L.length; this.k = 0;
   }
-  put(m, o, x, y, z) { m4.makeBasis(x, y, z).setPosition(o); m.setMatrixAt(this.k, m4); }
+  put(m, o, x, y, z) { m.matrix.makeBasis(x, y, z).setPosition(o); m.setMatrixAt(this.k, m.matrix); }
   sent() { for (const m of this.all) m.instanceMatrix.needsUpdate = true; }
 }
 // ---- the Hulk ---------------------------------------------------------------------------------------------------------
@@ -72,7 +75,7 @@ export class Hulk extends Cyclist {
 // Each rider has a place in the line, in metres ahead of you, and keeps it at your pace: they wait when you stop. Now and then two of them change places.
 const PLACES = [10.2, 6.6, 13.8, 17.4, 21, -9];
 export class Peloton {
-  constructor(bike) { this.bike = bike; this.bunch = new Bunch(COLOURS); this.hulk = new Hulk(); this.list = PLACES.map((slot, i) => ({ slot, i, hulk: i === 1, pose: { crank: i * 1.3, roll: 0, turn: 0, tuck: .25, stand: 0, crouch: 0, foot: 1 }, beat: .93 + i * .029 })); this.show(false); }
+  constructor(bike) { this.bike = bike; const fail = (e) => bike.log?.("body failed", { e: String(e).slice(0, 200) }); this.bunch = embody(new Bunch(COLOURS), "road", COLOURS.map(([top], i) => ({ ...FOLK[i], top })), { base: "data/bodies/", fail }); this.hulk = embody(new Hulk(), "road", { print: jersey(), top: 0x5b2d91, trim: 0x121316, glove: SKIN, sleeve: .25, rings: [[.1, .125, 0xf4d030], [.2, .215, 0xf4d030], [.495, .6, 0x15171a], [.505, .52, 0xe9ebec], [.53, .545, 0x2f6fd0]], legs: 0x121316, hair: 0xe2bd6b }, { base: "data/bodies/", fail }); this.list = PLACES.map((slot, i) => ({ slot, i, hulk: i === 1, pose: { crank: i * 1.3, roll: 0, turn: 0, tuck: .25, stand: 0, crouch: 0, foot: 1 }, beat: .93 + i * .029 })); this.show(false); }
   show(v) { this.on = v; this.bunch.show(v); this.hulk.show(v); }
   start() { const b = this.bike; this.swap = 24; this.t = 0; for (const [i, q] of this.list.entries()) { Object.assign(q, { slot: PLACES[i], s: b.s + PLACES[i], v: b.v, off: b.off - (i % 2 && b.wide > 5.4 ? .95 : 0), edge: b.edge, wide: b.wide, mid: b.mid, looked: i * .08, lean: 0, turn: 0, pitch: 0, out: 0, z: null, h: b.h }); b.lane(this.pose(q.s), q); this.stand(q, 0); } this.show(true); }
   stop() { this.show(false); }

@@ -32,7 +32,7 @@ In the code, the function `kit` in `js/cellwork.js` places doors, porches and ch
 ## Files
 
 `data/index.json` lists the blocks of 1 km² with the hash (a code computed from the contents) in each file name. The blocks themselves are in a public bucket, at the address in the `base` field of `index.json`, and load as the camera comes near.
-`data/wide.bin.gz` and `data/sat.webp` are the coarse land outside the blocks, `data/homes.bin.gz` the houses seen from far away, `data/roads.bin.gz` the routes of the moving cars, and `data/streets.bin.gz` the names and middle lines of the streets, fetched with the first ride. Sources and licences are in [`data/LICENSE.md`](data/LICENSE.md).
+`data/wide.bin.gz` and `data/sat.webp` are the coarse land outside the blocks, `data/homes.bin.gz` the houses seen from far away, `data/roads.bin.gz` the routes of the moving cars, and `data/streets.bin.gz` the names and middle lines of the streets, fetched with the first ride. `data/bodies/` holds the riders' body, which `js/body.js` draws; it is made in [`rider-bodies`](https://github.com/oaustegard/experiments/tree/main/rider-bodies). Sources and licences are in [`data/LICENSE.md`](data/LICENSE.md).
 The scripts that build all of it, and the write-up, are in the [experiments repository](https://github.com/oaustegard/experiments/tree/main/moco).
 
 To run the page locally, serve the root of this repository (`python3 -m http.server 8000`) and open `/fun-and-games/moco/`. Use port 8000: the bucket refuses most others, and then no blocks load.

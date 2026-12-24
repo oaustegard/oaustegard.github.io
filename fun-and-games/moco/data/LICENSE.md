@@ -17,3 +17,5 @@ The blocks are the detailed squares of 1 km² that the page loads from a public 
 A block combines several sources. Anyone reusing one should credit every source that the table lists for blocks. The OpenStreetMap-derived data in the blocks is a derived database, shared under the ODbL.
 
 The page fetches the weather from [MET Norway](https://www.met.no), which publishes its forecasts under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+`bodies/`: the riders' body, derived from [GNM Body v4.0](https://github.com/google/GNM) by Google, Apache License 2.0. The licence is in [`bodies/LICENSE`](bodies/LICENSE) and the changes in [`bodies/NOTICE`](bodies/NOTICE).
