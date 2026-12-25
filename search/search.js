@@ -15,9 +15,11 @@
 //      scripts/site-search/tests/ref_index.py gets bit-identical sums);
 //   4. document score = max over its chunks (the first chunk of a document is its title chunk); ties go to the
 //      lower chunk id inside a document and the lower document id between documents;
-//   5. quoted phrases are a filter: candidate chunks hold every phrase token (then those missing some, which the
-//      impact floor may have pruned), and the best 150 are verified by substring on normalized text, reading at most
-//      24 document files until k documents pass (options.phrase overrides { candidates, maxDocFiles, wave }).
+//   5. quoted phrases are a filter: the word-pair shards (w/XXX.bin) name the chunks that hold every pair of
+//      neighbouring words, and the best-scoring of them are verified by substring on normalized text, until k
+//      documents pass. A quoted single word, or an index without pair shards, falls back to the chunks that hold
+//      most of the phrase's tokens; its caps (150 chunks, 24 document files) can miss matches.
+//      options.phrase overrides { candidates, maxDocFiles, wave }.
 //
 // Why a chunk matched: `matched` lists the query tokens that have a posting in the best chunk, strongest first.
 // `matchedDetail[i].via` is 'exact' when the chunk's own text (with its title and heading) tokenizes to that
@@ -77,6 +79,12 @@ export function applyAliases(text, compiled) {
   return text;
 }
 
+function fnv1a(text) {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(text)) h = Math.imul(h ^ b, 0x01000193);
+  return h >>> 0;
+}
+
 function lowerBound(arr, x) {
   let lo = 0;
   let hi = arr.length;
@@ -107,10 +115,11 @@ export function createSearch(indexBaseUrl, options = {}) {
   if (!base.endsWith('/')) base += '/';
   const root = new URL(base, globalThis.location?.href ?? import.meta.url);
 
-  const stats = { requests: 0, bytes: 0, byKind: { static: 0, postings: 0, docs: 0, model: 0 } };
+  const stats = { requests: 0, bytes: 0, byKind: { static: 0, postings: 0, pairs: 0, docs: 0, model: 0 } };
   let state = null; // the loaded manifest and the tables derived from it
   let shardCache = new Map();
   let docFileCache = new Map();
+  let pairCache = new Map();
   let reloaded = false;
 
   async function get(name, kind, { bust = false } = {}) {
@@ -183,6 +192,7 @@ export function createSearch(indexBaseUrl, options = {}) {
     };
     shardCache = new Map();
     docFileCache = new Map();
+    pairCache = new Map();
   }
 
   let ready = load();
@@ -249,6 +259,65 @@ export function createSearch(indexBaseUrl, options = {}) {
       chunks[i] = prev;
     }
     return { chunks, imps: b.subarray(e.impOff, e.impOff + e.n) };
+  }
+
+  // ---- word pairs of quoted phrases (written by build_pairs in build_index.py) --------------------------
+
+  function fetchPairShard(id) {
+    const key = `${state.manifest.build}:${id}`;
+    if (useCache && pairCache.has(key)) return pairCache.get(key);
+    const p = get(`w/${id.toString(16).padStart(3, '0')}.bin`, 'pairs').then(gunzip);
+    if (useCache) pairCache.set(key, p);
+    return p;
+  }
+
+  /** Chunk ids stored under one pair key: varints of [key gap, count, chunk gaps...]. */
+  function pairPostings(b, high) {
+    let pos = 0;
+    const next = () => {
+      let v = 0;
+      let shift = 0;
+      for (;;) {
+        const byte = b[pos++];
+        v += (byte & 0x7f) * 2 ** shift;
+        if (byte < 0x80) return v;
+        shift += 7;
+      }
+    };
+    let at = 0;
+    while (pos < b.length) {
+      at += next();
+      const n = next();
+      if (at > high) return [];
+      const out = at === high ? new Array(n) : null;
+      let c = -1;
+      for (let i = 0; i < n; i++) { c += next(); if (out) out[i] = c; }
+      if (out) return out;
+    }
+    return [];
+  }
+
+  /** Chunks that may hold every phrase of two words or more, or null when there is none or the index has no pairs. */
+  async function pairChunks(phrases) {
+    const s = state;
+    const cfg = s.manifest.pairs;
+    const long = phrases.map((p) => p.trim().split(' ')).filter((w) => w.length > 1);
+    if (!cfg || !long.length) return null;
+    const lists = await Promise.all(long.map(async (words) => {
+      const keys = new Set();
+      for (let i = 1; i < words.length; i++) keys.add(fnv1a(`${words[i - 1]} ${words[i]}`) % 2 ** cfg.bits);
+      const found = await Promise.all([...keys].map(async (key) =>
+        pairPostings(await fetchPairShard(key % cfg.shards), Math.floor(key / cfg.shards))));
+      let hold = new Set(found[0]);
+      for (const f of found.slice(1)) hold = new Set(f.filter((c) => hold.has(c)));
+      // a phrase in the title counts for every chunk of the document
+      for (const c of [...hold]) {
+        const d = lowerBound(s.docStart, c + 1) - 1;
+        if (c === s.docStart[d]) for (let x = c + 1; x < s.docStart[d + 1]; x++) hold.add(x);
+      }
+      return hold;
+    }));
+    return [...lists[0]].filter((c) => lists.every((l) => l.has(c)));
   }
 
   // ---- document files ----------------------------------------------------------------------------------
@@ -377,15 +446,17 @@ export function createSearch(indexBaseUrl, options = {}) {
         if (bc >= 0) best.push([d, bc, bs]);
       }
     } else {
-      // best phraseCfg.candidates candidate chunks, verified by substring on normalized text
-      const cands = [];
-      for (let c = 0; c < nChunks; c++) if (held ? held[c] > 0 : scores[c] > 0) cands.push(c);
-      cands.sort((a, b) => (held ? held[b] - held[a] : 0) || scores[b] - scores[a] || a - b);
+      // candidate chunks, best first, verified by substring on normalized text
+      const normPhrases = phrases.map((p) => squash(shimmer, p));
+      const exact = await pairChunks(normPhrases);
+      const cands = exact ?? [];
+      if (!exact) for (let c = 0; c < nChunks; c++) if (held ? held[c] > 0 : scores[c] > 0) cands.push(c);
+      cands.sort((a, b) => (held && !exact ? held[b] - held[a] : 0) || scores[b] - scores[a] || a - b);
       const top = cands.filter((c) => {
         const d = docOfChunk(c);
         return !docOk || docOk({ id: d, source: s.docSource[d], kind: s.docKind[d] });
-      }).slice(0, phraseCfg.candidates);
-      const normPhrases = phrases.map((p) => squash(shimmer, p).trim()).map((p) => ` ${p} `);
+      }).slice(0, exact ? undefined : phraseCfg.candidates);
+      const maxDocFiles = exact ? Infinity : phraseCfg.maxDocFiles;
       const filesRead = new Set();
       let i = 0;
       while (i < top.length && passed.size < k) {
@@ -395,7 +466,7 @@ export function createSearch(indexBaseUrl, options = {}) {
         while (i < top.length && newFiles.size < phraseCfg.wave) {
           const f = s.docFile[docOfChunk(top[i])];
           if (!filesRead.has(f) && !newFiles.has(f)) {
-            if (filesRead.size + newFiles.size >= phraseCfg.maxDocFiles) { i++; continue; } // unaffordable
+            if (filesRead.size + newFiles.size >= maxDocFiles) { i++; continue; } // unaffordable
             newFiles.add(f);
           }
           wave.push(top[i++]);

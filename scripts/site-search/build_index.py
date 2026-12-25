@@ -13,6 +13,7 @@ re-chunked) and writes exactly the files of section 1.3, all little-endian:
   docs.bin   gzip   u32 docStart[nDocs+1], u16 docFile[nDocs], u8 source[nDocs], u8 kind[nDocs],
                     u16 section[nDocs] (index into manifest.sections; the repo name for repo documents)
   p/XXXX.bin gzip   postings of the tokens with tokenId % nShards == XXXX (hex)
+  w/XXX.bin  gzip   which chunks hold each pair of neighbouring words, for quoted phrases (see build_pairs)
   d/NNNN.json       whole documents until ~16 chunks: [{u, t, src, kind, sec, date, chunks:[null | {a, h, x}]}]
 
 Per document the first chunk is a title-only chunk (its entry in d/*.json is null); the body chunks follow in
@@ -200,6 +201,53 @@ def build_shards(csc, kept_tokens, n_shards):
     return [gz(build_shard(sorted(ts), csc)) for ts in by_shard]
 
 
+# ---- word pairs of quoted phrases (read by pairChunks in search/search.js) ----------------------------------
+
+PAIR_BITS = 20
+PAIR_SHARDS = 1024
+
+
+def fnv1a(b: bytes) -> int:
+    h = 0x811C9DC5
+    for x in b:
+        h = (h ^ x) * 0x01000193 & 0xFFFFFFFF
+    return h
+
+
+def pair_words(normalize, text):
+    return re.sub(r"[\W_]+", " ", normalize(text)).split()
+
+
+def build_pairs(docs, normalize):
+    """One gzipped shard per value of the low 10 bits of a pair's 20-bit key, FNV-1a of "word word" in UTF-8.
+
+    A shard is a run of varints: for each key in ascending order, its high bits minus those of the previous key
+    (which starts at 0), the number of chunks, then the gaps between the chunk ids (from -1). Two pairs can share a
+    key, so a phrase found here is still checked against the text. The words of a title count for the title chunk.
+    """
+    chunks_of, chunk = {}, 0
+    for d in docs:
+        fields = [[d["title"]]] + [[r["heading"], r["text"]] for r in d["chunks"]]
+        for texts in fields:
+            keys = set()
+            for text in texts:
+                words = pair_words(normalize, text or "")
+                keys.update(fnv1a(f"{a} {b}".encode()) & (1 << PAIR_BITS) - 1 for a, b in zip(words, words[1:]))
+            for key in keys:
+                chunks_of.setdefault(key, []).append(chunk)
+            chunk += 1
+    shards = [bytearray() for _ in range(PAIR_SHARDS)]
+    last = [0] * PAIR_SHARDS
+    for key in sorted(chunks_of):
+        s, high = key % PAIR_SHARDS, key // PAIR_SHARDS
+        shards[s] += varint(high - last[s]) + varint(len(chunks_of[key]))
+        last[s], prev = high, -1
+        for c in chunks_of[key]:
+            shards[s] += varint(c - prev)
+            prev = c
+    return [gz(bytes(s)) for s in shards]
+
+
 # ---- main --------------------------------------------------------------------------------------------------
 
 
@@ -313,6 +361,12 @@ def main(argv=None):
                 p.unlink()
     (out / "p").mkdir(parents=True, exist_ok=True)
     (out / "d").mkdir(exist_ok=True)
+    (out / "w").mkdir(exist_ok=True)
+
+    pairs = build_pairs(docs, model.tokenizer.normalizer.normalize_str)
+    print(f"{len(pairs)} word-pair shards, {sum(map(len, pairs)) / 1e6:.1f} MB, largest {max(map(len, pairs)) / 1024:.1f} KB", file=sys.stderr)
+    for i, s in enumerate(pairs):
+        (out / "w" / f"{i:03x}.bin").write_bytes(s)
 
     for i, s in enumerate(shards):
         (out / "p" / f"{i:04x}.bin").write_bytes(s)
@@ -331,7 +385,7 @@ def main(argv=None):
     (out / "diag.u8").write_bytes(diag_u8.tobytes())
 
     h = hashlib.sha256()
-    for part in (docs_bin, diag_u8.tobytes(), *shards):
+    for part in (docs_bin, diag_u8.tobytes(), *shards, *pairs):
         h.update(part)
     manifest = {
         "format": FORMAT,
@@ -355,6 +409,7 @@ def main(argv=None):
         "sources": sources,
         "kinds": kinds,
         "sections": sections,
+        "pairs": {"bits": PAIR_BITS, "shards": PAIR_SHARDS},
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
     print(f"wrote {out}", file=sys.stderr)

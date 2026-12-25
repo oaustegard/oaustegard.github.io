@@ -3,7 +3,7 @@
 
 import { createSearch } from './search.js';
 
-const BUILD = '2026-12-12-1';
+const BUILD = '2026-12-25-1';
 const DEFAULT_INDEX = 'https://raw.githubusercontent.com/oaustegard/oaustegard.github.io/site-search-data/';
 const PAGE = 20;
 const REPO_TOP = 10; // repos listed under "GitHub repos" before the "more" button
@@ -281,7 +281,9 @@ function whyLine(detail) {
 }
 
 function row(r, i) {
-  const href = r.anchor ? `${r.url}#${r.anchor}` : r.url;
+  // ?index= can name anyone's index, so a result may link to a web page but never to javascript:
+  const url = /^(https?:)?\//i.test(r.url) ? r.url : '#';
+  const href = r.anchor ? `${url}#${r.anchor}` : url;
   const path = r.heading ? r.heading.replaceAll(' › ', ' › ') : '';
   return el('li', { class: 'res' },
     el('h3', null, el('a', { href, 'data-i': i, text: r.title || r.url })),

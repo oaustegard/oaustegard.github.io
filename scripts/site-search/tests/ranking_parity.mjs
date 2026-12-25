@@ -132,7 +132,7 @@ for (let f = 0; ; f++) {
 }
 const starts = [0];
 for (const d of allDocs) starts.push(starts[starts.length - 1] + d.chunks.length);
-let phraseFound = 0, phraseEmpty = 0, phraseBad = 0;
+let phraseFound = 0, phraseEmpty = 0, phraseBad = 0, phraseFull = 0;
 for (const p of fixture.phrases) {
   const r = await cold.search(p.q, { k: 10 });
   const phrase = ` ${p.text} `;
@@ -144,10 +144,12 @@ for (const p of fixture.phrases) {
   }
   if (!r.length) phraseEmpty++;
   if (r.some((x) => x.id === p.doc)) phraseFound++;
+  else if (r.length >= 10) phraseFull++;
+  else fail(`phrase ${p.q}: ${r.length} results, and the document it was taken from is not one of them`);
 }
 if (phraseBad) fail(`${phraseBad} phrase results do not contain the phrase`);
-console.log(`phrases: ${fixture.phrases.length} quoted 2-3 word spans; every result contains the phrase (${phraseBad} violations); source document in top 10 for ${phraseFound}, no result for ${phraseEmpty}`);
-if (phraseFound < 0.7 * fixture.phrases.length) fail('phrase recall under 70% (the candidate / document-file caps of search.js PHRASE_DEFAULTS lose the rest)');
+console.log(`phrases: ${fixture.phrases.length} quoted 2-3 word spans; every result contains the phrase (${phraseBad} violations); source document in top 10 for ${phraseFound}, ten other matches for ${phraseFull}, no result for ${phraseEmpty}`);
+if (phraseFound < 0.7 * fixture.phrases.length) fail('phrase recall under 70%');
 
 console.log('\n--- size report ---');
 console.log(run('python3', [`${here}ref_index.py`, 'size', '--index', indexDir]).trimEnd());

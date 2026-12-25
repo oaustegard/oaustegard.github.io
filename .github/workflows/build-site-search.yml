@@ -109,6 +109,10 @@ jobs:
           git add -A
           git commit -q -m "site-search index $(python3 -c 'import json;m=json.load(open("manifest.json"));print(m.get("build"), m.get("nDocs"), "docs,", m.get("nChunks"), "chunks")')"
           git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
-          git push -f "https://github.com/${GITHUB_REPOSITORY}.git" HEAD:site-search-data
+          for wait in 10 30 60 0; do  # a dropped connection fails the push now and then
+            git push -f "https://github.com/${GITHUB_REPOSITORY}.git" HEAD:site-search-data && exit 0
+            sleep "$wait"
+          done
+          exit 1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

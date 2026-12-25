@@ -139,8 +139,8 @@ def corpus_queries(docs, n_title=50, n_heading=50, n_span=100):
 
 
 def phrase_queries(docs, usable, n=30):
-    """(query, doc index) for quoted 2-3 word spans of body text; `usable(span)` drops phrases the index cannot
-    see (all their words are stopwords below the query-weight cut)."""
+    """(query, doc index) for quoted 2-3 word spans of body text; `usable(span)` can drop some,
+    such as those made only of stopwords below the query-weight cut."""
     rng = random.Random(SEED + 1)
     out = []
     chunks = [(i, r) for i, d in enumerate(docs) for r in d["chunks"]]
@@ -205,7 +205,7 @@ def cmd_fixture(a):
         cases.append({"kind": kind, "q": q, "top": top[:10], "scores": scores[:10]})
     cut = idx.manifest["qwCut"]
     usable = lambda sp: len({t for t in tokenize(model, idx, sp) if idx.qw[t] >= cut}) >= 2  # noqa: E731
-    phrases = [{"q": q, "doc": i, "text": " ".join(re.findall(r"[a-z0-9]+", q.lower()))} for q, i in phrase_queries(docs, usable)]
+    phrases = [{"q": q, "doc": i, "text": " ".join(re.findall(r"[a-z0-9]+", q.lower()))} for q, i in phrase_queries(docs, usable, 60) + phrase_queries(docs, lambda sp: True, 60)]
     json.dump({"cases": cases, "boundaryTies": ties, "phrases": phrases}, open(a.out, "w"), ensure_ascii=False)
     print(f"fixture: {len(cases)} queries, {ties} with a tie at the top-10 boundary, {len(phrases)} phrase queries")
 
@@ -284,7 +284,8 @@ def cmd_size(a):
     files = [f for f in p.rglob("*") if f.is_file()]
     groups = {
         "manifest.json": [p / "manifest.json"], "vocab.txt": [p / "vocab.txt"], "diag.u8": [p / "diag.u8"],
-        "docs.bin": [p / "docs.bin"], "p/*.bin": sorted((p / "p").glob("*.bin")), "d/*.json": sorted((p / "d").glob("*.json")),
+        "docs.bin": [p / "docs.bin"], "p/*.bin": sorted((p / "p").glob("*.bin")),
+        "w/*.bin": sorted((p / "w").glob("*.bin")), "d/*.json": sorted((p / "d").glob("*.json")),
     }
     # catalog.py's outputs (search/ facets) and build metadata, when present
     extra = [p / n for n in ("labels.json", "doclabels.bin", "tags-snap.json", "corpus-stats.json") if (p / n).exists()]
@@ -295,7 +296,7 @@ def cmd_size(a):
     tot = totgz = 0
     for name, fs in groups.items():
         raw = sum(f.stat().st_size for f in fs)
-        gzs = raw if name in ("docs.bin", "p/*.bin") else sum(len(gzip.compress(f.read_bytes(), 9)) for f in fs)
+        gzs = raw if name in ("docs.bin", "p/*.bin", "w/*.bin") else sum(len(gzip.compress(f.read_bytes(), 9)) for f in fs)
         tot += raw
         totgz += gzs
         print(f"{name:<16}{len(fs):>7}{raw:>12,}{gzs:>12,}")
