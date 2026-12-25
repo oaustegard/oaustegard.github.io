@@ -31,6 +31,7 @@ This tool allows you to take a BlueSky starter pack and add all of its members t
 - Built with vanilla JavaScript.
 - Uses the BlueSky API for authentication, fetching starter pack data, and managing lists.
 - All operations happen in your browser; no data is stored on a server.
+- The browser keeps the Bluesky session tokens, never the password, until you press Sign out. Pad and FileDrop share the same sign-in.
 - Short links are expanded by requesting `https://go.bsky.app/<code>` with
   `Accept: application/json`, which returns `{"url": "..."}` and
   `Access-Control-Allow-Origin: *`. Following the redirect instead does not work

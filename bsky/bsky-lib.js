@@ -70,9 +70,31 @@ export async function login(handle, password) {
     }
 }
 
-export function logout() {
+/* Signs out here and on the server, so the tokens stop working. The stored session is shared with Pad and FileDrop. */
+export async function logout() {
+    const agent = authAgent;
     authAgent = null;
     localStorage.removeItem('bsky_session');
+    try {
+        await agent?.logout();
+    } catch (err) {
+        console.error('Could not end the session on the server:', err);
+    }
+    localStorage.removeItem('bsky_session');
+}
+
+/* A line under `el` that says who is signed in and where that is kept, with a button that signs out */
+export function showSignOut(el) {
+    const p = document.createElement('p');
+    p.id = 'signedIn';
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = 'Sign out';
+    b.style.cssText = 'width:auto;margin-left:.5rem;padding:.25rem .75rem';
+    b.addEventListener('click', async () => { b.disabled = true; await logout(); location.reload(); });
+    p.append(`Signed in as @${authAgent.session.handle}. This browser keeps the sign-in, not your password, until you sign out.`, b);
+    document.getElementById('signedIn')?.remove();
+    el.after(p);
 }
 
 export async function checkStoredSession() {

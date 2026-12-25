@@ -35,6 +35,7 @@ The source list can be either:
 - Built with vanilla JavaScript.
 - Uses the BlueSky API for authentication and list management.
 - All operations happen in your browser; no data is stored on a server.
+- The browser keeps the Bluesky session tokens, never the password, until you press Sign out. Pad and FileDrop share the same sign-in.
 
 ## Security and Privacy
 

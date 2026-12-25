@@ -468,7 +468,7 @@ $('loginBtn').onclick = async () => {
   } catch (e) { $('authMsg').textContent = e.message || String(e); }
   finally { $('loginBtn').disabled = false; }
 };
-$('logout').onclick = () => { logout(); location.reload(); };
+$('logout').onclick = async () => { await logout(); location.reload(); };
 $('run').onclick = run;
 
 fillSettings();

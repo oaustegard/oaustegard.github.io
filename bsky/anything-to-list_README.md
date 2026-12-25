@@ -71,6 +71,7 @@ result that looked like a working one.
 - Uses the BlueSky public AppView API for reads and the authenticated PDS for writes.
 - Blocks and mutes require authentication as the account owner.
 - All operations happen in your browser; no data is stored on a server.
+- The browser keeps the Bluesky session tokens, never the password, until you press Sign out. Pad and FileDrop share the same sign-in.
 
 ## Security and Privacy
 

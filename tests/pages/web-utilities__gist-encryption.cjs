@@ -57,5 +57,18 @@ module.exports = {
       expect(sent.length).toBeGreaterThan(1);
       expect(sent.filter(s => s.includes(key) || s.includes(encodeURIComponent(key)))).toEqual([]);
     },
+  }, {
+    name: 'only pages on austegard.com can use the message API, not one whose address contains the name',
+    async run({ page, expect }) {
+      const ask = origin => page.evaluate(origin => new Promise(done => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = e => done(e.data.success);
+        port2.postMessage = (post => m => post.call(port2, m))(port2.postMessage);   // the page passes a target origin, which a port has no use for
+        window.dispatchEvent(new MessageEvent('message', { origin, source: port2, data: { type: 'gist-encrypt', text: 'x' } }));
+        setTimeout(done, 700, 'no answer');
+      }), origin);
+      for (const bad of ['https://austegard.com.evil.example', 'https://notaustegard.com', 'http://austegard.com']) expect(await ask(bad)).toBe('no answer');
+      for (const good of ['https://austegard.com', 'https://muninn.austegard.com']) expect(await ask(good)).toBe(true);
+    },
   }],
 };

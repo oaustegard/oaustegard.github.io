@@ -11,6 +11,18 @@ let pds;
 module.exports = {
   page: '/bsky/starterpack-to-list.html',
   checks: [{
+    name: 'Sign out forgets the tokens and shows the sign-in form again',
+    phone: true,
+    async before({ ctx }) { pds = fakePds({ lists: { dst: { name: 'Target' } } }); await pds.attach(ctx); },
+    async run({ page, expect }) {
+      await signIn(page);
+      expect(await page.evaluate(() => !!localStorage.getItem('bsky_session'))).toBe(true);
+      await expect(page.locator('#signedIn')).toContainText('Signed in as @me.test');
+      await page.locator('#signedIn button').click();
+      await expect(page.locator('#loginBtn')).toBeVisible();
+      expect(await page.evaluate(() => localStorage.getItem('bsky_session'))).toBeNull();
+    },
+  }, {
     name: 'a 150-member pack goes on a list that has 110 of them: 40 records, nobody twice',
     async before({ ctx }) { pds = fakePds({ pack: { name: 'Pack', list: 'pack' }, lists: { pack: { name: 'Pack', purpose: 'referencelist', members: range(1, 150) }, dst: { name: "Oskar's list", members: range(1, 110) } } }); await pds.attach(ctx); },
     async run({ page, expect }) {

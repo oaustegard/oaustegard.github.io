@@ -43,7 +43,7 @@ The processor extracts relevant data and presents it in a clean JSON format suit
 
 1. Authenticate using your Bluesky credentials
    - Uses app passwords for secure authentication
-   - Credentials are only used for API calls and never stored
+   - The password goes only to Bluesky and is not stored; the browser keeps the session tokens until you log out
 2. Enter a search query
 3. Select sorting method (top results or latest)
 4. Choose result limit (25-1000)
@@ -61,7 +61,7 @@ The processor extracts relevant data and presents it in a clean JSON format suit
 - User data is anonymized, replacing DIDs with consistent pseudonyms
 - Authentication should be done using app passwords (never your main password)
 - No server-side processing - all operations happen in your browser
-- No data is stored beyond your browser session
+- Apart from the sign-in, no data is stored beyond your browser session
 
 ## License
 
