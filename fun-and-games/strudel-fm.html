@@ -199,7 +199,7 @@ footer{color:var(--dim); font-size:13px}
 
 <script src="/experiments/gpu-bridge/web/relay.js"></script>
 <script>
-const BUILD = window.BUILD = "202612250516";   // keep equal to strudel-fm.build.json
+const BUILD = window.BUILD = "202612251058";   // keep equal to strudel-fm.build.json
 window.relay = (window.Relay || { start() { return this; }, log() {}, warn() {}, error() {} }).start({ page: "strudel-fm", build: BUILD });
 fetch("strudel-fm.build.json", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(b => { if (b && b.build !== BUILD) window.relay.warn("stale page", { running: BUILD, current: b.build }); }).catch(() => {});
 document.addEventListener("strudel.log", e => { const m = e.detail.message; if (/still loading|could not|error/i.test(m)) window.relay.warn("strudel", { m }); });
@@ -874,13 +874,14 @@ function rewriteFromNextBar(){
 }
 
 // ================================================================ transport
-let starting = false;
+let starting = false, cancelled = false;
 async function power(){
-  if (starting) return;
+  // a press while it loads calls the start off, and one more puts it back on
+  if (starting){ cancelled = !cancelled; $("power").setAttribute("aria-pressed", String(!cancelled)); status(cancelled ? "" : "Loading Strudel, the drums and the instruments…"); return; }
   if (running){ running = false; try { ST.hush(); } catch (e){} clearInterval(timer); sleepEnd = null; windingDown = false; fade = 0; applyGain(); // held chords and echoes would sound on for ten seconds; startSleep() turns it up again
     $("power").setAttribute("aria-pressed", "false"); $("led").classList.remove("on"); $("l-next").textContent = "Off air. Press POWER to tune in."; return; }
-  starting = true; $("power").setAttribute("aria-pressed", "true"); status("Loading Strudel, the drums and the instruments…");
-  const slow = setTimeout(() => { if (!repl) status("Still starting: the audio engine or the sample banks are slow to load. It will begin once they arrive."); }, 12000);
+  starting = true; cancelled = false; $("power").setAttribute("aria-pressed", "true"); status("Loading Strudel, the drums and the instruments…");
+  const slow = setTimeout(() => { if (!repl && !cancelled) status("Still starting: the audio engine or the sample banks are slow to load. It will begin once they arrive."); }, 12000);
   try {
     if (!repl){
       const ds = "https://raw.githubusercontent.com/felixroos/dough-samples/main/";
@@ -897,7 +898,8 @@ async function power(){
   // open the five buses with their rooms while nothing is due: setting up a long reverb blocks the page for a moment
   const open = L => { const rm = L === "bass" ? null : ROOM[L === "drums" ? L : "chords"][station.style]; return ST.superdough({ s:"sine", note:60, gain:0, orbit:ORBIT[L], ...(rm ? { room:.01, ir:"fm_" + rm[0], roomsize:rm[1] } : {}) }, ST.getAudioContext().currentTime + .5, .01).catch(() => {}); };
   await Promise.race([Promise.all(LAYERS.map(open)), new Promise(r => setTimeout(r, 2000))]);
-  clearTimeout(slow); starting = false; running = true; shownBar = -1; bus().trim.value = STYLES[station.style].trim;
+  clearTimeout(slow); starting = false; if (cancelled) return;
+  running = true; shownBar = -1; bus().trim.value = STYLES[station.style].trim;
   master.play();
   $("led").classList.add("on"); status(""); applyGain(); startSleep();
   clearInterval(timer); timer = setInterval(tick, 200);
