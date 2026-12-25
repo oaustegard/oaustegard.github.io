@@ -778,6 +778,8 @@ function applyCaptionsPref() {
 
 let ytApiPromise = null;
 function loadYouTubeAPI() {
+  // Also covers an API that arrived after an earlier attempt had timed out.
+  if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
   if (ytApiPromise) return ytApiPromise;
   ytApiPromise = new Promise((resolve, reject) => {
     let settled = false;
@@ -814,6 +816,7 @@ function loadYouTubeAPI() {
 }
 
 let ytPlayer = null;
+let ytWanted = null; // the visit to the player screen that may still create a player
 let ytReady = false;
 let ytIsPlaying = false;
 let ytIsMuted = true;
@@ -837,8 +840,10 @@ function ensureYtHost() {
 }
 
 async function createYtPlayer(videoId) {
+  const mine = ytWanted = {};
   try {
     const YT = await loadYouTubeAPI();
+    if (ytWanted !== mine) return; // left for Home (or another video) while the API loaded
     if (!YT || !YT.Player) throw new Error('YT.Player unavailable');
 
     ytPlayer = new YT.Player(ensureYtHost(), {
@@ -874,7 +879,8 @@ async function createYtPlayer(videoId) {
       },
     });
   } catch (err) {
-    showPlayerError('Could not reach YouTube — check your connection.');
+    ytApiPromise = null; // let the next attempt load it afresh
+    if (ytWanted === mine) showPlayerError('Could not reach YouTube — check your connection.');
   }
 }
 
@@ -954,9 +960,13 @@ el.gestureOverlay.addEventListener('pointerdown', () => {
       toast('Sound on');
     }
   }
-  // Motion defaults ON: on iOS the permission prompt must ride a genuine user
-  // gesture, so the first tap on the player doubles as the auto-enable moment.
-  // (Non-iOS auto-enables in showPlayerScreen without waiting for a tap.)
+});
+// Motion defaults ON: on iOS the permission prompt must ride a genuine user
+// gesture, so the first tap on the player doubles as the auto-enable moment.
+// It has to be 'click': iOS does not count a touch 'pointerdown' as a user
+// gesture and refuses the prompt there, which read as "Permission denied".
+// (Non-iOS auto-enables in showPlayerScreen without waiting for a tap.)
+el.gestureOverlay.addEventListener('click', () => {
   if (firstGestureMotionArmed) {
     firstGestureMotionArmed = false;
     if (state.motionOn && !state.motionEnabled &&
@@ -1017,6 +1027,7 @@ el.btnHome.addEventListener('click', () => {
   history.replaceState({}, '', location.pathname);
   if (ytPlayer) safeCall(() => ytPlayer.destroy());
   ytPlayer = null;
+  ytWanted = null;
   ytReady = false;
   showLanding();
 });

@@ -12,13 +12,13 @@ const API = 'https://public.api.bsky.app/xrpc/';
 
 export function parseBskyUrl(url) {
   const m = url.match(/bsky\.app\/profile\/([^/?# \t]+)\/post\/([^/?# \t]+)/);
-  return m ? { actor: m[1], rkey: m[2] } : null;
+  return m ? { actor: decodeURIComponent(m[1]), rkey: m[2] } : null;
 }
 
 export async function resolveToAtUri(input) {
   input = input.trim();
-  if (input.startsWith('at://')) return input;
-  const parsed = parseBskyUrl(input);
+  const at = input.match(/^at:\/\/([^/?#\s]+)\/app\.bsky\.feed\.post\/([^/?#\s]+)/);
+  const parsed = at ? { actor: at[1], rkey: at[2] } : parseBskyUrl(input);
   if (!parsed) throw new Error('Paste a bsky.app post URL or an at:// URI');
   let did = parsed.actor;
   if (!did.startsWith('did:')) {
@@ -53,8 +53,8 @@ export async function fetchPost(uri) {
 
 // ── Quote fetching ──────────────────────────────────────────────────────────
 
-/** Fetch all posts that quote a given URI (paginated). */
-export async function fetchAllQuotePosts(atUri) {
+/** Fetch the posts that quote a given URI (paginated), stopping once `max` are in hand. */
+export async function fetchAllQuotePosts(atUri, max = Infinity) {
   const allPosts = [];
   let cursor = null;
   do {
@@ -65,8 +65,8 @@ export async function fetchAllQuotePosts(atUri) {
     const data = await r.json();
     allPosts.push(...(data.posts || []));
     cursor = data.cursor || null;
-  } while (cursor);
-  return allPosts;
+  } while (cursor && allPosts.length < max);
+  return allPosts.slice(0, max);
 }
 
 /**
@@ -151,7 +151,7 @@ export function viewRecordToPost(vr) {
       const recEmbed = vr.embeds.find(e =>
         e.$type === 'app.bsky.embed.record#view' || e.$type === 'app.bsky.embed.recordWithMedia#view');
       const mediaEmbed = vr.embeds.find(e =>
-        e.$type === 'app.bsky.embed.images#view' || e.$type === 'app.bsky.embed.video#view' || e.$type === 'app.bsky.embed.external#view');
+        e.$type === 'app.bsky.embed.images#view' || e.$type === 'app.bsky.embed.gallery#view' || e.$type === 'app.bsky.embed.video#view' || e.$type === 'app.bsky.embed.external#view');
       if (recEmbed && mediaEmbed) {
         embed = { $type: 'app.bsky.embed.recordWithMedia#view', media: mediaEmbed, record: recEmbed };
       } else { embed = recEmbed || mediaEmbed; }

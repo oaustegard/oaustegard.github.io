@@ -119,7 +119,11 @@ class BlueReportStore {
         try {
             this.processingLock = true;
             console.log('Starting data ingestion...');
-            const posts = await this.fetchPosts();
+            let language, posts;
+            do { // fetch again if the language was switched while waiting
+                language = this.language;
+                posts = await this.fetchPosts();
+            } while (language !== this.language);
             if (!Array.isArray(posts)) {
                 console.error('Failed to fetch posts or invalid response format');
                 return;
@@ -141,27 +145,29 @@ class BlueReportStore {
 
     async fetchPosts() {
         const now = new Date();
+        const language = this.language;
         let sort, since;
-        if (!this.lastFetchTimes[this.language]) {
+        if (!this.lastFetchTimes[language]) {
             // Initial fetch for this language: get top posts from the past 24 hrs
             sort = 'top';
             since = new Date(now.getTime() - this.retentionPeriod).toISOString();
         } else {
             // Subsequent fetches for this language: get latest posts since the last fetch time
             sort = 'latest';
-            since = this.lastFetchTimes[this.language];
+            since = this.lastFetchTimes[language];
         }
         console.log(`Fetching posts for language: ${this.language} with sort: ${sort} and since: ${since}`);
         const params = new URLSearchParams({
             q: 'https*',
             limit: '100',
             sort: sort,
-            lang: this.language,
+            lang: language,
             since: since
         });
 
         try {
-            const uri = `https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts?${params}`;
+            // public.api.bsky.app answers searchPosts with 403; api.bsky.app serves it without a login.
+            const uri = `https://api.bsky.app/xrpc/app.bsky.feed.searchPosts?${params}`;
             const response = await fetch(uri);
             if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
             
@@ -170,10 +176,12 @@ class BlueReportStore {
             
             console.log(`Fetched ${posts.length} posts from ${uri}`);
             // Update the last fetch time for the current language
-            this.lastFetchTimes[this.language] = now.toISOString();
+            this.lastFetchTimes[language] = now.toISOString();
+            this.fetchError = null;
             return posts;
         } catch (error) {
             console.error('Error fetching posts:', error);
+            this.fetchError = error.message;
             return [];
         }
     }
@@ -322,9 +330,9 @@ class BlueReportStore {
         }
     
         // Check facets (if applicable) for a link.
-        if (post.facets) {
-            for (const facet of post.facets) {
-                for (const feature of facet.features) {
+        if (post.record?.facets) {
+            for (const facet of post.record.facets) {
+                for (const feature of facet.features || []) {
                     if (feature.$type === 'app.bsky.richtext.facet#link') {
                         url = this.normalizeUrl(feature.uri);
                         if (url) {
@@ -425,7 +433,9 @@ class BlueReportStore {
                 currentStats.uniqueUrls.add(url);
                 
                 // Add the main post event (type 0) with the post's timestamp.
+                const id = `${this.language}|${post.uri}|`;
                 events.push({
+                    id: id + 0,
                     timestamp: new Date(post.indexedAt).getTime(),
                     did: post.author.did,
                     type: 0,
@@ -436,6 +446,7 @@ class BlueReportStore {
     
                 if (post.likeCount > 0) {
                     events.push({
+                        id: id + 2,
                         timestamp: new Date(post.indexedAt).getTime(),
                         did: post.author.did,
                         type: 2,
@@ -447,6 +458,7 @@ class BlueReportStore {
     
                 if (post.repostCount > 0) {
                     events.push({
+                        id: id + 1,
                         timestamp: new Date(post.indexedAt).getTime(),
                         did: post.author.did,
                         type: 1,
@@ -489,7 +501,7 @@ class BlueReportStore {
         for (const event of events) {
             try {
                 await new Promise((resolve, reject) => {
-                    const request = store.add(event);
+                    const request = store.put(event); // keyed by post, so a post seen again replaces its counts
                     request.onsuccess = () => resolve();
                     request.onerror = () => reject(request.error);
                 });
@@ -701,7 +713,7 @@ class BlueReportStore {
         try {
             const parsed = new URL(url);
 
-            if (!parsed.protocol.startsWith('https')) return null;
+            if (parsed.protocol !== 'https:') return null;
             if (parsed.hostname === 'bsky.app') return null;
             if (/\.(gif|jpe?g|png)$/i.test(parsed.pathname)) return null;
 
@@ -716,6 +728,12 @@ class BlueReportStore {
             return null;
         }
     }
+}
+
+// Titles, descriptions, thumbnails and URLs come from strangers' posts: escape every one on output.
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 class BlueReport {
@@ -836,6 +854,7 @@ class BlueReport {
         } finally {
             this.updateInProgress = false;
             if (this.running) {
+                clearTimeout(this.updateTimer);
                 this.updateTimer = setTimeout(
                     () => this.scheduleUpdate(), 
                     this.store.updateInterval
@@ -888,20 +907,26 @@ class BlueReport {
             return;
         }
     
-        container.innerHTML = links.map((link, index) => {
+        const webLinks = links.filter(link => /^https?:\/\//i.test(link.url));
+        container.innerHTML = webLinks.map((link, index) => {
             const url = new URL(link.url);
-            const faviconUrl = `https://icons.duckduckgo.com/ip3/${url.hostname}.ico`;
+            const href = escapeHtml(link.url);
+            const hostname = escapeHtml(url.hostname);
+            const siteName = escapeHtml(url.hostname.replace('www.', ''));
+            const title = escapeHtml(link.preview?.title || url.hostname.replace('www.', '') + url.pathname);
+            const faviconUrl = `https://icons.duckduckgo.com/ip3/${hostname}.ico`;
+            const initial = (url.hostname.replace('www.', '').match(/[a-z0-9]/i)?.[0] || '').toUpperCase();
             
             let previewHtml;
             if (link.preview?.thumb) {
                 previewHtml = `
-                    <img src="${link.preview.thumb}" 
-                         alt="${link.preview.title || url.hostname}"
+                    <img src="${escapeHtml(link.preview.thumb)}" 
+                         alt="${escapeHtml(link.preview.title) || hostname}"
                          class="preview-image"
                          style="width: 100%; height: 100%; object-fit: cover; border-radius: 8px;"
                          onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
                     <img src="${faviconUrl}" 
-                         alt="${url.hostname}"
+                         alt="${hostname}"
                          style="display: none; width: 32px; height: 32px;"
                          onerror="this.onerror=null; this.src='data:image/svg+xml,${encodeURIComponent(`
                             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
@@ -912,7 +937,7 @@ class BlueReport {
                                       fill="white"
                                       text-anchor="middle" 
                                       dominant-baseline="central">
-                                    ${url.hostname.replace('www.', '').charAt(0).toUpperCase()}
+                                    ${initial}
                                 </text>
                             </svg>
                          `)}'">
@@ -920,7 +945,7 @@ class BlueReport {
             } else {
                 previewHtml = `
                     <img src="${faviconUrl}" 
-                         alt="${url.hostname}" 
+                         alt="${hostname}" 
                          style="width: 32px; height: 32px;"
                          onerror="this.onerror=null; this.src='data:image/svg+xml,${encodeURIComponent(`
                             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
@@ -931,7 +956,7 @@ class BlueReport {
                                       fill="white"
                                       text-anchor="middle" 
                                       dominant-baseline="central">
-                                    ${url.hostname.replace('www.', '').charAt(0).toUpperCase()}
+                                    ${initial}
                                 </text>
                             </svg>
                          `)}'">
@@ -939,25 +964,25 @@ class BlueReport {
             }
     
             const description = link.preview?.description 
-                ? `<p class="description">${link.preview.description}</p>` 
+                ? `<p class="description">${escapeHtml(link.preview.description)}</p>` 
                 : '';
     
             return `
             <div class="link">
-                <a href="${link.url}" class="preview">
+                <a href="${href}" class="preview">
                     <div class="placeholder">
                         ${previewHtml}
                     </div>
                 </a>
                 <div class="content">
                     <p class="title">
-                        <a href="${link.url}">
-                            ${index + 1}. ${link.preview?.title || url.hostname.replace('www.', '') + url.pathname}
+                        <a href="${href}">
+                            ${index + 1}. ${title}
                         </a>
                     </p>
                     ${description}
                     <p class="metadata">
-                        <span>${url.hostname.replace('www.', '')}</span>
+                        <span>${siteName}</span>
                         <span class="bullet">•</span>
                         <span>${link.posts} ${link.posts === 1 ? 'post' : 'posts'}, 
                               ${link.reposts || 0} ${(link.reposts || 0) === 1 ? 'repost' : 'reposts'}, 
@@ -970,7 +995,9 @@ class BlueReport {
     
         const lastUpdated = document.querySelector('.last-updated');
         if (lastUpdated) {
-            lastUpdated.textContent = `Last updated ${new Date().toLocaleString()}`;
+            lastUpdated.textContent = this.store.fetchError
+                ? `Could not load posts from Bluesky (${this.store.fetchError}). Trying again shortly.`
+                : `Last updated ${new Date().toLocaleString()}`;
         }
     }
 }

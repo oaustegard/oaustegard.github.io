@@ -89,13 +89,13 @@
 
     function parseBskyUrl(url) {
       const m = url.match(/bsky\.app\/profile\/([^/?# \t]+)\/post\/([^/?# \t]+)/);
-      return m ? { actor: m[1], rkey: m[2] } : null;
+      return m ? { actor: decodeURIComponent(m[1]), rkey: m[2] } : null;
     }
 
     async function resolveToAtUri(input) {
       input = input.trim();
-      if (input.startsWith('at://')) return input;
-      const parsed = parseBskyUrl(input);
+      const at = input.match(/^at:\/\/([^/?#\s]+)\/app\.bsky\.feed\.post\/([^/?#\s]+)/);
+      const parsed = at ? { actor: at[1], rkey: at[2] } : parseBskyUrl(input);
       if (!parsed) throw new Error('Paste a bsky.app post URL or an at:// URI');
       let did = parsed.actor;
       if (!did.startsWith('did:')) {
@@ -124,6 +124,7 @@
       let fetches = 0;
       const findCut = (node, out) => {
         if (node?.$type !== 'app.bsky.feed.defs#threadViewPost') return out;
+        if ((node.post?.replyCount || 0) > 200) root.partial = true;   // the API stops at 200 replies to one post
         if (node.replies === undefined && (node.post?.replyCount || 0) > 0) out.push(node);
         for (const r of node.replies || []) findCut(r, out);
         return out;
@@ -137,13 +138,24 @@
             const sub = await fetchThreadOnce(node.post.uri);
             node.replies = sub?.replies || [];
             for (const r of node.replies) findCut(r, pending);
-          } catch { node.replies = []; }
+          } catch { node.replies = []; root.partial = true; }
         }));
       }
+      if (pending.length) root.partial = true;
       return root;
     }
 
     // ── Display helpers ───────────────────────────────────────────────────────
+
+    // Link targets in posts can be any URI, javascript: included: only web links become clickable.
+    function webUrl(u) { return /^https?:\/\//i.test(u || '') ? u : undefined; }
+
+    // Posts with more than four images arrive as a gallery: show them in the image grid.
+    function plainEmbed(e) {
+      if (e?.$type !== 'app.bsky.embed.gallery#view') return e;
+      return { $type: 'app.bsky.embed.images#view',
+               images: (e.items || []).filter(i => i.thumbnail).map(i => ({ ...i, thumb: i.thumbnail })) };
+    }
 
     function timeAgo(iso) {
       const diff = Date.now() - new Date(iso).getTime();
@@ -225,6 +237,7 @@
           );
           const mediaEmbed = vr.embeds.find(e =>
             e.$type === 'app.bsky.embed.images#view' ||
+            e.$type === 'app.bsky.embed.gallery#view' ||
             e.$type === 'app.bsky.embed.video#view' ||
             e.$type === 'app.bsky.embed.external#view'
           );
@@ -401,7 +414,7 @@
         for (const f of linkFacets) {
           if (f.start < cursor) continue;         // skip overlapping facets
           if (f.start > cursor) children.push(...linkifySegment(text.slice(cursor, f.start)));
-          children.push(html`<a href=${f.uri} target="_blank" rel="noopener" class="text-sky-600 hover:underline break-words">${text.slice(f.start, f.end)}</a>`);
+          children.push(html`<a href=${webUrl(f.uri)} target="_blank" rel="noopener" class="text-sky-600 hover:underline break-words">${text.slice(f.start, f.end)}</a>`);
           cursor = f.end;
         }
         if (cursor < text.length) children.push(...linkifySegment(text.slice(cursor)));
@@ -427,9 +440,11 @@
       `;
     }
 
-    function VideoThumb({ embed }) {
+    // The play button opens the post on Bluesky, where the video plays
+    function VideoThumb({ embed, url }) {
       return html`
-        <div class="mt-2 relative rounded-lg overflow-hidden bg-black cursor-pointer"
+        <a href=${url} target="_blank" rel="noopener" title="Watch on Bluesky"
+          class="mt-2 block relative rounded-lg overflow-hidden bg-black cursor-pointer"
           style="aspect-ratio: ${embed.aspectRatio ? embed.aspectRatio.width+'/'+embed.aspectRatio.height : '16/9'}; max-height: 300px">
           <${DynImg} url=${embed.thumbnail} alt="Video" cls="w-full h-full"
             styleObj=${{width:'100%', height:'100%', objectFit:'cover', opacity:0.8}} />
@@ -438,13 +453,13 @@
               <span style="font-size:1.5rem">▶</span>
             </div>
           </div>
-        </div>
+        </a>
       `;
     }
 
     function ExternalCard({ external }) {
       return html`
-        <a href="${external.uri}" target="_blank" rel="noopener"
+        <a href=${webUrl(external.uri)} target="_blank" rel="noopener"
           class="block mt-2 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 transition-colors overflow-hidden no-underline">
           ${external.thumb && html`<${DynImg} url=${external.thumb} cls="w-full object-cover max-h-32"
             styleObj=${{width:'100%', objectFit:'cover', maxHeight:'8rem'}} />`}
@@ -457,17 +472,17 @@
       `;
     }
 
-    function QuotedPostMedia({ embeds }) {
+    function QuotedPostMedia({ embeds, url }) {
       if (!embeds?.length) return null;
-      for (const e of embeds) {
+      for (const e of embeds.map(plainEmbed)) {
         if (e.$type === 'app.bsky.embed.images#view')
           return html`<${ImageGrid} images=${e.images} />`;
         if (e.$type === 'app.bsky.embed.video#view')
-          return html`<${VideoThumb} embed=${e} />`;
+          return html`<${VideoThumb} embed=${e} url=${url} />`;
         if (e.$type === 'app.bsky.embed.external#view')
           return html`<${ExternalCard} external=${e.external} />`;
         if (e.$type === 'app.bsky.embed.recordWithMedia#view' && e.media)
-          return html`<${PostEmbed} embed=${e.media} />`;
+          return html`<${PostEmbed} embed=${e.media} url=${url} />`;
       }
       return null;
     }
@@ -486,12 +501,13 @@
             </div>
             <${PostText} cls="text-xs text-gray-700 post-text leading-relaxed" text=${record.value?.text||''} facets=${record.value?.facets} />
           </a>
-          <${QuotedPostMedia} embeds=${record.embeds} />
+          <${QuotedPostMedia} embeds=${record.embeds} url=${qUrl} />
         </div>
       `;
     }
 
-    function PostEmbed({ embed }) {
+    function PostEmbed({ embed, url }) {
+      embed = plainEmbed(embed);
       if (!embed) return null;
       const t = embed.$type;
 
@@ -499,7 +515,7 @@
         return html`<${ImageGrid} images=${embed.images} />`;
 
       if (t === 'app.bsky.embed.video#view')
-        return html`<${VideoThumb} embed=${embed} />`;
+        return html`<${VideoThumb} embed=${embed} url=${url} />`;
 
       if (t === 'app.bsky.embed.external#view')
         return html`<${ExternalCard} external=${embed.external} />`;
@@ -512,7 +528,7 @@
         const record = embed.record?.record;
         return html`
           <div>
-            <${PostEmbed} embed=${media} />
+            <${PostEmbed} embed=${media} url=${url} />
             <${QuotedPost} record=${record} />
           </div>
         `;
@@ -525,17 +541,18 @@
 
     // Renders media embeds only (skips quoted-post embeds since the chain is
     // shown as separate cards in the stack view)
-    function StackPostEmbed({ embed }) {
+    function StackPostEmbed({ embed, url }) {
+      embed = plainEmbed(embed);
       if (!embed) return null;
       const t = embed.$type;
       if (t === 'app.bsky.embed.images#view')
         return html`<${ImageGrid} images=${embed.images} />`;
       if (t === 'app.bsky.embed.video#view')
-        return html`<${VideoThumb} embed=${embed} />`;
+        return html`<${VideoThumb} embed=${embed} url=${url} />`;
       if (t === 'app.bsky.embed.external#view')
         return html`<${ExternalCard} external=${embed.external} />`;
       if (t === 'app.bsky.embed.recordWithMedia#view')
-        return html`<${StackPostEmbed} embed=${embed.media} />`;
+        return html`<${StackPostEmbed} embed=${embed.media} url=${url} />`;
       return null;
     }
 
@@ -569,7 +586,7 @@
                   </a>
                 </div>
                 <${PostText} cls="text-gray-800 text-sm post-text leading-relaxed" text=${post.record?.text||''} facets=${post.record?.facets} />
-                <${StackPostEmbed} embed=${post.embed} />
+                <${StackPostEmbed} embed=${post.embed} url=${postUrl(post)} />
                 <div class="flex items-center gap-3 mt-2 text-gray-400 text-xs">
                   <span title="Replies">💬 ${post.replyCount||0}</span>
                   <span title="Reposts">🔁 ${post.repostCount||0}</span>
@@ -726,7 +743,7 @@
                   </a>
                 </div>
                 <${PostText} cls="text-gray-800 text-sm post-text leading-relaxed" text=${p.record.text} facets=${p.record?.facets} />
-                ${p.embed && html`<${PostEmbed} embed=${p.embed} />`}
+                ${p.embed && html`<${PostEmbed} embed=${p.embed} url=${postUrl(p)} />`}
                 <div class="flex items-center gap-3 mt-2 text-gray-400 text-xs">
                   <span>💬 ${p.replyCount||0}</span>
                   <span>🔁 ${p.repostCount||0}</span>
@@ -852,15 +869,11 @@
           if (result.$type !== 'app.bsky.feed.defs#threadViewPost') throw new Error('Thread not found or post is private');
           setThread(result);
           // Auto-detect: if the post has a quote chain ≥2 deep and no replies,
-          // default to stack mode (unless QSP already set)
+          // default to stack mode (a link's ?mode= is kept: it loads with resetFilters off)
           if (resetFilters) {
             const stack = extractQuoteStack(result.post);
             const hasReplies = validReplies(result).length > 0;
-            if (stack.length >= 2 && !hasReplies) {
-              setMode('stack');
-            } else if (!getParams().mode) {
-              setMode('thread');
-            }
+            setMode(stack.length >= 2 && !hasReplies ? 'stack' : 'thread');
           }
         } catch(e) {
           setError(e.message);
@@ -1054,6 +1067,7 @@
                 <span class="text-gray-400">
                   ${total} post${total!==1?'s':''} in thread
                   ${topBranchCount > 0 ? ` · ${topBranchCount} top-level branch${topBranchCount!==1?'es':''}` : ''}
+                  ${thread.partial ? ' · some replies could not be loaded' : ''}
                 </span>
                 <div class="flex gap-1.5 ml-auto flex-wrap">
                   <button onClick=${expandAll}

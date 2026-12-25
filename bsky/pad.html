@@ -403,6 +403,10 @@ function diffAndApply(oldStr, newStr) {
   while (oldEnd > start && newEnd > start && oldStr[oldEnd - 1] === newStr[newEnd - 1]) {
     oldEnd--; newEnd--;
   }
+  /* an emoji is two UTF-16 units and Yjs turns half of one into U+FFFD, so when
+     only one unit differs (👍 -> 👎), replace the whole emoji */
+  if (start > 0 && /[\uD800-\uDBFF]/.test(oldStr[start - 1])) start--;
+  if (oldEnd < oldStr.length && /[\uDC00-\uDFFF]/.test(oldStr[oldEnd])) { oldEnd++; newEnd++; }
   const delCount = oldEnd - start;
   const insertText = newStr.slice(start, newEnd);
   ydoc.transact(() => {
@@ -851,7 +855,7 @@ async function resolveTangledString(raw) {
   } else if (/^https?:\/\//.test(raw)) {
     const u = new URL(raw);
     const parts = u.pathname.split('/').filter(Boolean);
-    const handlePart = parts.find(p => p.includes('.')) || parts[0];
+    const handlePart = parts.find(p => p.includes('.') || /^@?did:/.test(p)) || parts[0];
     const handle = (handlePart || '').replace(/^@/, '');
     rkey = parts[parts.length - 1];
     if (!handle || !rkey) throw new Error('Could not parse tangled.org URL');
@@ -894,7 +898,7 @@ importForm.addEventListener('submit', async (e) => {
     }
     ydoc.transact(() => {
       ytext.delete(0, ytext.length);
-      ytext.insert(0, rec.contents);
+      ytext.insert(0, rec.contents.replace(/\r\n?/g, '\n'));   /* as the textarea holds it: with \r\n every later edit would land in the wrong place */
       ymeta.set('title', rec.filename || 'Imported');
     }, LOCAL);
     textarea.value = ytext.toString();
@@ -948,7 +952,7 @@ async function doPublish() {
     publishResultAt.textContent = uri;
     const m = uri.match(/^at:\/\/([^/]+)\/[^/]+\/(.+)$/);
     if (m && rtc.me.handle) {
-      const link = 'https://tangled.org/@' + rtc.me.handle + '/strings/' + m[2];
+      const link = 'https://tangled.org/strings/' + rtc.me.handle + '/' + m[2];
       publishResultLink.href = link;
       publishResultLink.textContent = link;
     } else {

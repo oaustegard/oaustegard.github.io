@@ -300,7 +300,9 @@ export class MotionEngine {
 
   /** Handler for the regular 'deviceorientation' event. */
   _onDeviceOrientation(event) {
-    this._lastRegularEventAt = Date.now();
+    // An all-null event (see _processOrientationEvent) must not hold off the
+    // 'deviceorientationabsolute' fallback.
+    if (event.alpha != null && event.beta != null && event.gamma != null) this._lastRegularEventAt = Date.now();
     this._processOrientationEvent(event);
   }
 
@@ -319,7 +321,6 @@ export class MotionEngine {
   _processOrientationEvent(event) {
     const { alpha, beta, gamma } = event;
 
-    this.eventCount++;
     this.lastRawEvent = {
       alpha,
       beta,
@@ -328,7 +329,10 @@ export class MotionEngine {
       timestamp: typeof Date !== 'undefined' ? Date.now() : 0,
     };
 
+    // A device without the sensor (any desktop Chrome) still gets one event,
+    // with null angles. That is "no data", so it does not count as an event.
     if (alpha == null || beta == null || gamma == null) return;
+    this.eventCount++;
 
     const m = eulerToMatrix(alpha, beta, gamma);
     const { yaw: psiRaw, pitch: thetaRaw } = viewYawPitchDeg(m);

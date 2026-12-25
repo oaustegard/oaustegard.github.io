@@ -388,14 +388,14 @@ import {
 
 // Public Bluesky AppView — feed / profile / list / search endpoints used directly.
 const API = 'https://public.api.bsky.app/xrpc/';
+// The public host answers searchPosts with 403; api.bsky.app serves it without a login.
+const SEARCH_API = 'https://api.bsky.app/xrpc/';
 
 // ── Image extraction ───────────────────────────────────────────────────────
 function getImagesFromPost(post) {
-  const e = post.embed;
-  if (!e) return [];
-  if (e.$type === 'app.bsky.embed.images#view') return e.images || [];
-  if (e.$type === 'app.bsky.embed.recordWithMedia#view'
-      && e.media?.$type === 'app.bsky.embed.images#view') return e.media.images || [];
+  const e = post.embed?.$type === 'app.bsky.embed.recordWithMedia#view' ? post.embed.media : post.embed;
+  if (e?.$type === 'app.bsky.embed.images#view') return e.images || [];
+  if (e?.$type === 'app.bsky.embed.gallery#view') return e.items || [];  // posts with more than four images
   return [];
 }
 
@@ -513,7 +513,7 @@ async function expandFully(seedUri, onProgress) {
 //   list    → a curated list's post feed
 //   search  → a search query or hashtag
 async function resolveHandle(handle) {
-  handle = handle.trim().replace(/^@/, '');
+  handle = decodeURIComponent(handle).trim().replace(/^@/, '');
   if (handle.startsWith('did:')) return handle;
   const r = await fetch(API + 'com.atproto.identity.resolveHandle?handle=' + encodeURIComponent(handle));
   if (!r.ok) throw new Error('Could not resolve handle: ' + handle);
@@ -565,13 +565,13 @@ const STREAM_LABEL = {
   feed: 'feed', list: 'list', search: 'search results',
 };
 
-function makeFeedStream({ endpoint, params, itemsKey }) {
+function makeFeedStream({ endpoint, params, itemsKey, api = API }) {
   let cursor = null, page = 0, exhausted = false;
   return async function next() {
     if (exhausted) return { posts: [], done: true };
     const qs = new URLSearchParams({ ...params, limit: '100' });
     if (cursor) qs.set('cursor', cursor);
-    const r = await fetch(API + endpoint + '?' + qs);
+    const r = await fetch(api + endpoint + '?' + qs);
     if (!r.ok) throw new Error(`Fetch failed (${r.status}) — the source may be private or unavailable`);
     const data = await r.json();
     // getFeed/getAuthorFeed/getListFeed wrap posts in feedViewPost; searchPosts is flat.
@@ -601,7 +601,7 @@ function makeStream(source) {
     profile: { endpoint: 'app.bsky.feed.getAuthorFeed', params: { actor: source.actor, filter: 'posts_with_media' }, itemsKey: 'feed' },
     feed:    { endpoint: 'app.bsky.feed.getFeed',       params: { feed: source.uri }, itemsKey: 'feed' },
     list:    { endpoint: 'app.bsky.feed.getListFeed',   params: { list: source.uri }, itemsKey: 'feed' },
-    search:  { endpoint: 'app.bsky.feed.searchPosts',   params: { q: source.query }, itemsKey: 'posts' },
+    search:  { endpoint: 'app.bsky.feed.searchPosts',   params: { q: source.query }, itemsKey: 'posts', api: SEARCH_API },
   }[source.kind];
   if (!cfg) throw new Error('Unsupported source: ' + source.kind);
   return { shuffle: false, crossNav: null, next: makeFeedStream(cfg) };
@@ -917,7 +917,8 @@ function showError(msg) {
   loadingEl.classList.add('hide');
   const div = document.createElement('div');
   div.className = 'error';
-  div.innerHTML = `<div>${msg}</div><div style="font-size:11px;opacity:0.6;letter-spacing:0.15em;text-transform:uppercase">add ?url=&lt;bsky url&gt; to retry</div>`;
+  div.innerHTML = `<div></div><div style="font-size:11px;opacity:0.6;letter-spacing:0.15em;text-transform:uppercase">add ?url=&lt;bsky url&gt; to retry</div>`;
+  div.firstChild.textContent = msg;  // msg can repeat the ?url= address, so never as HTML
   document.body.appendChild(div);
 }
 

@@ -253,7 +253,7 @@ export class MotionEngine {
   get active(): boolean
   lastRawEvent             // {alpha,beta,gamma,absolute,timestamp} of the
                            // most recent raw event, or null if none yet
-  eventCount               // running count of all raw events received
+  eventCount               // running count of raw events that carried angles
 }
 ```
 
@@ -274,9 +274,9 @@ double-processing the same physical sample when a stack fires both, an
 absolute event is ignored if a regular event arrived less than 500 ms ago
 (tracked via a `lastRegularEventAt` timestamp). `stop()` removes whichever
 listeners were attached. Every raw event, from either source, updates
-`lastRawEvent` and increments `eventCount` before any gimbal/baseline
-processing — including events with a null `alpha/beta/gamma` (they're
-otherwise ignored, but still evidence the platform is delivering *something*).
+`lastRawEvent`. One with a null `alpha/beta/gamma` is otherwise ignored: a
+device without the sensor (any desktop Chrome) gets exactly one such event, so
+it does not increment `eventCount` and does not hold off the absolute fallback.
 
 ## `gestures.js` exports (exact API)
 
@@ -326,6 +326,9 @@ has `touch-action: none` so the browser never scrolls.
   Explicitly pressing the mute button sets `soundOn = false` and persists;
   unmuting (mute button or the unmute chip) sets `soundOn = true` and
   persists. The unmute chip still shows while muted regardless of `soundOn`.
+- **Motion intent** (`motionOn`, persisted, default `true`): on iOS the first
+  `click` (a completed tap) on the overlay asks for motion permission. Not
+  `pointerdown`, which iOS does not count as a user gesture for a touch.
 
 ### View state & render loop
 Single source of truth:

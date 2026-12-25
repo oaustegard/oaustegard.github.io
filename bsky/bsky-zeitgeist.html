@@ -213,11 +213,46 @@
     const dragOverTarget = signal(null); // topic name being dragged over
 
     // ========================================================================
+    // FIREHOSE CONNECTION
+    // ========================================================================
+
+    const MAX_ENTITIES = 20000; // names kept while sampling
+
+    const feeds = new Set(); // open connections: sampling, tracking, or both
+    const showStatus = () => {
+      const states = [...feeds].map(f => f.state);
+      connectionStatus.value = states.find(s => s === 'reconnecting') || states.find(s => s === 'connected') || 'disconnected';
+    };
+
+    // Opens Jetstream and opens it again after a drop (network change, phone asleep) until close() is called.
+    function openFirehose(onMessage) {
+      const feed = { state: 'connecting' };
+      let ws = null, timer = null, tries = 0;
+      const connect = () => {
+        ws = new WebSocket(JETSTREAM_URL);
+        ws.onopen = () => { tries = 0; feed.state = 'connected'; error.value = null; showStatus(); };
+        ws.onmessage = onMessage;
+        ws.onerror = () => { if (feeds.has(feed)) error.value = 'WebSocket connection failed. This may not work in sandboxed environments.'; };
+        ws.onclose = () => {
+          if (!feeds.has(feed)) return;
+          feed.state = 'reconnecting';
+          showStatus();
+          timer = setTimeout(connect, Math.min(30000, 1000 * 2 ** tries++));
+        };
+      };
+      feed.close = () => { feeds.delete(feed); clearTimeout(timer); ws.close(); showStatus(); };
+      connect();
+      feeds.add(feed);
+      return feed;
+    }
+
+    // ========================================================================
     // MAIN APP
     // ========================================================================
     
     function App() {
-      const wsRef = useRef(null);
+      const samplingRef = useRef(null); // the firehose connection of each phase
+      const trackingRef = useRef(null);
       const chartRef = useRef(null);
       const chartInstance = useRef(null);
       const statsRef = useRef({ count: 0, windowStart: Date.now(), lastCounts: {} });
@@ -225,10 +260,16 @@
       const postFlushRef = useRef(null);
       const postsContainerRef = useRef(null);
 
+      const closeFeed = (ref) => {
+        if (ref.current) ref.current.close();
+        ref.current = null;
+      };
+
       // Cleanup
       useEffect(() => {
         return () => {
-          if (wsRef.current) wsRef.current.close();
+          closeFeed(samplingRef);
+          closeFeed(trackingRef);
           if (chartInstance.current) chartInstance.current.destroy();
           if (historyIntervalRef.current) clearInterval(historyIntervalRef.current);
           if (postFlushRef.current) clearInterval(postFlushRef.current);
@@ -323,15 +364,7 @@
         };
         
         try {
-          const ws = new WebSocket(JETSTREAM_URL);
-          wsRef.current = ws;
-          
-          ws.onopen = () => {
-            connectionStatus.value = 'connected';
-            console.log('Connected to Jetstream');
-          };
-          
-          ws.onmessage = (event) => {
+          samplingRef.current = openFirehose((event) => {
             try {
               const data = JSON.parse(event.data);
               if (data.kind !== 'commit') return;
@@ -355,19 +388,14 @@
                 state.langs[lang] = (state.langs[lang] || 0) + 1;
               }
             } catch (e) {}
-          };
-          
-          ws.onerror = () => {
-            error.value = 'WebSocket connection failed. This may not work in sandboxed environments.';
-            connectionStatus.value = 'error';
-          };
-          
-          ws.onclose = () => {
-            connectionStatus.value = 'disconnected';
-          };
+          });
           
           // Update UI every 500ms
           const updateInterval = setInterval(() => {
+            // Names seen once pile up by the hour: drop the rarest when there are too many
+            for (let n = 1; Object.keys(state.entities).length > MAX_ENTITIES; n++) {
+              for (const name in state.entities) if (state.entities[name] <= n) delete state.entities[name];
+            }
             const elapsed = (Date.now() - state.startTime) / 1000;
             postCount.value = state.count;
             postsPerSecond.value = elapsed > 0 ? (state.count / elapsed).toFixed(1) : 0;
@@ -385,7 +413,7 @@
       };
 
       const stopSampling = () => {
-        if (wsRef.current) wsRef.current.close();
+        closeFeed(samplingRef);
         if (statsRef.current.updateInterval) clearInterval(statsRef.current.updateInterval);
         // Stay in sampling phase to allow topic selection
       };
@@ -418,14 +446,7 @@
         topicFrequencies.value = { ...state.windowCounts };
         
         try {
-          const ws = new WebSocket(JETSTREAM_URL);
-          wsRef.current = ws;
-          
-          ws.onopen = () => {
-            connectionStatus.value = 'connected';
-          };
-          
-          ws.onmessage = (event) => {
+          trackingRef.current = openFirehose((event) => {
             try {
               const data = JSON.parse(event.data);
               if (data.kind !== 'commit') return;
@@ -462,16 +483,7 @@
                 }
               }
             } catch (e) {}
-          };
-          
-          ws.onerror = () => {
-            error.value = 'WebSocket connection failed';
-            connectionStatus.value = 'error';
-          };
-          
-          ws.onclose = () => {
-            connectionStatus.value = 'disconnected';
-          };
+          });
           
           // Record history every 5 seconds (frequency per window)
           historyIntervalRef.current = setInterval(() => {
@@ -502,7 +514,7 @@
       };
 
       const stopTracking = () => {
-        if (wsRef.current) wsRef.current.close();
+        closeFeed(trackingRef);
         if (historyIntervalRef.current) clearInterval(historyIntervalRef.current);
         if (postFlushRef.current) clearInterval(postFlushRef.current);
         matchingPosts.value = [];
@@ -511,7 +523,8 @@
       };
 
       const reset = () => {
-        if (wsRef.current) wsRef.current.close();
+        closeFeed(samplingRef);
+        closeFeed(trackingRef);
         if (statsRef.current.updateInterval) clearInterval(statsRef.current.updateInterval);
         if (historyIntervalRef.current) clearInterval(historyIntervalRef.current);
         if (postFlushRef.current) clearInterval(postFlushRef.current);
@@ -684,7 +697,7 @@
               <div class="flex items-center gap-2 text-xs">
                 <span class="w-2 h-2 rounded-full ${
                   connectionStatus.value === 'connected' ? 'bg-green-500' :
-                  connectionStatus.value === 'error' ? 'bg-red-500' : 'bg-gray-600'
+                  connectionStatus.value === 'reconnecting' ? 'bg-red-500' : 'bg-gray-600'
                 }"></span>
                 <span class="text-gray-500">${connectionStatus.value}</span>
               </div>

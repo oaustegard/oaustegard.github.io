@@ -289,6 +289,8 @@
     // Initial load limits — prevents browser crash on viral posts
     const MAX_INITIAL_REPLIES = 20;   // max direct replies to show on load
     const INITIAL_REPLY_DEPTH = 1;    // only direct replies initially
+    const MAX_QUOTES_PER_NODE = 100;  // a viral post can have thousands of quotes
+    const EXPLORE_ERROR_PAUSE_MS = 10000; // wait after a failed exploration
 
     // ── Fog-of-war state ──────────────────────────────────────────────────────────
     const exploredQuotes = new Set();   // URIs whose quotes we've fetched
@@ -379,6 +381,10 @@
           `<img class="embed-img" src="${escHtml(img.thumb)}" alt="${escHtml(img.alt || '')}" onerror="this.style.display='none'">`
         ).join('');
       }
+      if (t === 'app.bsky.embed.gallery#view') {   // how posts with more than four images arrive
+        const images = (embed.items || []).filter(i => i.thumbnail).map(i => ({ thumb: i.thumbnail, alt: i.alt }));
+        return renderEmbed({ $type: 'app.bsky.embed.images#view', images });
+      }
       if (t === 'app.bsky.embed.video#view' && embed.thumbnail) {
         return `<div style="position:relative;margin-top:6px;border-radius:6px;overflow:hidden;background:#000;max-height:120px">
           <img src="${escHtml(embed.thumbnail)}" style="width:100%;opacity:0.7;max-height:120px;object-fit:cover" onerror="this.style.display='none'">
@@ -389,7 +395,7 @@
       }
       if (t === 'app.bsky.embed.external#view' && embed.external) {
         const ext = embed.external;
-        return `<a href="${escHtml(ext.uri)}" target="_blank" rel="noopener" class="embed-external block" onclick="event.stopPropagation()" style="text-decoration:none;color:inherit">
+        return `<a ${isWebUrl(ext.uri) ? `href="${escHtml(ext.uri)}"` : ''} target="_blank" rel="noopener" class="embed-external block" onclick="event.stopPropagation()" style="text-decoration:none;color:inherit">
           ${ext.thumb ? `<img src="${escHtml(ext.thumb)}" onerror="this.style.display='none'">` : ''}
           <div class="meta">
             <div style="font-weight:600;font-size:10px;color:#1f2937;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(ext.title || '')}</div>
@@ -400,16 +406,20 @@
       if (t === 'app.bsky.embed.record#view' && embed.record?.$type === 'app.bsky.embed.record#viewRecord') {
         const rec = embed.record;
         const qUrl = 'https://bsky.app/profile/' + rec.author.did + '/post/' + rec.uri.split('/').pop();
-        return `<a href="${escHtml(qUrl)}" target="_blank" rel="noopener" class="embed-quote block" onclick="event.stopPropagation()" style="text-decoration:none;color:inherit">
-          <div style="font-weight:600;font-size:10px;margin-bottom:2px">${escHtml(rec.author.displayName || rec.author.handle)}</div>
+        // The text can hold links, and HTML has no links inside links, so the card opens the post itself
+        return `<div class="embed-quote block" onclick="event.stopPropagation();window.open(this.querySelector('a').href,'_blank','noopener')" style="cursor:pointer">
+          <a href="${escHtml(qUrl)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="display:block;text-decoration:none;color:inherit;font-weight:600;font-size:10px;margin-bottom:2px">${escHtml(rec.author.displayName || rec.author.handle)}</a>
           <div style="color:#4b5563" class="line-clamp-2">${renderRichText(rec.value?.text || '', rec.value?.facets)}</div>
-        </a>`;
+        </div>`;
       }
       if (t === 'app.bsky.embed.recordWithMedia#view') {
         return renderEmbed(embed.media) + renderEmbed(embed.record ? { $type: 'app.bsky.embed.record#view', record: embed.record.record } : null);
       }
       return '';
     }
+
+    // Link targets in posts can be any URI, javascript: included: only web links become clickable.
+    function isWebUrl(u) { return /^https?:\/\//i.test(u || ''); }
 
     function escHtml(s) {
       if (!s) return '';
@@ -438,6 +448,7 @@
     }
 
     function anchorHtml(href, label) {
+      if (!isWebUrl(href)) return escHtml(label);
       return `<a href="${escHtml(href)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:#2563eb;text-decoration:underline">${escHtml(label)}</a>`;
     }
 
@@ -708,6 +719,7 @@
       const node = graphData?.nodes.find(n => n.id === uri);
       if (!node) return;
 
+      const graph = graphData;   // a new load replaces it; late answers must not land in the new graph
       const hasQuotes = (node.post.quoteCount || 0) > 0 && !exploredQuotes.has(uri);
       const hasReplies = (node.post.replyCount || 0) > 0 && !exploredReplies.has(uri);
       if (!hasQuotes && !hasReplies) return;
@@ -719,7 +731,8 @@
       try {
         // Explore quote posts
         if (hasQuotes) {
-          const posts = await fetchAllQuotePosts(uri);
+          const posts = await fetchAllQuotePosts(uri, MAX_QUOTES_PER_NODE);
+          if (graphData !== graph) return;
           if (posts.length > 0 && graphData) {
             addDiscoveredPosts(posts, uri, 'quote');
           }
@@ -729,6 +742,7 @@
         // Explore replies by fetching the thread for this specific post
         if (hasReplies) {
           const thread = await fetchThreadDown(uri, 2);
+          if (graphData !== graph) return;
           if (thread?.$type === 'app.bsky.feed.defs#threadViewPost' && graphData) {
             const replyPosts = [];
             function collectReplies(threadNode, depth) {
@@ -750,6 +764,10 @@
         }
       } catch (e) {
         console.warn('Explore failed for', uri, e);
+        if (graphData !== graph) return;
+        // Skip this node from now on and ease off: retrying every second only prolongs a rate limit.
+        exploredReplies.add(uri);
+        lastExploreTime = performance.now() + EXPLORE_ERROR_PAUSE_MS;
       } finally {
         exploringSet.delete(uri);
         updateAllExplorableStates();
@@ -1464,11 +1482,11 @@
         // deeper replies and quote-posts discovered progressively
         // via fog-of-war as user pans toward explorable nodes
         fullThreadDown = down;
-        const rawData = await buildGraphData(atUri, down, up);
+        const rawData = await buildGraphData(down.post.uri, down, up);
 
         // Mark seed as reply-explored (we loaded its direct replies)
         // but NOT quote-explored (quotes are always progressive)
-        exploredReplies.add(atUri);
+        exploredReplies.add(down.post.uri);
 
         renderApp({ loading: false, error: '', hasGraph: true });
         initGraph(rawData);

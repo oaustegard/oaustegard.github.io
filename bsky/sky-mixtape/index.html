@@ -1282,6 +1282,8 @@ async function playPreview(i, tries = 0) {
   markPlaying(i); setProgress(0);
   const t = state.catalog.tracks[state.mix.picks[i].index];
   if (state.svc === 'apple' || state.svc === 'amazon') $('tpSrc').innerHTML = `Preview · <a href="${esc(openUrl(t))}" target="_blank" rel="noopener">full song on ${esc(svcLabel().split(' ')[0])} ↗</a>`;
+  const a = previewAudio();
+  if (!a.getAttribute('src')) a.load();   // inside the tap: iOS refuses play() after the lookup below unless a tap has loaded the element
   let src = null;
   try { src = (await jsonp(`https://api.deezer.com/track/${t.dz}`)).preview; } catch {}
   if (state.playing !== i) return;
@@ -1289,7 +1291,6 @@ async function playPreview(i, tries = 0) {
     if (tries < 3 && i + 1 < state.mix.picks.length) return playPreview(i + 1, tries + 1);
     $('tpSrc').textContent = 'No preview for this song'; return;
   }
-  const a = previewAudio();
   a.src = src;
   a.play().catch(() => setPlayingIcon(false));
 }
@@ -1780,7 +1781,7 @@ $('saveSettings').onclick = () => {
   setSvc(state.svc);
   status('Settings saved in this browser.');
 };
-$('forgetServices').onclick = () => { state.sp = null; state.yt = null; LS.del('sp'); LS.del('ids'); state.ids = {}; setSvc(state.svc); status('Disconnected.'); };
+$('forgetServices').onclick = () => { state.sp = null; state.yt = null; LS.del('sp'); LS.del('yt'); LS.del('ids'); state.ids = {}; setSvc(state.svc); status('Disconnected.'); };
 
 setSeedKind(state.seedKind);
 setSvc(state.svc);

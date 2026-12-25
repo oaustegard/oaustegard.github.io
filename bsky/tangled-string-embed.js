@@ -227,7 +227,7 @@
     attrib.className = 'tangled-string-attrib';
     attrib.append('by ');
     const author = document.createElement('a');
-    author.href = `https://tangled.org/strings/${ref.actor}`;
+    author.href = `https://tangled.org/${ref.actor}?tab=strings`;
     author.target = '_blank';
     author.rel = 'noopener';
     author.textContent = ref.actor.startsWith('did:') ? did : ref.actor;

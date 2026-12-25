@@ -280,11 +280,11 @@ const clearErr = () => $('err').classList.remove('on');
 /* ---------- UI-side peer state (row element, transfer state) ----------
    The library owns did/handle/pds/trusted/pc/dc; filedrop.html keeps a
    parallel map for UI + file-transfer state, keyed by the same DID. */
-const rows = new Map();   /* did -> { el, sending, sendQueue, recv } */
+const rows = new Map();   /* did -> { el, pending, sending, sendQueue, recv } */
 
 function uiFor(did) {
   let u = rows.get(did);
-  if (!u) { u = { el: null, sending: false, sendQueue: [], recv: null }; rows.set(did, u); }
+  if (!u) { u = { el: null, pending: null, sending: null, sendQueue: [], recv: null }; rows.set(did, u); }
   return u;
 }
 
@@ -339,7 +339,8 @@ function renderPeer(did) {
     : connected ? 'connected' : (p.pc ? 'connecting\u2026' : 'waiting for peer'))
     + (p.via === 'public' ? ' (public signaling)' : p.via === 'space' ? ' (private)' : '');
   if (p.via && u.via !== p.via) { u.via = p.via; Relay.log('peer via', { peer: p.handle, via: p.via }); }
-  if (connected && !u.wasConnected) Relay.log('connected', { peer: p.handle, via: p.via });
+  if (connected && !u.wasConnected) { Relay.log('connected', { peer: p.handle, via: p.via }); setStatus('Connected to ' + p.handle); }
+  if (!connected && u.wasConnected) { setStatus(p.handle + ' disconnected'); dropTransfers(did, p.handle); }
   u.wasConnected = connected;
   st.classList.toggle('connected', connected);
   u.el.querySelector('button.send').disabled = !connected;
@@ -355,7 +356,7 @@ function renderPeer(did) {
 rtc.on('statechange', (did) => renderPeer(did));
 
 /* ---------- file transfer over the data channel ---------- */
-let pendingSend = null;   /* { did, file, row } awaiting FILE_ACCEPT */
+/* per peer, in rows: pending = { file, row } awaiting FILE_ACCEPT, sending = the row being streamed */
 let pendingOffer = null;  /* { did, meta } shown in toast */
 
 /* Transfers are SERIALIZED per peer per direction. The data channel is one
@@ -366,6 +367,17 @@ let pendingOffer = null;  /* { did, meta } shown in toast */
 async function fileSha256(file) {
   const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
   return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/* The channel closed: whatever was under way with this peer will not finish.
+   Say so on each row and free the slots, or every later file waits for good. */
+function dropTransfers(did, handle) {
+  const u = uiFor(did);
+  const open = [u.pending && u.pending.row, u.sending, ...u.sendQueue.map((q) => q.row), u.recv && u.recv.row];
+  u.pending = u.sending = u.recv = null;
+  u.sendQueue = [];
+  for (const row of open) if (row) row.set('Failed: ' + handle + ' disconnected', 'bad');
+  if (pendingOffer && pendingOffer.did === did) { pendingOffer = null; $('toast').classList.remove('on'); }
 }
 
 function dcFor(did) {
@@ -379,25 +391,27 @@ async function offerFile(did, file, row) {
   const u = uiFor(did);
   if (!dc || dc.readyState !== 'open') { showErr('Not connected to ' + (p ? p.handle : did)); return; }
   if (!row) row = newFileRow(did, file.name, file.size);
-  if (pendingSend || u.sending) {
+  if (u.pending || u.sending) {
     row.set('Queued');
     u.sendQueue.push({ file: file, row: row });
     return;
   }
-  pendingSend = { did: did, file: file, row: row };   /* reserve BEFORE the hash await
+  const mine = u.pending = { file: file, row: row };   /* reserve BEFORE the hash await
                                                so a second rapid pick queues, not races */
   row.set('Hashing\u2026');
   let sha256;
   try {
     sha256 = await fileSha256(file);
   } catch (e) {
-    pendingSend = null;
+    if (u.pending !== mine) return;
+    u.pending = null;
     row.set('Failed: could not hash (' + e.message + ')', 'bad');
     sendNext(did);
     return;
   }
+  if (u.pending !== mine) return;   /* the peer left while we were hashing */
   const dc2 = dcFor(did);
-  if (!dc2 || dc2.readyState !== 'open') { pendingSend = null; row.set('Failed: channel closed', 'bad'); return; }
+  if (!dc2 || dc2.readyState !== 'open') { u.pending = null; row.set('Failed: channel closed', 'bad'); return; }
   dc2.send(JSON.stringify({ type: 'FILE_OFFER', name: file.name, size: file.size, mime: file.type, sha256: sha256 }));
   row.set('Waiting for accept\u2026');
 }
@@ -448,24 +462,36 @@ function streamFile(did, file, row) {
   const u = uiFor(did);
   const dc = dcFor(did);
   if (!dc || dc.readyState !== 'open') { row.set('Failed: channel closed', 'bad'); return; }
-  u.sending = true;
+  u.sending = row;
   let offset = 0;
   const reader = new FileReader();
-  const readNext = () => reader.readAsArrayBuffer(file.slice(offset, offset + CHUNK_SIZE));
+  /* wait until the channel has drained, however long that takes: past 16 MB buffered send() throws */
+  const readNext = () => {
+    if (dc.readyState !== 'open') return;   /* dropTransfers has said so */
+    if (dc.bufferedAmount > BUF_HIGH) { setTimeout(readNext, 50); return; }
+    reader.readAsArrayBuffer(file.slice(offset, offset + CHUNK_SIZE));
+  };
+  /* sent means it has left this browser, so closing the tab at the tick loses nothing */
+  const finish = () => {
+    if (dc.readyState !== 'open') return;
+    if (dc.bufferedAmount > 0) { setTimeout(finish, 50); return; }
+    row.set('Sent \u2713', 'ok');
+    u.sending = null;
+    sendNext(did);
+  };
   reader.onload = (e) => {
+    if (dc.readyState !== 'open') return;
     dc.send(e.target.result);
     offset += e.target.result.byteLength;
     row.progress(offset, file.size, 'Sending');
     if (offset < file.size) {
-      if (dc.bufferedAmount > BUF_HIGH) setTimeout(readNext, 50); else readNext();
+      readNext();
     } else {
       dc.send(JSON.stringify({ type: 'FILE_DONE' }));
-      row.set('Sent \u2713', 'ok');
-      u.sending = false;
-      sendNext(did);
+      finish();
     }
   };
-  reader.onerror = () => { u.sending = false; row.set('Failed: read error', 'bad'); sendNext(did); };
+  reader.onerror = () => { u.sending = null; row.set('Failed: read error', 'bad'); sendNext(did); };
   readNext();
 }
 
@@ -495,14 +521,14 @@ function handleChannelMessage(did, data) {
       $('toast-file').textContent = msg.name + ' \u00B7 ' + formatBytes(msg.size);
       $('toast').classList.add('on');
     } else if (msg.type === 'FILE_ACCEPT') {
-      if (pendingSend && pendingSend.did === did) {
-        const { file, row } = pendingSend; pendingSend = null;
+      if (u.pending) {
+        const { file, row } = u.pending; u.pending = null;
         streamFile(did, file, row);
       }
     } else if (msg.type === 'FILE_DECLINE') {
-      if (pendingSend && pendingSend.did === did) {
-        pendingSend.row.set('Declined by ' + p.handle, 'bad');
-        pendingSend = null;
+      if (u.pending) {
+        u.pending.row.set('Declined by ' + p.handle, 'bad');
+        u.pending = null;
         sendNext(did);
       }
     } else if (msg.type === 'FILE_DONE') {
