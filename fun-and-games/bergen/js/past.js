@@ -45,7 +45,7 @@ export function reshape(G, at, side = 5) {
 export function dated({ B, G, H, tr, S }, P) {
   B.drop = new Set(); for (let b = 0; b < B.zb.length; b++) if (!on(P.stand, b)) B.drop.add(b);
   H.solid = P.solid; if (P.land) H.land = P.land; const t = join16(tr.t), n = t.length / 6, L = []; for (let i = 0; i < n; i++) if (on(P.tree, i)) L.push(i); const R = relief(P), more = P.sown ? join16(P.sown) : [], a = more.length / 6, m = L.length + a, [ox, oy] = tr.meta.origin;
-  tr.T = new Int16Array(m * 6); for (let k = 0; k < 6; k++) { L.forEach((i, j) => { tr.T[k * m + j] = t[k * n + i]; }); for (let i = 0; i < a; i++) tr.T[k * m + L.length + i] = more[k * a + i]; } if (R) for (let j = 0; j < L.length; j++) { const z = R.at(ox + tr.T[j] / 10, oy + tr.T[m + j] / 10); if (z !== null) tr.T[2 * m + j] = z * 20; }
+  tr.T = new Int16Array(m * 6); for (let k = 0; k < 6; k++) { L.forEach((i, j) => { tr.T[k * m + j] = t[k * n + i]; }); for (let i = 0; i < a; i++) tr.T[k * m + L.length + i] = more[k * a + i]; } if (R) for (let j = 0; j < m; j++) { const z = R.at(ox + tr.T[j] / 10, oy + tr.T[m + j] / 10); if (z !== null) tr.T[2 * m + j] = z * 20; }
   Object.assign(S, P.meta.scene); let after = () => {};
   if (R) {
     const [x0, y0, x1, y1] = R.m.box; R.at.near = (x, y) => x > x0 - 400 && x < x1 + 400 && y > y0 - 400 && y < y1 + 400; reshape(G, R.at);
