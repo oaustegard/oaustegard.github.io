@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="ai-disclosure" content="ai-assisted">
-<meta name="kb-packer-runtime-hash" content="24cdade5eab49b502128b02ee9772f0638569fe2056be8118b34f8519c7dc8d8">
+<meta name="kb-packer-runtime-hash" content="f250dda6652ea2e9070c8dfc1f2702e2a3d086caa150869a0ffaae9cd0c39282">
 <title>KB Packer — build a portable knowledgebase skill</title>
 <style>
   * { box-sizing: border-box; }
@@ -106,6 +106,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const HAS_OWN = Object.prototype.hasOwnProperty;
 
 // --------------------------------------------------------------------------- //
 // Tokenizer — single source of truth (builder imports this).
@@ -149,11 +150,17 @@ class Index {
   idf(term) {
     let v = this._idf.get(term);
     if (v === undefined) {
-      const df = (this.postings[term] || []).length;
+      const df = this.postingsFor(term).length;
       v = Math.log(1.0 + (this.N - df + 0.5) / (df + 0.5));
       this._idf.set(term, v);
     }
     return v;
+  }
+
+  // Own-property lookup: a bare `this.postings[term]` returns Object.prototype
+  // members for terms like "constructor" or "__proto__" and crashed the scorer.
+  postingsFor(term) {
+    return HAS_OWN.call(this.postings, term) ? this.postings[term] : [];
   }
 
   termDocScore(term, docIdx, tf) {
@@ -166,8 +173,8 @@ class Index {
   score(weightedTerms) {
     const scores = new Map();
     for (const [term, weight] of weightedTerms) {
-      const plist = this.postings[term];
-      if (!plist) continue;
+      const plist = this.postingsFor(term);
+      if (!plist.length) continue;
       for (const [docIdx, tf] of plist) {
         scores.set(docIdx, (scores.get(docIdx) || 0) + weight * this.termDocScore(term, docIdx, tf));
       }
@@ -277,7 +284,7 @@ function parseFilter(expr) {
 }
 
 function matchFilter(meta, key, op, val) {
-  const actual = meta[key];
+  const actual = HAS_OWN.call(meta, key) ? meta[key] : undefined;
   if (actual === undefined || actual === null) return false;
   const a = String(actual);
   if (op === "=") return a === val;
@@ -465,22 +472,23 @@ morphological variants, acronym expansions, adjacent concepts) before calling.
 When no expansion is supplied, `--rm3` runs corpus-driven pseudo-relevance
 feedback as a weaker, model-free fallback.
 
-Index format (see build_lexkb.py for the writer):
-  index.json   {params:{k1,b}, N, avgdl, doclen:[...], df:{term:df},
-                postings:{term:[[doc_idx, tf], ...]}}
+Index format (see build_lexkb.js for the writer):
+  index.json   {params:{k1,b}, build?:{target_chars,min_chars,ext}, N, avgdl,
+                doclen:[...], postings:{term:[[doc_idx, tf], ...]}}
+               df is len(postings[term]); idf is computed at query time.
   chunks.jsonl one JSON object per line: {id, text, meta}; line number == doc_idx
 
-The tokenizer defined here is the single source of truth: build_lexkb.py imports
-it so the index and the query are tokenized identically.
+The tokenizer here mirrors the one in search.js, which the builder imports, so
+the index and the query are tokenized identically; test_parity.py pins the two.
 """
 from __future__ import annotations
 
 import argparse
+import heapq
 import json
 import math
 import re
 import sys
-import heapq
 from collections import defaultdict
 from pathlib import Path
 
