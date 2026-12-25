@@ -1,0 +1,43 @@
+# Page check: opens every page in headless Chromium on a desktop and a phone, and runs
+# the functional checks in tests/pages/. A push checks the pages it changed; the weekly
+# run checks all of them. It never blocks a deploy. The report is in the run's summary.
+name: Page check
+
+on:
+  push:
+    branches: ["main"]
+    paths: ["**.html", "**.js", "**.mjs", "**.css", "tests/pages/**"]
+  schedule:
+    - cron: "41 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: page-check-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Check the pages this push changed
+        if: github.event_name == 'push'
+        run: node tests/pages/run.cjs --changed --report report.md
+      - name: Check every page
+        if: github.event_name != 'push'
+        run: node tests/pages/run.cjs --jobs 3 --report report.md
+      - name: Show the report
+        if: always()
+        run: cat report.md >> "$GITHUB_STEP_SUMMARY" || true

@@ -43,8 +43,11 @@ This is a plain static site published to GitHub Pages. `.github/workflows/deploy
   - Run tests: `npm test`
   - Run headed: `npm run test:headed`
   - Run UI mode: `npm run test:ui`
+- **Page check**: `node tests/pages/run.cjs` opens every page in headless Chromium at desktop and phone size, fails on script errors, missing files and content wider than a phone, and runs the checks in `tests/pages/`. Name folders or files to run part of it (`node tests/pages/run.cjs bsky/ fd.html`).
+  - A new page outside `blog/` needs a check file there, or a reason in `known.json`; `--uncovered` lists the ones without.
+  - The Page check workflow runs it for the pages a push changes, and for every page once a week. It does not block a deploy.
 - **Manual Verification**: serve the site locally and check that pages render and tools work.
-- **CI/CD**: the Build site and Deploy workflows do not run automated tests.
+- **CI/CD**: the Build site and Deploy workflows do not run automated tests; the Page check workflow does.
 
 ## Branch Preview Builds
 
