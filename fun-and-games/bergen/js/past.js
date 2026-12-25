@@ -2,10 +2,10 @@
 // quays restored, and that year's roads, bridges, trees and boats used. What changes in each year is written by pipeline/past.py, and the sources are in data/LICENSE.md.
 import { join16, join32, cumsum } from "./data.js";
 export const YEARS = [
-  { year: 1931, about: "From a map surveyed 1926 to 1931. No bridges and no car ferry: fjord steamers and rowing boats.", old: true, kb: [138, 69, 130, 174] },
-  { year: 1947, about: "From a map surveyed 1926 to 1931 and revised in 1947. M/F Torefjell takes cars through Hagelsundet, past Flatøy.", old: true, kb: [146, 72, 132, 174] },
-  { year: 1984, about: "Bridges lead to Meland and Knarvik. Car ferries cross to Steinestø and Salhus on the Bergen side.", kb: [130, 297, 208, 182] },
-  { year: 1996, about: "Two years after Nordhordlandsbrua, the bridge towards Bergen, took over from the ferries.", kb: [93, 304, 218, 184] },
+  { year: 1931, about: "From a map surveyed 1926 to 1931. No bridges and no car ferry: fjord steamers and rowing boats.", old: true, kb: [140, 81, 132, 174] },
+  { year: 1947, about: "From a map surveyed 1926 to 1931 and revised in 1947. M/F Torefjell takes cars through Hagelsundet, past Flatøy.", old: true, kb: [148, 86, 136, 174] },
+  { year: 1984, about: "Bridges lead to Meland and Knarvik. Car ferries cross to Steinestø and Salhus on the Bergen side.", kb: [130, 310, 220, 182] },
+  { year: 1996, about: "Two years after Nordhordlandsbrua, the bridge towards Bergen, took over from the ferries.", kb: [96, 314, 243, 184] },
 ];
 const on = (a, i) => a[i >> 3] >> (7 - (i & 7)) & 1;
 // Heights of the ground as it was, on a 2 m grid with gaps where nothing changed: metres at a point, or null.

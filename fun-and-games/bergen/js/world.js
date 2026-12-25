@@ -59,7 +59,7 @@ void main(){
     vec3 a = (texture(uGA, cu).rgb - .50196) * 10.625, b = texture(uGB, cu).rgb; float wide = max(fwidth(w.x) + fwidth(w.y), .02), px = min(wide, 4.);   // the maps only know the first five metres from an edge
     #define M(v) smoothstep(-px - .12, px + .12, v)
     float road = M(a.r), paved = M(a.g), green = M(a.b), sett = smoothstep(.35, .65, b.r), forest = smoothstep(.35, .65, b.g); ao = b.b * b.b * .15 + b.b * .85;
-    float near = exp(-d / 90.), grav = uGravel > .75 ? 1. : uGravel > .25 ? sett : 0.; if (uGravel > .25) sett = 0.;     // before there was asphalt; in 1984 the third channel says where
+    float near = exp(-d / 90.), grav = uGravel > .75 ? 1. : uGravel > .25 ? sett : uGravel > .1 ? smoothstep(.1, .17, b.r) * (1. - smoothstep(.3, .38, b.r)) : 0.; if (uGravel > .25) sett = 0.;     // before there was asphalt; in 1984 and 1996 the third channel says where, and at Flatøy today a quarter in it does
     vec3 grit = vec3(.165, .16, .15) * (.72 + .5 * g2 + .25 * g1 * near);
     vec3 c = mix(grit, alb * 1.05, mix(.35, 1., uWild));
     // joints between slabs and setts
