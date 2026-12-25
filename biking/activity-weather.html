@@ -61,6 +61,7 @@
 
     /* Form Elements */
     input, select, button {
+        box-sizing: border-box;
         padding: 0.5rem;
         font-size: 1rem;
         border: 1px solid #ccc;
@@ -120,6 +121,7 @@
 
     /* Weather Data */
     #weather-data {
+        box-sizing: border-box;
         width: 100%;
         height: 200px;
         font-family: monospace;
@@ -350,12 +352,12 @@ function filterForecastData(data, dayOffset) {
 
     const targetDate = new Date();
     targetDate.setDate(targetDate.getDate() + dayOffset);
-    const targetDateStr = targetDate.toISOString().split('T')[0];
+    // Calendar days where the forecast is for, not UTC days: in a US evening the UTC date is already tomorrow's
+    const targetDateStr = [targetDate.getFullYear(), targetDate.getMonth() + 1, targetDate.getDate()]
+        .map(n => String(n).padStart(2, '0')).join('-');
     
-    const filteredPeriods = data.properties.periods.filter(period => {
-        const periodDate = new Date(period.startTime);
-        return periodDate.toISOString().split('T')[0] === targetDateStr;
-    });
+    // startTime is local time at that place, such as 2026-07-04T21:00:00-04:00
+    const filteredPeriods = data.properties.periods.filter(period => period.startTime.startsWith(targetDateStr));
 
     return {
         periods: filteredPeriods.map(period => ({
@@ -507,7 +509,7 @@ async function fetchWeatherData() {
         status.innerHTML = `
             <div class="error">
                 Error fetching weather data: ${error.message}<br>
-                <small>The weather.gov API may be temporarily unavailable</small>
+                <small>${error.response?.status === 404 ? 'weather.gov only has forecasts for the United States' : 'The weather.gov API may be temporarily unavailable'}</small>
             </div>
         `;
         aiLinks.classList.add('hidden');

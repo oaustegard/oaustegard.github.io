@@ -123,10 +123,11 @@
             const t2 = operatingTemp.value + 273.15;
             const targetPsi = targetPressure.value; // Always stored in PSI
             
-            // P1/T1 = P2/T2, so P2 = P1 * (T2/T1)
-            const operatingPressure = targetPsi * (t2 / t1);
+            // P1/T1 = P2/T2 holds for absolute pressure, and a gauge reads 0 at 1 atm (14.696 PSI)
             // To get target pressure at operating temp, inflate to: target * (T1/T2) 
-            const adjustedInflationPressure = targetPsi * (t1 / t2);
+            const adjustedInflationPressure = (targetPsi + 14.696) * (t1 / t2) - 14.696;
+            // Inflated to that, the tire warms up or cools down to the target
+            const operatingPressure = (adjustedInflationPressure + 14.696) * (t2 / t1) - 14.696;
             
             return {
                 operatingPressure: operatingPressure,
@@ -385,12 +386,10 @@
                                                 </div>
                                                 <div class="mt-2 pt-2 border-t">
                                                     <div class="font-semibold">
-                                                        ${((tireVolume.value / savedConfig.value.volume - 1) * 100).toFixed(1)}% 
-                                                        ${tireVolume.value > savedConfig.value.volume ? 'larger' : 'smaller'} volume
+                                                        ${Math.abs((tireVolume.value / savedConfig.value.volume - 1) * 100).toFixed(1)}% ${tireVolume.value > savedConfig.value.volume ? 'larger' : 'smaller'} volume
                                                     </div>
                                                     <div class="text-blue-600">
-                                                        ${((equivalentAirVolume.value / savedConfig.value.equivalentVolume - 1) * 100).toFixed(1)}% 
-                                                        ${equivalentAirVolume.value > savedConfig.value.equivalentVolume ? 'more' : 'less'} air
+                                                        ${Math.abs((equivalentAirVolume.value / savedConfig.value.equivalentVolume - 1) * 100).toFixed(1)}% ${equivalentAirVolume.value > savedConfig.value.equivalentVolume ? 'more' : 'less'} air
                                                     </div>
                                                 </div>
                                             </div>

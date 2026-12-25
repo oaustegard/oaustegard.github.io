@@ -49,8 +49,8 @@
     <label for="kcal">Calories <span class="hint">(kcal, as Strava shows it)</span></label>
     <input id="kcal" type="number" inputmode="decimal" min="0" step="1" value="2272">
 
-    <label for="time">Moving time <span class="hint">(h:mm:ss or minutes)</span></label>
-    <input id="time" type="text" inputmode="numeric" value="2:10:14" autocomplete="off">
+    <label for="time">Moving time <span class="hint">(h:mm:ss, mm:ss or minutes)</span></label>
+    <input id="time" type="text" value="2:10:14" autocomplete="off">
 
     <label for="src">Calories written by <span class="hint">(Strava names the device or app on the activity page)</span></label>
     <select id="src">
@@ -105,7 +105,10 @@
   }
 
   function update() {
-    const c = Number(kcal.value), sec = seconds(time.value), k = Number(src.value), w = Number(kg.value);
+    const c = Number(kcal.value), k = Number(src.value), w = Number(kg.value);
+    let sec = seconds(time.value);
+    // Strava shows a ride under an hour as "45:30", minutes and seconds. As h:mm that is 60 times longer, for a few watts.
+    if (/^\d+:\d+$/.test(time.value.trim()) && k * c / (sec / 60) < 10) sec /= 60;
     if (!(c > 0) || !sec) {
       out.textContent = '–';
       detail.innerHTML = '<span class="err">Enter calories and a moving time.</span>';

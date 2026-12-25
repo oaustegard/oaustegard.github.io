@@ -933,6 +933,7 @@
   var lastTextAt = 0;
   var decodeTimer = null;
   var BUF_CAP_SEC = 25;
+  var bufCapSec = BUF_CAP_SEC;
 
   /* rolling tail for the live meter */
   var tail = new Float32Array(4096);
@@ -947,7 +948,7 @@
       tail.copyWithin(0, f32.length);
       tail.set(f32, tail.length - f32.length);
     }
-    var cap = (ctx ? ctx.sampleRate : 48000) * BUF_CAP_SEC;
+    var cap = (ctx ? ctx.sampleRate : 48000) * bufCapSec;
     while (bufLen > cap && chunks.length > 1) {
       bufLen -= chunks[0].length;
       chunks.shift();
@@ -1112,6 +1113,9 @@
     var p;
     try { p = M.decodeProgress(pcm, ctx.sampleRate, { minStart: Math.max(0, lastEndAbs - bufStartAbs) }); }
     catch (e) { console.error("[link] progress failed:", e); return; }
+    /* a frame can last up to 61 s: keep all of it, or its start is gone before its end arrives */
+    var frameSec = (M.CFG.sync.length + M.CFG.rsN * (1 + p.blocks)) * M.CFG.symbolSec;
+    bufCapSec = p.blocks ? Math.max(BUF_CAP_SEC, frameSec + 5) : BUF_CAP_SEC;
     var frameId = Math.round(bufStartAbs + (p.startSample || 0));
     renderProgress(p, frameId);
   }
@@ -1217,7 +1221,7 @@
     }).then(function (node) {
       captureNode = node;
       listening = true;
-      totalAbs = 0; lastEndAbs = 0; chunks = []; bufLen = 0;
+      totalAbs = 0; lastEndAbs = 0; chunks = []; bufLen = 0; bufCapSec = BUF_CAP_SEC;
       listenBtn.textContent = "Stop";
       setStatus(rxStatus, "listening at " + ac.sampleRate + " Hz\u2026", "busy");
       decodeTimer = setInterval(tryDecode, 900);
