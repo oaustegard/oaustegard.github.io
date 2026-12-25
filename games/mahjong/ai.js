@@ -5,6 +5,8 @@
 // how dangerous the tile is to feed.
 import { kindOf, countsOf, shanten, isSuited, suitOf, isHonor, isDragon, isTerminal, KIND_COUNT, setsFor } from './rules.js';
 
+import { usTurn, usClaim, usPass } from './ai-american.js';
+
 // Sets a complete hand needs (4, or 5 for Taiwanese rules); set per decision from the view's rules.
 let SETS = 4;
 
@@ -147,6 +149,7 @@ function evalDiscards(view, c, melds, plan) {
 }
 
 export function botTurn(view, opts) {
+  if (view.rules.variant === 'us') return usTurn(view, opts);
   SETS = setsFor(view.rules);
   if (opts.win) return { type: 'win' };
   const me = view.players[view.seat];
@@ -176,7 +179,15 @@ function minusBest(c, plan, m) {
   return d;
 }
 
+// Whatever a seat is asked: 'turn', 'claim', or a Charleston 'pass'.
+// `easy` is how the computer players play American rules; hints leave it out.
+export function botAnswer(kind, view, opts, easy = false) {
+  if (view.rules.variant === 'us') return (kind === 'turn' ? usTurn : kind === 'pass' ? usPass : usClaim)(view, opts, easy);
+  return kind === 'turn' ? botTurn(view, opts) : botClaim(view, opts);
+}
+
 export function botClaim(view, o) {
+  if (view.rules.variant === 'us') return usClaim(view, o);
   SETS = setsFor(view.rules);
   if (o.win) return { type: 'win' };
   const me = view.players[view.seat];

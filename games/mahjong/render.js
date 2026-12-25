@@ -1,6 +1,7 @@
 // Drawing: the tile-face atlas (Canvas 2D), the table layout, and two renderers that take the same
 // sprite list: WebGPU (WGSL tiles and background scene) and a flat Canvas 2D fallback.
 import { kindOf, rankOf, suitOf } from './rules.js';
+import { JOKER } from './american.js';
 
 export const TILE_ASPECT = 4 / 3;         // height / width of a tile face
 // Cells divide evenly through four halvings, so every mip level keeps whole-pixel cell borders.
@@ -32,7 +33,7 @@ export function buildAtlas() {
   cv.width = CELL_W * ATLAS_COLS;
   cv.height = CELL_H * ATLAS_ROWS;
   const g = cv.getContext('2d');
-  for (let k = 0; k < 42; k++) {
+  for (let k = 0; k <= JOKER; k++) {
     g.save();
     g.translate((k % ATLAS_COLS) * CELL_W, Math.floor(k / ATLAS_COLS) * CELL_H);
     g.beginPath(); g.rect(0, 0, CELL_W, CELL_H); g.clip();
@@ -153,6 +154,22 @@ function blossom(g, x, y, r, color) {
   g.fillStyle = '#e8b33a'; g.beginPath(); g.arc(x, y, r * 0.5, 0, Math.PI * 2); g.fill();
 }
 
+function jester(g, w, h) {
+  // The American joker: a three-pointed cap with bells over the word.
+  const base = h * 0.6, cx = w / 2;
+  for (const [tx, ty, x0, x1, color] of [[0.14, 0.4, 0.2, 0.5, GREEN], [0.86, 0.4, 0.5, 0.8, BLUE], [0.5, 0.13, 0.3, 0.7, RED]]) {
+    g.fillStyle = color;
+    g.beginPath(); g.moveTo(w * x0, base);
+    g.quadraticCurveTo(w * (x0 + (tx - 0.5) * 0.35), h * 0.3, w * tx, h * ty);
+    g.quadraticCurveTo(w * (x1 + (tx - 0.5) * 0.35), h * 0.36, w * x1, base); g.fill();
+    g.fillStyle = '#e8b33a'; g.beginPath(); g.arc(w * tx, h * ty, w * 0.065, 0, Math.PI * 2); g.fill();
+  }
+  g.fillStyle = '#e8b33a'; g.beginPath(); g.roundRect(cx - w * 0.33, base - h * 0.02, w * 0.66, h * 0.065, w * 0.03); g.fill();
+  g.fillStyle = INK; g.font = `700 ${Math.round(w * 0.25)}px "Fraunces", Georgia, serif`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('JOKER', cx, h * 0.82, w * 0.84);
+}
+
 function drawFace(g, k, w, h) {
   const pad = 0.1;
   if (k < 9) {
@@ -195,6 +212,7 @@ function drawFace(g, k, w, h) {
     g.strokeRect(w * 0.29, h * 0.25, w * 0.42, h * 0.5);
     return;
   }
+  if (k === JOKER) { jester(g, w, h); return; }
   // Flowers 梅蘭菊竹 (red ink), seasons 春夏秋冬 (blue ink), numbered 1-4.
   const flower = k < 38;
   const i = (k - 34) % 4;
@@ -344,12 +362,14 @@ export function layoutTable(view, W, H, safe, ui = {}) {
     const x = handLeft + (col + (isDrawn ? drawnGap : 0) + 0.5) * tw;
     const y = inUpper ? handY - th - rowGap : handY;
     let flags = F.SWAY | F.FIXED;
-    if (ui.selected === id) flags |= F.SELECTED;
+    const chosen = ui.selected === id || !!ui.picked?.has(id);
+    if (chosen) flags |= F.SELECTED;
+    if (ui.fresh?.includes(id)) flags |= F.FRESH;
     if (ui.hover === id) flags |= F.HOVER;
     if (isDrawn) flags |= F.DRAWN;
     if (winIds.has(id)) flags |= F.WIN;
     if (ui.hint && ui.hint.includes(id)) flags |= F.HINT;
-    const lift = ui.selected === id ? 1 : ui.hover === id ? 0.35 : 0;
+    const lift = chosen ? 1 : ui.hover === id ? 0.35 : 0;
     sprites.push({ key: 't' + id, k: kindOf(id), x, y, w: tw * 0.97, h: th * 0.97, rot: 0, flags, lift, spawn: 'wall' });
     hitboxes.push({ id, x0: x - tw / 2, x1: x + tw / 2, y0: y - th / 2 - (inUpper || !twoRows ? th * 0.3 : 0), y1: y + th / 2 });
   });

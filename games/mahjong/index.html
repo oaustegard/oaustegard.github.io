@@ -66,6 +66,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #hud { gap: 8px; }
 #hud button { pointer-events: auto; background: var(--glass); border: 1px solid var(--rule); border-radius: 999px;
   width: 38px; height: 38px; display: grid; place-items: center; font-size: 18px; }
+#hud #btn-card { width: auto; padding: 0 14px; font: 600 14px/1 var(--sans); }
 .badge { position: fixed; transform: translate(-50%, -50%); padding: 3px 9px 3px 4px; border-radius: 999px;
   background: rgba(10, 9, 14, 0.78); border: 1px solid var(--rule); display: flex; align-items: center; gap: 6px;
   white-space: nowrap; font-size: 12px; pointer-events: none; transition: box-shadow 0.3s, border-color 0.3s; max-width: 46vw; }
@@ -104,6 +105,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .act:disabled { opacity: 0.45; }
 .act img { height: 26px; }
 
+#hint span { background: rgba(10, 9, 14, 0.62); border-radius: 7px; padding: 2px 8px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+#hint span b { font-weight: 700; }
+
 /* Panels */
 /* Padded past the status bar and home indicator: a control under the status bar cannot be tapped. */
 .panel { position: fixed; inset: 0; display: grid; place-items: center; overflow: auto;
@@ -133,6 +137,8 @@ textarea { min-height: 64px; resize: vertical; font: 12px/1.3 ui-monospace, Menl
 .seg button { border: 0; background: transparent; padding: 7px 11px; font-size: 13px; }
 .seg button[aria-pressed=true] { background: rgba(216,180,106,0.25); color: #fff; }
 .settings { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; font-size: 13px; color: var(--dim); margin-top: 6px; }
+.settings .seg { flex-wrap: wrap; justify-self: start; }
+@media (max-width: 440px) { .settings .seg button { padding: 7px 8px; } }
 .seats { display: flex; flex-direction: column; gap: 8px; }
 .seat { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 12px; }
 .seat .who { flex: 1; }
@@ -152,6 +158,18 @@ table.faan .zh { color: var(--gold); white-space: nowrap; }
 .tiles .gap { width: 8px; }
 .pay { display: grid; grid-template-columns: 1fr auto auto; gap: 2px 12px; font-size: 13px; margin-top: 8px; }
 .pay .pos { color: var(--jade); text-align: right; } .pay .neg { color: #ff9a85; text-align: right; }
+/* The American card: suit a green, b red, c blue; b and c are underlined too, so colour is not the only sign. */
+.pat { font: 700 15px/1.5 ui-monospace, Menlo, monospace; white-space: normal; }
+.pat span { margin-right: 0.5em; white-space: nowrap; }
+.pat .a { color: #8fdcab; } .pat .b { color: #ffa08c; text-decoration: underline 2px; text-underline-offset: 3px; }
+.pat .c { color: #9cc4ff; text-decoration: underline 2px dotted; text-underline-offset: 3px; }
+.cardhand { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding: 5px 0; border-bottom: 1px solid rgba(216,180,106,0.12); }
+.cardhand small { color: var(--dim); grid-column: 1; }
+.cardhand .val { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cardhand .or { color: var(--dim); font: 12px var(--sans); }
+.away { color: var(--gold); font-weight: 600; }
+.near { padding: 6px 0; border-bottom: 1px solid rgba(216,180,106,0.12); }
+.near .tiles { margin: 4px 0 0; } .near .tiles img { height: 32px; } .near .tiles img.no { opacity: 0.28; }
 .rules p, .rules li { color: #e6dcc6; font-size: 13.5px; }
 .rules ul { padding-left: 18px; margin: 6px 0; }
 .foot { margin-top: 14px; font-size: 12px; color: var(--dim); }
@@ -164,6 +182,7 @@ table.faan .zh { color: var(--gold); white-space: nowrap; }
 <div id="hud" hidden>
   <div class="round" id="round"></div>
   <div class="sp"></div>
+  <button id="btn-card" hidden>Card</button>
   <button id="btn-zoom" aria-label="Zoom the table" title="Zoom the table (or pinch, or double-tap)">⤢</button>
   <button id="btn-menu" aria-label="Menu">☰</button>
 </div>
@@ -176,7 +195,7 @@ table.faan .zh { color: var(--gold); white-space: nowrap; }
 <section class="panel" id="lobby">
   <div class="card">
     <h1><span class="zh">麻雀</span>Mahjong</h1>
-    <p class="sub">Hong Kong or Taiwanese rules for four players. Play the computer, or host a table and invite friends by text or QR code: the phones connect directly, with no server.</p>
+    <p class="sub">Hong Kong, Taiwanese or American rules for four players. Play the computer, or host a table and invite friends by text or QR code: the phones connect directly, with no server.</p>
     <div class="stack">
       <label class="f">Your name<input type="text" id="name" maxlength="16" placeholder="Player" autocomplete="nickname"></label>
       <button class="btn primary" id="btn-solo"><span class="zh">開局</span>Play against the computer</button>
@@ -185,7 +204,7 @@ table.faan .zh { color: var(--gold); white-space: nowrap; }
       <button class="btn" id="btn-rules"><span class="zh">規</span>How to play and score</button>
     </div>
     <div class="settings">
-      <span>Rules</span><span class="seg" id="set-var"><button data-v="hk">Hong Kong</button><button data-v="tw">Taiwan (16 tiles)</button></span>
+      <span>Rules</span><span class="seg" id="set-var"><button data-v="hk">Hong Kong</button><button data-v="tw">Taiwan</button><button data-v="us">American</button></span>
       <span class="hk-only">Minimum faan</span><span class="seg hk-only" id="set-min"><button data-v="0">0</button><button data-v="1">1</button><button data-v="3">3</button></span>
       <span>Length</span><span class="seg" id="set-len"><button data-v="east">East round</button><button data-v="full">Four winds</button></span>
       <span>Hints</span><span class="seg" id="set-hint"><button data-v="on">On</button><button data-v="off">Off</button></span>
@@ -287,7 +306,36 @@ table.faan .zh { color: var(--gold); white-space: nowrap; }
 
 <section class="panel" id="rules" hidden>
   <div class="card wide rules">
-    <div class="row" style="margin-bottom:10px"><span class="seg" id="rules-tab"><button data-v="hk">Hong Kong</button><button data-v="tw">Taiwan (16 tiles)</button></span></div>
+    <div class="row" style="margin-bottom:10px"><span class="seg" id="rules-tab"><button data-v="hk">Hong Kong</button><button data-v="tw">Taiwan</button><button data-v="us">American</button></span></div>
+    <div id="rules-us" hidden>
+    <h2>American mah jongg</h2>
+    <p>Everyone plays from the same printed card, and only the hands on it can win. 152 tiles: three suits (craks <span class="zh">萬</span>, dots <span class="zh">筒</span>, bams <span class="zh">索</span>) numbered 1 to 9, four winds, three dragons (four of each), eight flowers and eight jokers. All eight blossom tiles count as the same tile, a flower.</p>
+    <div class="row"><button class="btn small primary" id="rules-card">Open the House Card</button></div>
+    <h3>The card</h3>
+    <ul>
+      <li>This game uses its own House Card. The National Mah Jongg League sells a new card of its own each year; its hands are not in this game. The passing, calling, jokers and payment follow the usual League rules.</li>
+      <li>Different colours mean different suits; you pick which. <b>F</b> is a flower, <b>D</b> the dragon that goes with that suit (red with craks, green with bams, white with dots), <b>R</b> and <b>G</b> the red and green dragons, and <b>0</b> the white dragon, called soap.</li>
+      <li><b>X</b> hands may be called for. <b>C</b> hands are concealed: you may only take a discard to win.</li>
+    </ul>
+    <h3>The Charleston</h3>
+    <ul>
+      <li>Everyone gets 13 tiles, the dealer 14. Before play you pass three unwanted tiles right, then across, then left.</li>
+      <li>If all four agree, you do it again in reverse: left, across, right. One player is enough to stop it.</li>
+      <li>Then you may swap up to three tiles with the player across, as many as you both offer.</li>
+      <li>On the last pass of each round (left, then right) you may choose fewer than three. The rest are taken unseen from the tiles coming to you.</li>
+      <li>Jokers can never be passed.</li>
+    </ul>
+    <h3>Play</h3>
+    <ul>
+      <li>The dealer starts by discarding. After that, draw a tile and discard one. Play goes to the right, and the last tile in the wall is played.</li>
+      <li>Any player may call the latest discard to complete a pung (three alike), kong (four), quint (five) or sextet (six), then shows it and discards. There are no chows. A discard for a single or a pair can be taken only to win.</li>
+      <li>A win beats any other call; otherwise the next player in turn gets the tile. The game offers a call only when a hand on the card can still be made with it.</li>
+      <li>A joker stands for any tile in a group of three or more, never in a single or a pair. A discarded joker is out of play.</li>
+      <li>On your turn, if you hold the tile that an exposed joker stands for, on any player's rack, you may swap it for the joker.</li>
+    </ul>
+    <h3>Payment</h3>
+    <p>Each hand pays the value on the card. The discarder pays double and the other two pay single; if you drew the winning tile yourself, all three pay double. A hand without jokers pays double again, except in Singles and pairs. A drawn hand pays nothing. The deal passes to the right after every hand.</p>
+    </div>
     <div id="rules-hk">
     <h2>Hong Kong mahjong</h2>
     <p>144 tiles: three suits (characters <span class="zh">萬</span>, dots <span class="zh">筒</span>, bamboo <span class="zh">索</span>) numbered 1 to 9, four winds <span class="zh">東南西北</span>, three dragons <span class="zh">中 發 白</span>, four of each; plus eight bonus tiles, flowers <span class="zh">梅蘭菊竹</span> and seasons <span class="zh">春夏秋冬</span>.</p>
@@ -343,9 +391,21 @@ table.faan .zh { color: var(--gold); white-space: nowrap; }
 </section>
 
 
+<section class="panel" id="card" hidden>
+  <div class="card wide rules">
+    <h2>The House Card</h2>
+    <p class="sub" style="margin-bottom:6px">Different colours mean different suits. F flower · D the suit's own dragon · R G red and green dragons · 0 white dragon (soap) · X open · C concealed</p>
+    <div id="card-near"></div>
+    <div id="card-all"></div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="card-close">Close</button></div>
+  </div>
+</section>
+
 <script type="module">
 import { Match, kindOf, kindName, kindShort, WIND_ZH, WIND_EN, pointsFor, DEFAULT_RULES, setsFor } from './rules.js';
-import { botTurn, botClaim, readyKinds, handShanten } from './ai.js';
+import { botTurn, botAnswer, readyKinds, handShanten } from './ai.js';
+import { CARD, JOKER, usKind, usName, usShort, parsePattern } from './american.js';
+import { closest, usReady, usAway, usPass } from './ai-american.js';
 import { buildAtlas, layoutTable, initGPU, init2D, F, CJK, TILE_ASPECT, CELL_W, CELL_H, camApply } from './render.js';
 import { HostNet, GuestNet, parseLink, listenForReplies, forwardReply } from '/scripts/tabletop/net.js';
 import { renderQR, copyText as copy, shareLink, scanQR as scan, keepAwake, onResume, escapeHtml } from '/scripts/tabletop/pairing.js';
@@ -400,7 +460,7 @@ $('set-var').addEventListener('click', paintVariant);
 paintVariant();
 // Rules panel tabs.
 function rulesTab(v) {
-  $('rules-hk').hidden = v !== 'hk'; $('rules-tw').hidden = v !== 'tw';
+  for (const x of ['hk', 'tw', 'us']) $('rules-' + x).hidden = v !== x;
   $('rules-tab').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
 }
 $('rules-tab').addEventListener('click', e => { const b = e.target.closest('button'); if (b) rulesTab(b.dataset.v); });
@@ -458,7 +518,7 @@ function tileImg(k) {
   imgCache.set(k, url);
   return url;
 }
-const tileTag = k => `<img src="${tileImg(k)}" alt="${kindName(k)}" title="${kindName(k)}">`;
+const tileTag = k => `<img src="${tileImg(k)}" alt="${nameKind(k)}" title="${nameKind(k)}">`;
 
 // ---------- sound ----------
 let audio = null;
@@ -496,7 +556,7 @@ const G = {
   view: null,           // Hand.view(mySeat)
   prompt: null,         // { id, kind: 'turn'|'claim', options }
   info: null,           // { names, kinds, scores, over, history }
-  ui: { selected: null, hover: null },
+  ui: { selected: null, hover: null, picked: new Set() },   // picked: tiles chosen for a Charleston pass
   lastEvent: 0,
 };
 let layout = null, layoutDirty = true;
@@ -517,8 +577,10 @@ function promptFor(seat) { const p = H.pending[seat]; return p ? { id: p.id, kin
 function pushAll() {
   if (!H.hand) return;
   const info = hostInfo();
+  // A host who gave no name is 'You' on their own screen only.
+  const away = { ...info, names: info.names.map((n, i) => (i === 0 && n === 'You' ? 'Host' : n)) };
   for (let s = 0; s < 4; s++) {
-    if (H.kinds[s] === 'remote') H.net.send(s, { t: 'state', view: H.hand.view(s), prompt: promptFor(s), info: { ...info, you: s } });
+    if (H.kinds[s] === 'remote') H.net.send(s, { t: 'state', view: H.hand.view(s), prompt: promptFor(s), info: { ...away, you: s } });
   }
   applyState(H.hand.view(0), promptFor(0), { ...info, you: 0 });
 }
@@ -528,8 +590,8 @@ function ask(seat, kind, options) {
   const h = H.hand;
   if (H.kinds[seat] === 'bot') {
     const v = h.view(seat);
-    const a = kind === 'turn' ? botTurn(v, options) : botClaim(v, options);
-    const delay = kind === 'turn' ? (500 + Math.random() * 450) * pace() : (a ? 450 * pace() : 0);
+    const a = botAnswer(kind, v, options, true);
+    const delay = kind !== 'claim' ? (500 + Math.random() * 450) * pace() : (a ? 450 * pace() : 0);
     return sleep(delay).then(() => a);
   }
   return new Promise(resolve => {
@@ -539,7 +601,7 @@ function ask(seat, kind, options) {
     H.pending[seat] = p;
     if (H.kinds[seat] === 'remote') {
       // A friend who wanders off: pass a claim after 30 s, let the computer discard after 75 s.
-      p.timer = setTimeout(() => p.resolve(kind === 'turn' ? botTurn(h.view(seat), options) : null), kind === 'turn' ? 75000 : 30000);
+      p.timer = setTimeout(() => p.resolve(kind === 'claim' ? null : botAnswer(kind, h.view(seat), options)), kind === 'claim' ? 30000 : 75000);
     }
     pushAll();
   });
@@ -553,7 +615,7 @@ function seatToBot(seat) {
   H.kinds[seat] = 'bot';
   H.names[seat] = BOT_NAMES[seat];
   const p = H.pending[seat];
-  if (p && H.hand) p.resolve(p.kind === 'turn' ? botTurn(H.hand.view(seat), p.options) : botClaim(H.hand.view(seat), p.options));
+  if (p && H.hand) p.resolve(botAnswer(p.kind, H.hand.view(seat), p.options, true));
   pushAll();
   renderSeats();
 }
@@ -561,11 +623,11 @@ function seatToBot(seat) {
 async function runMatch() {
   H.running = true;
   const seed = params.has('seed') ? +params.get('seed') : undefined;
-  const tw = settings.variant === 'tw';
+  const hk = settings.variant === 'hk';
   // The host is always seat 0 here; sitting in wind w for the first hand means seat (4 - w) % 4 deals first.
   // Random rolls once per game, as the dice would.
   const wind = settings.seat === 'r' ? (seed != null ? seed % 4 : Math.floor(Math.random() * 4)) : +settings.seat;
-  H.match = new Match({ rules: { variant: settings.variant, minFaan: tw ? 0 : settings.minFaan, length: settings.length }, seed, firstDealer: (4 - wind) % 4 });
+  H.match = new Match({ rules: { variant: settings.variant, minFaan: hk ? settings.minFaan : 0, length: settings.length }, seed, firstDealer: (4 - wind) % 4 });
   while (!H.match.over && H.running) {
     H.hand = H.match.newHand();
     G.ui.selected = null;
@@ -582,7 +644,9 @@ async function runMatch() {
 
 async function runHand(h) {
   while (h.phase !== 'over' && H.running) {
-    if (h.phase === 'turn') {
+    if (h.phase === 'charleston') {
+      h.resolvePass(await Promise.all([0, 1, 2, 3].map(s => ask(s, 'pass', h.passOptions(s)))));
+    } else if (h.phase === 'turn') {
       const s = h.turn, o = h.turnOptions(s);
       const a = await ask(s, 'turn', o);
       if (h.phase !== 'turn' || h.turn !== s) continue;
@@ -598,12 +662,16 @@ async function runHand(h) {
 // ---------- receiving a state (both roles) ----------
 function applyState(view, prompt, info) {
   const prevHand = G.view && G.view.handNo;
+  if (prompt?.id !== G.prompt?.id) G.ui.picked.clear();
   G.view = view; G.prompt = prompt; G.info = info;
   if (prevHand !== view.handNo) { G.lastEvent = 0; G.ui.selected = null; }
   if (G.ui.selected != null && !(view.players[view.seat].hand || []).includes(G.ui.selected)) G.ui.selected = null;
   // The hint (a suggested discard, the computer's own choice) is worked out once per turn prompt.
   if (prompt && prompt.kind === 'turn' && settings.hints === 'on' && (!G.hint || G.hint.id !== prompt.id)) {
     try { const a = botTurn(view, prompt.options); G.hint = { id: prompt.id, ids: a.type === 'discard' ? [a.id] : [] }; } catch { G.hint = null; }
+  }
+  if (prompt && prompt.kind === 'pass' && !prompt.options.vote && settings.hints === 'on' && (!G.hint || G.hint.id !== prompt.id)) {
+    G.hint = { id: prompt.id, ids: usPass(view, prompt.options).ids };
   }
   for (const e of view.events) {
     if (e.n <= G.lastEvent) continue;
@@ -632,6 +700,11 @@ function onEvent(e, v) {
     case 'kong': toast(`<span class="zh">槓</span>${who}: ${e.concealed ? 'concealed ' : ''}kong`); snd('claim'); break;
     case 'addkong': toast(`<span class="zh">槓</span>${who}: adding to a pung…`); break;
     case 'flower': if (e.seat === v.seat) toast(`<span class="zh">花</span>Bonus tile`, 900); break;
+    case 'quint': case 'sextet': toast(`${who}: ${e.t}`); snd('claim'); break;
+    case 'swap': toast(`${who} took a joker from ${e.owner === v.seat ? 'you' : e.owner === e.seat ? 'their own rack' : escapeHtml(nameOf(e.owner))}`); snd('claim'); break;
+    case 'vote': toast(e.go ? 'Second Charleston' : `${e.stoppedBy === v.seat ? 'You' : escapeHtml(nameOf(e.stoppedBy))} stopped the Charleston`, 1800); break;
+    case 'passed': snd('draw'); break;
+    case 'play': toast(`The Charleston is over. ${e.seat === v.seat ? 'You discard' : who + ' discards'} first`, 1800); break;
     case 'win': snd('win'); break;
     case 'exhausted': snd('chime'); break;
   }
@@ -642,9 +715,11 @@ const relOf = s => (s - G.view.seat + 4) % 4;
 function renderHud() {
   const v = G.view;
   $('hud').hidden = false; $('center').hidden = false;
-  $('round').innerHTML = `<span class="zh">${WIND_ZH[v.prevailing]}風</span>${WIND_EN[v.prevailing]} round · hand ${v.handNo}` +
+  $('btn-card').hidden = !isUS();
+  if (isUS()) $('round').innerHTML = `Round ${v.prevailing + 1} · hand ${v.handNo}`;
+  else $('round').innerHTML = `<span class="zh">${WIND_ZH[v.prevailing]}風</span>${WIND_EN[v.prevailing]} round · hand ${v.handNo}` +
     (v.rules.variant === 'tw' ? ` · <span class="zh">台</span>${v.streak ? ` <span class="zh">連${v.streak}</span>` : ''}` : '');
-  $('pw').textContent = WIND_ZH[v.prevailing];
+  $('pw').textContent = isUS() ? '' : WIND_ZH[v.prevailing];
   $('wl').textContent = v.wallLeft + ' tiles';
   const box = $('badges');
   if (box.children.length !== 4) box.innerHTML = '<div class="badge"></div>'.repeat(4);
@@ -760,7 +835,9 @@ const fmt = n => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
 // ---------- actions and hints ----------
 const isTW = () => G.view?.rules?.variant === 'tw';
-const unit = () => (isTW() ? 'tai' : 'faan');
+const isUS = () => G.view?.rules?.variant === 'us';
+const unit = () => (isTW() ? 'tai' : isUS() ? 'points' : 'faan');
+const nameKind = k => (isUS() ? usName(usKind(k)) : kindName(k));
 const setsNow = () => setsFor(G.view?.rules);
 function myTurnOpts() { return G.prompt && G.prompt.kind === 'turn' ? G.prompt.options : null; }
 function act(action) {
@@ -780,37 +857,83 @@ function renderActions() {
   const parts = [];
   let hint = '';
   if (v && v.phase !== 'over' && pr) {
-    if (pr.kind === 'turn') {
+    if (pr.kind === 'pass') hint = passActions(v, pr.options, parts);
+    else if (pr.kind === 'turn') {
       const o = pr.options;
       if (o.win) parts.push(`<button class="act win" data-a="win"><span class="zh">自摸</span>Win · ${o.win.faan} ${unit()}</button>`);
       for (const kg of o.kongs) parts.push(`<button class="act" data-a="kong" data-k="${+kg.kind}"><span class="zh">槓</span>Kong <img src="${tileImg(kg.kind)}" alt=""></button>`);
+      for (const sw of o.swaps || []) parts.push(`<button class="act" data-a="swap" data-m="${+sw.meld}">Swap <img src="${tileImg(+sw.kind)}" alt="${usName(+sw.kind)}"> for joker</button>`);
       parts.push(`<button class="act go" data-a="discard" ${G.ui.selected == null ? 'disabled' : ''}><span class="zh">打</span>Discard</button>`);
       hint = turnHint(v);
     } else {
       const o = pr.options;
       const k = kindOf((v.lastDiscard || v.pendingKong).id);
       if (o.win) parts.push(`<button class="act win" data-a="win"><span class="zh">食糊</span>Win · ${o.win.faan} ${unit()}</button>`);
+      for (const x of o.expose || []) parts.push(`<button class="act" data-a="expose" data-n="${+x.n}">${['Pung', 'Kong', 'Quint', 'Sextet'][x.n - 3]}${x.jokers ? ` · ${+x.jokers} joker${x.jokers === 1 ? '' : 's'}` : ''}</button>`);
       if (o.kong) parts.push(`<button class="act" data-a="kong"><span class="zh">槓</span>Kong</button>`);
       if (o.pung) parts.push(`<button class="act" data-a="pung"><span class="zh">碰</span>Pung</button>`);
       for (const st of o.chows) parts.push(`<button class="act" data-a="chow" data-s="${+st}"><span class="zh">吃</span>${[st, st + 1, st + 2].map(x => `<img src="${tileImg(x)}" alt="" style="${x === k ? 'outline:2px solid #d8b46a;border-radius:4px' : ''}">`).join('')}</button>`);
       parts.push(`<button class="act" data-a="pass"><span class="zh">過</span>Pass</button>`);
-      hint = `Claim the ${kindName(k)}?`;
+      hint = `${isUS() ? 'Call' : 'Claim'} the ${nameKind(k)}?`;
     }
   } else if (v && v.phase !== 'over') {
     const t = v.turn;
-    hint = t === v.seat ? '' : (v.phase === 'claim' || v.phase === 'rob' ? 'Waiting for claims…' : `${escapeHtml(nameOf(t))} to play`);
+    hint = v.phase === 'charleston' ? 'Waiting for the others to pass…' : t === v.seat ? '' : (v.phase === 'claim' || v.phase === 'rob' ? 'Waiting for claims…' : `${escapeHtml(nameOf(t))} to play`);
     const me = v.players[v.seat];
-    if (me.hand && settings.hints === 'on') {
+    if (isUS()) { if (v.phase !== 'charleston' && settings.hints === 'on') hint += readyUS(me.hand, me.melds, hint ? ' · ' : ''); }
+    else if (me.hand && settings.hints === 'on') {
       const r = readyKinds(me.hand, me.melds, setsNow());
       if (r.length) hint += (hint ? ' · ' : '') + `<b>Ready</b>: waiting on ${r.map(kindShort).join(' ')}`;
     }
   }
   bar.innerHTML = parts.join('');
-  $('hint').innerHTML = hint;
+  $('hint').innerHTML = hint ? `<span>${hint}</span>` : '';
 }
+// American hints: what a 13-tile hand waits on, and the nearest hand on the card.
+function readyUS(hand, melds, sep, kinds) {
+  const r = usReady(kinds ? hand : hand.map(kindOf), melds);
+  return r.length ? `${sep}<b>Ready</b>: waiting on ${r.map(usShort).join(', ')}` : '';
+}
+function nearestText(v) {
+  if (settings.hints !== 'on') return '';
+  const n = closest(v)[0];
+  return n ? ` · nearest: ${n.hand.section} ${n.hand.no}, ${n.away} away` : '';
+}
+// Buttons and hint line while the Charleston asks something of you.
+function passActions(v, o, parts) {
+  const got = (v.received || []).length;
+  if (o.vote) {
+    parts.push('<button class="act go" data-a="vote" data-g="1">Pass again</button>', '<button class="act" data-a="vote" data-g="0">Stop here</button>');
+    return 'A second Charleston? It takes all four players' + nearestText(v);
+  }
+  const n = G.ui.picked.size;
+  const who = escapeHtml(nameOf((v.seat + o.dir) % 4));
+  const where = o.to === 'across' ? `across to ${who}` : `${o.to} to ${who}`;
+  const label = o.courtesy ? (n ? `Offer ${n}` : 'No swap') : o.blind && n < 3 ? `Pass ${n} + ${3 - n} unseen` : 'Pass 3';
+  parts.push(`<button class="act go" data-a="pass3" ${n < o.min ? 'disabled' : ''}>${label}</button>`);
+  if (o.courtesy) return `Last swap: offer ${who}, across from you, up to 3 tiles`;
+  return `${got ? 'New tiles glow. ' : ''}Choose 3 tiles to pass ${where}` + (o.blind ? ', or fewer and pass on some unseen' : '');
+}
+function togglePick(id) {
+  const p = G.ui.picked;
+  if (kindOf(id) === JOKER) { toast('Jokers can’t be passed', 1100); return; }
+  if (p.has(id)) p.delete(id);
+  else { if (p.size >= 3) p.delete([...p][0]); p.add(id); }
+  snd('draw');
+  renderActions(); markDirty();
+}
+const picking = () => G.prompt?.kind === 'pass' && !G.prompt.options.vote;
 function turnHint(v) {
   const me = v.players[v.seat];
   const hand = me.hand || [];
+  if (isUS()) {
+    if (G.ui.selected == null) return 'Your turn: tap a tile twice to discard' + nearestText(v);
+    const rest = hand.filter(i => i !== G.ui.selected).map(kindOf);
+    const what = `Discard ${nameKind(kindOf(G.ui.selected))}`;
+    if (settings.hints !== 'on') return what + ' · tap again to discard';
+    const n = usAway(rest, me.melds);
+    return what + (n === 1 ? ': ' + readyUS(rest, me.melds, '', true) : `: ${n} tiles from mah jongg · tap again to discard`);
+  }
   if (G.ui.selected != null) {
     const rest = hand.filter(i => i !== G.ui.selected);
     const r = readyKinds(rest, me.melds, setsNow());
@@ -829,6 +952,10 @@ $('actions').addEventListener('click', e => {
   else if (a === 'kong') act(G.prompt.kind === 'turn' ? { type: 'kong', kind: +b.dataset.k } : { type: 'kong' });
   else if (a === 'pung') act({ type: 'pung' });
   else if (a === 'chow') act({ type: 'chow', start: +b.dataset.s });
+  else if (a === 'expose') act({ type: 'expose', n: +b.dataset.n });
+  else if (a === 'swap') act({ type: 'swap', meld: +b.dataset.m });
+  else if (a === 'vote') act({ type: 'vote', go: b.dataset.g === '1' });
+  else if (a === 'pass3') act({ type: 'pass', ids: [...G.ui.picked] });
   else if (a === 'pass') act(null);
 });
 
@@ -895,6 +1022,7 @@ $('gl').addEventListener('pointerdown', e => {
   const id = hitTile(e.clientX, e.clientY);
   if (id == null) { gesture = { type: 'pan', sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y, moved: false }; return; }
   gesture = null;
+  if (picking()) { togglePick(id); return; }
   const opts = myTurnOpts();
   const now = performance.now();
   if (opts && (G.ui.selected === id || (lastTap.id === id && now - lastTap.t < 350))) { act({ type: 'discard', id }); return; }
@@ -964,7 +1092,15 @@ addEventListener('keydown', e => {
     else if ((e.key === 'Enter' || e.key === ' ') && G.ui.selected != null) { act({ type: 'discard', id: G.ui.selected }); return; }
     else return;
     renderActions(); markDirty();
-  } else if (e.key === 'Escape' || e.key === 'p') act(null);
+  } else if (picking()) {
+    const i = hand.indexOf(G.ui.hover);
+    if (e.key === 'ArrowRight') G.ui.hover = hand[Math.min(hand.length - 1, i + 1)];
+    else if (e.key === 'ArrowLeft') G.ui.hover = hand[Math.max(0, i < 0 ? hand.length - 1 : i - 1)];
+    else if (e.key === ' ' && i >= 0) { e.preventDefault(); togglePick(G.ui.hover); return; }
+    else if (e.key === 'Enter' && G.ui.picked.size >= G.prompt.options.min) { act({ type: 'pass', ids: [...G.ui.picked] }); return; }
+    else return;
+    markDirty();
+  } else if (G.prompt.kind === 'claim' && (e.key === 'Escape' || e.key === 'p')) act(null);
 });
 
 // ---------- result panel ----------
@@ -973,20 +1109,22 @@ function showResult() {
   if (!r) return;
   let html = '';
   if (r.type === 'draw') {
-    html += `<h2><span class="zh" style="color:var(--gold)">流局</span> Drawn hand</h2><p class="sub">The wall ran out with no winner. The dealer deals again.</p>`;
+    html += `<h2><span class="zh" style="color:var(--gold)">流局</span> Drawn hand</h2><p class="sub">The wall ran out with no winner. ${isUS() ? 'Nobody pays, and the deal passes to the right.' : 'The dealer deals again.'}</p>`;
   } else {
     const w = r.winner;
     const who = w === v.seat ? 'You' : escapeHtml(nameOf(w));
     const how = r.flowers ? (r.from == null ? 'with all eight flowers' : `robbing ${r.from === v.seat ? 'your' : escapeHtml(nameOf(r.from)) + '’s'} eighth flower`)
       : r.from == null ? 'self-drawn' : r.robbed ? `robbing ${r.from === v.seat ? 'your' : escapeHtml(nameOf(r.from)) + '’s'} kong` : `on ${r.from === v.seat ? 'your' : escapeHtml(nameOf(r.from)) + '’s'} discard`;
-    html += `<h2><span class="zh" style="color:var(--gold)">${r.from == null ? '自摸' : '食糊'}</span> ${who} won ${how}</h2>`;
+    html += `<h2><span class="zh" style="color:var(--gold)">${isUS() ? '' : r.from == null ? '自摸' : '食糊'}</span> ${who} ${isUS() ? 'made mah jongg' : 'won'} ${how}</h2>`;
     const p = v.players[w];
-    html += '<div class="tiles">' + (p.hand || []).map(id => tileTag(kindOf(id))).join('') +
+    if (r.score.groups) html += groupTiles(r.score.groups);
+    else html += '<div class="tiles">' + (p.hand || []).map(id => tileTag(kindOf(id))).join('') +
       p.melds.map(m => '<span class="gap"></span>' + m.tiles.map(id => (id == null ? tileTag(-1) : tileTag(kindOf(id)))).join('')).join('') +
       (p.flowers.length ? '<span class="gap"></span>' + p.flowers.map(id => tileTag(kindOf(id))).join('') : '') + '</div>';
     html += '<table class="faan">' + (r.score.items.length ? '' : '<tr><td class="zh">屁胡</td><td>No scoring patterns</td><td>0</td></tr>') +
       r.score.items.map(i => `<tr><td class="zh">${i.zh}</td><td>${i.en}</td><td>${i.limit ? 'limit' : i.faan}</td></tr>`).join('') +
-      (r.points != null
+      (isUS() ? `<tr><td></td><td><b>Total</b></td><td><b>${r.score.faan} points</b></td></tr></table><p class="sub" style="margin:6px 0 0">${r.from == null ? 'Self-drawn, so everyone pays double.' : 'The discarder pays double.'}</p>`
+      : r.points != null
         ? `<tr><td></td><td><b>Total</b></td><td><b>${r.score.faan} faan${r.score.limit ? ' (limit)' : ''} · ${r.points} pts</b></td></tr></table>`
         : `<tr><td></td><td><b>Total</b></td><td><b>${r.score.faan} tai</b></td></tr></table>` +
           `<p class="sub" style="margin:6px 0 0">Each payment is 100 + 20 a tai.${r.bills.some((b, s) => b != null && (s === v.dealer || w === v.dealer)) ? ` Payments the dealer makes or receives add ${r.dealerTai} dealer tai (<span class="zh">莊家</span> 1${r.streak ? ` + <span class="zh">連${r.streak}拉${r.streak}</span> ${2 * r.streak}` : ''}).` : ''}</p>`);
@@ -1016,7 +1154,7 @@ $('result-card').addEventListener('click', e => {
 
 // ---------- lobby / host screens ----------
 function show(id) {
-  for (const p of ['lobby', 'host', 'invite', 'join', 'relay', 'menu', 'rules']) $(p).hidden = p !== id;
+  for (const p of ['lobby', 'host', 'invite', 'join', 'relay', 'menu', 'rules', 'card']) $(p).hidden = p !== id;
 }
 function savename() { store.set('name', myName()); }
 $('btn-solo').onclick = () => { savename(); G.role = 'solo'; H.kinds = ['me', 'bot', 'bot', 'bot']; startHosting(false); show(null); runMatch(); keepAwake(); };
@@ -1026,6 +1164,31 @@ $('btn-start').onclick = () => { show(null); if (!H.running) runMatch(); keepAwa
 $('btn-rules').onclick = () => { rulesBack = 'lobby'; rulesTab(settings.variant); show('rules'); };
 let rulesBack = 'lobby';
 $('rules-close').onclick = () => show(rulesBack === 'game' ? null : rulesBack);
+// ---------- the American card ----------
+const groupTiles = groups => '<div class="tiles">' + groups.map(g => g.tiles.map(k => (k == null ? tileTag(g.kind).replace('<img', '<img class="no"') : tileTag(k))).join('')).join('<span class="gap"></span>') + '</div>';
+const patternHtml = p => '<span class="pat">' + parsePattern(p).map(g => `<span class="${g.suit < 0 ? '' : 'abc'[g.suit]}">${g.sym.repeat(g.n)}</span>`).join('') + '</span>';
+function renderCard() {
+  const v = isUS() && G.view.phase !== 'over' ? G.view : null;
+  const near = v && settings.hints === 'on' ? closest(v) : [];
+  const away = new Map(near.map(n => [n.hand.id, n.away]));
+  let top = '';
+  if (v) top += '<h3>Your tiles</h3><div class="tiles">' + v.players[v.seat].hand.map(id => tileTag(kindOf(id))).join('') +
+    v.players[v.seat].melds.map(m => '<span class="gap"></span>' + m.tiles.map(id => tileTag(kindOf(id))).join('')).join('') + '</div>';
+  if (near.length) top += '<h3>Nearest hands</h3>' + near.slice(0, 4).map(n =>
+    `<div class="near"><b>${n.hand.section} ${n.hand.no}</b> · <span class="away">${n.away} away</span> · ${n.hand.value} points${n.hand.concealed ? ' · concealed' : ''}${groupTiles(n.groups)}</div>`).join('') +
+    '<p class="sub" style="margin:6px 0 0">Faded tiles are the ones you still need.</p>';
+  $('card-near').innerHTML = top;
+  $('card-all').innerHTML = CARD.map(sec => `<h3>${sec.name}${sec.note ? ` <span style="font:12px var(--sans);color:var(--dim)">${sec.note}</span>` : ''}</h3>` + sec.hands.map((h, i) => {
+    const a = away.get(h.hand.id);
+    return `<div class="cardhand"><div>${i + 1}. ${h.p.map(patternHtml).join(' <span class="or">or</span> ')}</div><div class="val">${h.c ? 'C' : 'X'} ${h.v}</div>` +
+      `<small>${[h.note, v && near.length ? (a == null ? 'no longer possible' : `${a} away`) : ''].filter(Boolean).join(' · ')}</small></div>`;
+  }).join('')).join('');
+}
+let cardBack = null;
+function openCard(back) { cardBack = back; renderCard(); show('card'); $('card').scrollTop = 0; }
+$('btn-card').onclick = () => openCard(null);
+$('rules-card').onclick = () => openCard('rules');
+$('card-close').onclick = () => show(cardBack);
 $('btn-join').onclick = () => { $('join-paste-wrap').hidden = false; $('join-sub').textContent = 'Paste the invite link a host sent you, or scan their code.'; show('join'); };
 $('join-back').onclick = () => { history.replaceState(null, '', location.pathname); show('lobby'); };
 
@@ -1206,7 +1369,8 @@ function frame(now) {
     if (layoutDirty || !layout) {
       const v = G.view || emptyView();
       const hint = G.hint && G.prompt && G.hint.id === G.prompt.id ? G.hint.ids : null;
-      layout = layoutTable(v, innerWidth, innerHeight, safeArea(), { ...G.ui, claimKind: G.prompt?.kind === 'claim' ? 1 : null, hint, handRows: settings.handRows });
+      layout = layoutTable(v, innerWidth, innerHeight, safeArea(), { ...G.ui, claimKind: G.prompt?.kind === 'claim' ? 1 : null, hint, handRows: settings.handRows,
+        fresh: v.passStep != null || (isUS() && v.phase === 'turn' && v.players.every(p => !p.discards.length && !p.melds.length)) ? v.received : null });
       layoutDirty = false;
       Object.assign(cam, clampCam(cam));
       placeOverlays();

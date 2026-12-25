@@ -1,6 +1,6 @@
 # Mahjong
 
-Mahjong for four players under Hong Kong (old style) or Taiwanese 16-tile rules, chosen in the lobby.
+Mahjong for four players under Hong Kong (old style), Taiwanese 16-tile or American rules, chosen in the lobby.
 Play three computer opponents, or host a table and
 invite up to three friends: each friend opens an invite link or scans a QR code, sends back a reply
 the same way, and the phones connect directly over WebRTC. No server and no accounts are involved.
@@ -61,6 +61,35 @@ rules panel's Taiwan tab has the full tai table.
 
 Tai tables differ from one Taiwanese table to the next. This one uses commonly cited values.
 
+## American rules
+
+Pick **American** under Rules in the lobby. Only a hand on the card wins, and the **Card** button in the top
+bar shows the card during play. With hints on, it also lists the four hands nearest to your tiles, with the
+tiles you still need faded.
+
+The card is this game's own: the House Card, 41 hands in nine sections, worth 25 to 75 points. The National
+Mah Jongg League sells a new card each year, and none of its text is used here. Short number patterns may
+coincide with ones the League has printed.
+
+- 152 tiles: the 144 above plus eight jokers. All flowers and seasons count as one kind, the flower, and
+  stay in the hand. Thirteen tiles each, fourteen for the dealer.
+- The Charleston: pass three tiles right, across, left. If all four players agree, pass left, across, right.
+  Then swap up to three with the player across, as many as both offer. On the last pass of each round a
+  player may send on incoming tiles unseen. Jokers cannot be passed.
+- Any player may call a discard for a pung, kong, quint (five) or sextet (six). There are no chows. A discard
+  can complete a single or a pair only to win. The game offers a call only if a hand on the card is still
+  possible with it, so nobody ends up with a dead hand.
+- A joker can stand for any tile in a group of three or more. On your turn you may trade the tile an exposed
+  joker stands for, on any rack, for that joker. A discarded joker is out of play.
+- Hands marked C are concealed: you may take a discard only to win.
+- Payment: the discarder pays double the hand's value and the other two pay it once. If the winner drew the
+  tile, all three pay double. A hand without jokers doubles again, except in Singles and pairs.
+- The wall is played to the last tile. The deal passes to the right after every hand, so a round is four hands.
+
+The computer players each look for a fifth of the card in any one hand and let half of the useful discards go
+by. In 120 test hands they won 107 and 13 were drawn. At full strength four of them won every hand, with
+about 45 of the 99 wall tiles left.
+
 ## Playing with friends
 
 1. The host picks **Host a table**, chooses their own seat (East, South, West, North, or Random as the
@@ -107,7 +136,10 @@ waiting on once your hand is ready.
 
 ## How it is built
 
-- `rules.js` holds both rule sets as plain state, `rules.variant` choosing between them: wall, deal, bonus replacement, claims with priority, kongs
+- `american.js` holds the House Card as short patterns (`'FF 1111a 2222a DDDDa'`), expands them into every
+  set of tiles that wins (726), and matches and scores hands against those. `ai-american.js` is the computer
+  player for it: it weighs every hand still possible by the tiles missing and by how scarce they are.
+- `rules.js` holds the play for all three rule sets as plain state, `rules.variant` choosing between them: wall, deal, bonus replacement, claims with priority, kongs
   and robbing, win decomposition, faan scoring, payments, and a `Match` for dealer rotation and wind
   rounds, plus the Taiwanese tai scorer, the 16-tile dead wall, the flower wins and dealer-streak
   payments. `Hand.view(seat)` is the only thing the network sends.
@@ -116,7 +148,7 @@ waiting on once your hand is ready.
   by shanten, unseen improving tiles and, late in a hand or against an open one-suit hand, how
   dangerous the tile is. It claims only when a claim brings the hand closer and keeps the faan in
   reach. It sees what a human at its seat would see.
-- `node tests/mahjong-rules.mjs [hands]` tests the scoring on known hands under both rule sets and plays whole bot hands
+- `node tests/mahjong-rules.mjs [hands]` tests the scoring on known hands under all three rule sets and plays whole bot hands
   and an East round, checking that all 144 tiles stay accounted for and payments balance. At the
   3-faan minimum the bots win about 85% of hands (87 of 100 in the last run), and the rest end with the
   wall exhausted. Under Taiwanese rules they won 46 of 50, mostly for 0–2 tai.

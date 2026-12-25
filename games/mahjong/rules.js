@@ -2,13 +2,17 @@
 // `node tests/mahjong-rules.mjs` tests it. The page (index.html) drives a Match of Hands and the
 // network layer sends each seat only Hand.view(seat), so a guest never holds a tile it cannot see.
 //
-// Tiles: 144 ids. Ids 0..135 are four copies of 34 kinds (kind = id >> 2); 136..143 are the eight
+// American rules (variant 'us') live partly in american.js, which holds the card of hands and the scoring.
+//
+// Tiles: 144 ids, or 152 with the eight American jokers (ids 144..151, kind 42). Ids 0..135 are four copies of 34 kinds (kind = id >> 2); 136..143 are the eight
 // bonus tiles, one each (kind = 34 + id - 136).
 //   kinds 0-8 characters 萬 1-9, 9-17 dots 筒 1-9, 18-26 bamboo 索 1-9,
 //   27-30 winds 東南西北, 31-33 dragons 中 (red) 發 (green) 白 (white),
 //   34-37 flowers 梅蘭菊竹, 38-41 seasons 春夏秋冬 (each numbered 1-4, matching seat winds E S W N).
 // Seats 0-3 are fixed places at the table. Play runs 0 → 1 → 2 → 3 (counter-clockwise seen from above,
 // so seat+1 sits on your right). Seat winds follow the dealer: the dealer is East.
+
+import { JOKER, GROUP_EN, usKind, scoreUS, exposures } from './american.js';
 
 export const KIND_COUNT = 34;
 export const WIND_ZH = ['東', '南', '西', '北'];
@@ -18,19 +22,20 @@ export const DRAGON_EN = ['Red', 'Green', 'White'];
 export const FLOWER_EN = ['Plum', 'Orchid', 'Chrysanthemum', 'Bamboo'];
 export const SEASON_EN = ['Spring', 'Summer', 'Autumn', 'Winter'];
 
-export const kindOf = id => (id < 136 ? id >> 2 : 34 + id - 136);
+export const kindOf = id => (id < 136 ? id >> 2 : id < 144 ? 34 + id - 136 : JOKER);
 export const isSuited = k => k < 27;
 export const suitOf = k => (k < 27 ? Math.floor(k / 9) : -1);
 export const rankOf = k => (k < 27 ? (k % 9) + 1 : 0);
 export const isHonor = k => k >= 27 && k < 34;
 export const isWind = k => k >= 27 && k <= 30;
 export const isDragon = k => k >= 31 && k <= 33;
-export const isBonus = k => k >= 34;
+export const isBonus = k => k >= 34 && k !== JOKER;
 export const isTerminal = k => k < 27 && (k % 9 === 0 || k % 9 === 8);
 export const isOrphan = k => isTerminal(k) || isHonor(k);
 export const ORPHANS = [0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33];
 
 export function kindName(k) {
+  if (k === JOKER) return 'Joker';
   if (k < 27) return rankOf(k) + ' ' + SUIT_EN[suitOf(k)];
   if (k < 31) return WIND_EN[k - 27] + ' wind';
   if (k < 34) return DRAGON_EN[k - 31] + ' dragon';
@@ -61,6 +66,7 @@ export function makeRng(seed) {
 // variant 'hk': Hong Kong old style (13 tiles, faan, minimum faan, half-gun payment).
 // variant 'tw': Taiwanese / Taipei 16-tile (five sets and a pair, tai, no minimum, 16 tiles kept back,
 // the discarder pays alone, dealer tai on every payment the dealer makes or receives).
+// variant 'us': American (13 tiles, eight jokers, the Charleston, hands from the card in american.js, no chows).
 export const DEFAULT_RULES = { variant: 'hk', minFaan: 3, cap: 10, length: 'east' };
 export const setsFor = rules => (rules && rules.variant === 'tw' ? 5 : 4);
 export const TW_BASE = 100, TW_PER_TAI = 20;   // the common "100 / 20" table: base plus 20 a tai
@@ -404,6 +410,16 @@ function patternFaan(sets, pair, p, counts, open) {
 
 // ---------- one hand of play ----------
 
+// The American Charleston: three tiles right, across, left; the same in reverse if all four agree; then a
+// courtesy swap of up to three with the player across. `dir` counts seats to the right. On a `blind` pass a
+// player may send on incoming tiles unseen in place of their own.
+export const CHARLESTON = [
+  { dir: 1, to: 'right' }, { dir: 2, to: 'across' }, { dir: 3, to: 'left', blind: true },
+  { vote: true },
+  { dir: 3, to: 'left' }, { dir: 2, to: 'across' }, { dir: 1, to: 'right', blind: true },
+  { dir: 2, to: 'across', courtesy: true },
+];
+
 let MELD_SEQ = 0;
 
 export class Hand {
@@ -415,6 +431,9 @@ export class Hand {
     this.handNo = opts.handNo || 1;
     this.streak = opts.streak || 0;     // consecutive extra deals by this dealer (連莊)
     this.tw = this.rules.variant === 'tw';
+    this.us = this.rules.variant === 'us';
+    this.passStep = 0;           // index into CHARLESTON while the phase is 'charleston'
+    this.swapped = false;        // the turn player took a joker this turn
     this.sets = setsFor(this.rules);
     this.reserve = this.tw ? 16 : 0;    // tiles kept back at the end of the wall
     this.rng = makeRng(opts.seed ?? (Math.random() * 2 ** 32));
@@ -437,14 +456,19 @@ export class Hand {
   log(e) { e.n = ++this.seq; this.events.push(e); if (this.events.length > 64) this.events.shift(); }
 
   start() {
-    const ids = Array.from({ length: 144 }, (_, i) => i);
+    const ids = Array.from({ length: this.us ? 152 : 144 }, (_, i) => i);
     for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(this.rng() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
     this.wall = ids;
     this.front = 0;              // next index drawn from the front
-    this.back = 144;             // one past the next index drawn from the back (replacements)
+    this.back = ids.length;      // one past the next index drawn from the back (replacements)
     this.wallBreak = Math.floor(this.rng() * 72) * 2;
     for (let r = 0; r < this.sets * 3 + 1; r++) for (let i = 0; i < 4; i++) this.players[(this.dealer + i) % 4].hand.push(this.wall[this.front++]);
     this.players[this.dealer].hand.push(this.wall[this.front++]);
+    if (this.us) {
+      this.phase = 'charleston';
+      this.log({ t: 'start', dealer: this.dealer });
+      return;
+    }
     // Bonus tiles are set aside and replaced from the back, dealer first, until nobody holds one.
     for (let again = true; again;) {
       again = false;
@@ -474,6 +498,61 @@ export class Hand {
     }
   }
 
+  // ---------- the Charleston ----------
+
+  passOptions(seat) {
+    if (this.phase !== 'charleston') return null;
+    const st = CHARLESTON[this.passStep];
+    return { step: this.passStep, ...st, min: st.blind || st.courtesy ? 0 : 3, seat };
+  }
+
+  // responses[seat] = { type: 'vote', go } on the vote, else { type: 'pass', ids }. A missing or invalid pass
+  // is filled from the end of the hand, so one bad answer cannot stop the table.
+  resolvePass(responses) {
+    if (this.phase !== 'charleston') throw new Error('no pass pending');
+    const st = CHARLESTON[this.passStep];
+    if (st.vote) {
+      const go = [0, 1, 2, 3].every(s => responses[s]?.type === 'vote' && responses[s].go);
+      this.log({ t: 'vote', go, stoppedBy: go ? null : [0, 1, 2, 3].find(s => !responses[s]?.go) });
+      this.passStep = go ? this.passStep + 1 : CHARLESTON.length - 1;
+      return;
+    }
+    const out = this.players.map((pl, s) => {
+      const can = pl.hand.filter(id => kindOf(id) !== JOKER);
+      const ids = [...new Set(Array.isArray(responses[s]?.ids) ? responses[s].ids : [])].filter(id => can.includes(id)).slice(0, 3);
+      if (st.blind || st.courtesy) return ids;
+      for (let i = can.length - 1; ids.length < 3; i--) if (!ids.includes(can[i])) ids.push(can[i]);
+      return ids;
+    });
+    const taken = [[], [], [], []];
+    if (st.courtesy) {
+      for (const [a, b] of [[0, 2], [1, 3]]) {
+        const n = Math.min(out[a].length, out[b].length);
+        taken[b] = out[a].slice(0, n); taken[a] = out[b].slice(0, n);
+        out[a].length = out[b].length = n;
+      }
+    } else {
+      // Slot j of a pass is the sender's own j-th tile, or else slot j of what is coming to them, unseen. If
+      // nobody put a tile of their own in a slot, nothing moves in it.
+      for (let s = 0; s < 4; s++) for (let j = 0; j < 3; j++) {
+        let from = s;
+        do from = (from + 4 - st.dir) % 4; while (from !== s && out[from].length <= j);
+        // The tile rests with the first seat that is not sending slot j on.
+        if (out[s].length > j && out[from].length > j) taken[s].push(out[from][j]);
+      }
+    }
+    this.players.forEach((pl, s) => {
+      pl.hand = pl.hand.filter(id => !out[s].includes(id)).concat(taken[s]);
+      pl.received = taken[s];
+    });
+    this.log({ t: 'passed', step: this.passStep, counts: taken.map(t => t.length) });
+    if (++this.passStep < CHARLESTON.length) return;
+    this.phase = 'turn';
+    this.turn = this.dealer;
+    this.drawn = null;
+    this.log({ t: 'play', seat: this.dealer });
+  }
+
   // Playable tiles left: Taiwanese rules keep the last 16 back.
   get wallLeft() { return this.back - this.front - this.reserve; }
 
@@ -496,7 +575,7 @@ export class Hand {
     for (;;) {
       if (this.wallLeft <= 0) { this.endDraw(); return false; }
       const id = fromBack ? this.wall[--this.back] : this.wall[this.front++];
-      if (isBonus(kindOf(id))) {
+      if (!this.us && isBonus(kindOf(id))) {
         pl.flowers.push(id);
         this.log({ t: 'flower', seat, id });
         if (this.tw) {
@@ -539,6 +618,13 @@ export class Hand {
     if (this.phase !== 'turn' || seat !== this.turn) return null;
     const pl = this.players[seat];
     const kinds = pl.hand.map(kindOf);
+    if (this.us) {
+      // Any exposed joker, on any rack, may be taken by swapping in the tile it stands for.
+      const swaps = this.players.flatMap(p => p.melds.filter(m => m.jokers > 0 && kinds.some(k => usKind(k) === m.kind))
+        .map(m => ({ meld: m.id, seat: p.seat, kind: m.kind })));
+      const fresh = this.drawn != null || this.swapped || this.discardCount === 0;
+      return { discard: true, kongs: [], swaps, win: fresh ? scoreUS(kinds, pl.melds) : null };
+    }
     const counts = countsOf(kinds);
     const kongs = [];
     const justClaimed = this.drawn == null;
@@ -592,6 +678,21 @@ export class Hand {
       if (![0, 1, 2, 3].some(s => this.claimOptions(s))) this.completeAddedKong();
       return;
     }
+    if (a.type === 'swap') {
+      const o = (opts.swaps || []).find(x => x.meld === a.meld);
+      if (!o) throw new Error('no such joker');
+      const meld = this.players[o.seat].melds.find(m => m.id === o.meld);
+      const mine = pl.hand.findLast(id => usKind(kindOf(id)) === meld.kind);
+      const j = meld.tiles.findIndex(id => kindOf(id) === JOKER);
+      const joker = meld.tiles[j];
+      meld.tiles[j] = mine;
+      meld.jokers--;
+      pl.hand[pl.hand.indexOf(mine)] = joker;
+      if (this.drawn === mine) this.drawn = joker;
+      this.swapped = true;
+      this.log({ t: 'swap', seat, owner: o.seat, kind: meld.kind });
+      return;
+    }
     if (a.type === 'discard') {
       const i = pl.hand.indexOf(a.id);
       if (i < 0) throw new Error('tile not in hand');
@@ -600,6 +701,7 @@ export class Hand {
       this.lastDiscard = { id: a.id, seat };
       this.discardCount++;
       this.drawn = null;
+      this.swapped = false;
       this.afterKong = false;
       this.phase = 'claim';
       this.log({ t: 'discard', seat, id: a.id });
@@ -640,6 +742,13 @@ export class Hand {
     const pl = this.players[seat];
     const k = kindOf(this.lastDiscard.id);
     const kinds = pl.hand.map(kindOf);
+    if (this.us) {
+      // A discarded joker is dead. Any seat may call for a pung or larger; singles and pairs only to win.
+      if (k === JOKER) return null;
+      const uwin = scoreUS([...kinds, k], pl.melds);
+      const expose = uwin || this.wallLeft <= 0 ? [] : exposures(kinds, pl.melds, usKind(k));
+      return uwin || expose.length ? { win: uwin, expose, pung: false, kong: false, chows: [] } : null;
+    }
     const counts = countsOf(kinds);
     const win = this.winScore(seat, [...kinds, k], {
       winKind: k, selfDrawn: false, lastTile: this.wallLeft === 0,
@@ -662,7 +771,7 @@ export class Hand {
     return o.win || o.pung || o.kong || o.chows.length ? o : null;
   }
 
-  // responses[seat] = null (pass) | { type: 'win' } | { type: 'kong' } | { type: 'pung' } | { type: 'chow', start }
+  // responses[seat] = null (pass) | { type: 'win' } | { type: 'expose', n } (American) | { type: 'kong' } | { type: 'pung' } | { type: 'chow', start }
   resolveClaims(responses) {
     if (this.phase !== 'claim' && this.phase !== 'rob') throw new Error('no claim pending');
     const from = this.phase === 'rob' ? this.pendingKong.seat : this.lastDiscard.seat;
@@ -673,6 +782,7 @@ export class Hand {
       const o = this.claimOptions(s);
       if (!o) return null;
       if (r.type === 'win' && o.win) return r;
+      if (r.type === 'expose' && o.expose?.some(e => e.n === r.n)) return r;
       if (r.type === 'kong' && o.kong) return r;
       if (r.type === 'pung' && o.pung) return r;
       if (r.type === 'chow' && o.chows.includes(r.start)) return r;
@@ -694,7 +804,7 @@ export class Hand {
     if (this.phase === 'rob') return this.completeAddedKong();
     const id = this.lastDiscard.id;
     const k = kindOf(id);
-    const pk = order.find(s => ['pung', 'kong'].includes(valid(s)?.type));
+    const pk = order.find(s => ['pung', 'kong', 'expose'].includes(valid(s)?.type));
     const ch = order.find(s => valid(s)?.type === 'chow');
     const claimer = pk !== undefined ? pk : ch;
     if (claimer === undefined) return this.nextDraw();
@@ -702,6 +812,20 @@ export class Hand {
     const pl = this.players[claimer];
     this.players[from].discards.pop();
     this.claimed = true;
+    if (r.type === 'expose') {
+      const kind = usKind(k);
+      const naturals = pl.hand.filter(i => usKind(kindOf(i)) === kind).slice(0, r.n - 1);
+      const jokers = pl.hand.filter(i => kindOf(i) === JOKER).slice(0, r.n - 1 - naturals.length);
+      pl.hand = pl.hand.filter(i => !naturals.includes(i) && !jokers.includes(i));
+      const type = GROUP_EN[r.n];
+      pl.melds.push({ id: ++MELD_SEQ, type, kind, tiles: [...naturals, id, ...jokers], jokers: jokers.length, concealed: false, from, claimedId: id });
+      this.log({ t: type, seat: claimer, from, kind, id });
+      this.lastDiscard = null;
+      this.turn = claimer;
+      this.drawn = null;
+      this.phase = 'turn';
+      return;
+    }
     let take;
     if (r.type === 'chow') take = [r.start, r.start + 1, r.start + 2].filter(x => x !== k).map(x => pl.hand.find(i => kindOf(i) === x));
     else take = pl.hand.filter(i => kindOf(i) === k).slice(0, r.type === 'kong' ? 3 : 2);
@@ -738,6 +862,20 @@ export class Hand {
       this.log({ t: 'win', seat, from, faan: score.faan });
       return;
     }
+    if (this.us) {
+      // The discarder pays double and the others single; when the winner drew the tile, all three pay double.
+      const payments = [0, 0, 0, 0];
+      for (let s = 0; s < 4; s++) {
+        if (s === seat) continue;
+        const pay = score.faan * (from === null || s === from ? 2 : 1);
+        payments[s] -= pay;
+        payments[seat] += pay;
+      }
+      this.phase = 'over';
+      this.result = { type: 'win', winner: seat, from, winId, score, points: null, payments, robbed: false };
+      this.log({ t: 'win', seat, from, faan: score.faan });
+      return;
+    }
     const pts = pointsFor(score.faan, this.rules.cap);
     const payments = [0, 0, 0, 0];
     // Half-gun (半銃): a discarder pays the full amount and the other two half; on a self-draw all three pay full.
@@ -760,7 +898,7 @@ export class Hand {
       handCount: pl.hand.length,
       hand: pl.seat === seat || over ? sortIds(pl.hand, pl.seat === this.turn ? this.drawn : null) : null,
       melds: pl.melds.map(m => ({
-        id: m.id, type: m.type, kind: m.kind, concealed: m.concealed, from: m.from, claimedId: m.claimedId ?? null,
+        id: m.id, type: m.type, kind: m.kind, concealed: m.concealed, from: m.from, claimedId: m.claimedId ?? null, ...(this.us ? { jokers: m.jokers } : {}),
         tiles: m.concealed && !over && pl.seat !== seat ? m.tiles.map((t, i) => (i === 1 || i === 2 ? t : null)) : m.tiles,
       })),
       flowers: pl.flowers.slice(),
@@ -772,6 +910,7 @@ export class Hand {
       rules: this.rules, players, wallLeft: this.wallLeft, front: this.front, back: this.back, wallBreak: this.wallBreak,
       drawn: this.turn === seat ? this.drawn : null,
       lastDiscard: this.lastDiscard,
+      ...(this.us ? { passStep: this.phase === 'charleston' ? this.passStep : null, received: this.players[seat].received || [] } : {}),
       pendingKong: this.pendingKong ? { seat: this.pendingKong.seat, id: this.pendingKong.id } : null,
       events: this.events.slice(-12),
       result: this.result,
@@ -816,7 +955,8 @@ export class Match {
     const r = h.result;
     for (let s = 0; s < 4; s++) this.scores[s] += r.payments[s];
     this.history.push({ handNo: h.handNo, dealer: h.dealer, prevailing: h.prevailing, type: r.type, winner: r.winner, from: r.from, faan: r.score?.faan, payments: r.payments.slice() });
-    const stays = r.type === 'draw' || r.winner === h.dealer;
+    // American play passes the deal after every hand.
+    const stays = !h.us && (r.type === 'draw' || r.winner === h.dealer);
     this.streak = stays ? this.streak + 1 : 0;
     if (!stays) {
       this.dealer = (this.dealer + 1) % 4;

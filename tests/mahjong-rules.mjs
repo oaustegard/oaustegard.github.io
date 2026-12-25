@@ -1,10 +1,13 @@
-// Rules tests for games/mahjong/rules.js and ai.js. Run: node tests/mahjong-rules.mjs [hands]
+// Rules tests for games/mahjong/rules.js, american.js and the bots. Run: node tests/mahjong-rules.mjs [hands]
+// ONLY=us runs just the tests whose name contains that text.
 import assert from 'node:assert/strict';
 import { Hand, Match, scoreHand, shanten, countsOf, kindOf, decompositions, isThirteenOrphans, sortIds, TW_BASE, TW_PER_TAI } from '../games/mahjong/rules.js';
-import { botTurn, botClaim, readyKinds } from '../games/mahjong/ai.js';
+import { botTurn, botClaim, botAnswer, readyKinds } from '../games/mahjong/ai.js';
+import { CARD, HANDS, TARGETS, JOKER, FLOWER, scoreUS, exposures, fitting } from '../games/mahjong/american.js';
 
 let failed = 0;
 function test(name, fn) {
+  if (process.env.ONLY && !name.includes(process.env.ONLY)) return;
   try { fn(); console.log('ok  ', name); }
   catch (e) { failed++; console.log('FAIL', name, '\n    ', e.stack.split('\n').slice(0, 3).join('\n     ')); }
 }
@@ -364,6 +367,207 @@ test('tw match: dealer streak counts consecutive deals and resets on a pass', ()
     const { stays } = m.finishHand();
     assert.equal(m.streak, stays ? before + 1 : 0);
   }
+  assert.equal(m.scores.reduce((a, b) => a + b, 0), 0);
+});
+
+// ---------- American rules ----------
+const US = { variant: 'us', minFaan: 0 };
+const J = JOKER, Fl = FLOWER;
+const exp = (kind, n, jokers = 0) => ({ kind, jokers, tiles: new Array(n).fill(kind) });
+
+test('us card: every hand is 14 tiles, can be built from the set, and names a real pattern', () => {
+  assert.equal(HANDS.length, CARD.reduce((a, s) => a + s.hands.length, 0));
+  for (const h of HANDS) {
+    const ts = TARGETS.filter(t => t.hand === h);
+    assert.ok(ts.length, `${h.section} ${h.no} has no tiles`);
+    for (const t of ts) {
+      const where = `${h.section} ${h.no}`;
+      assert.equal(t.groups.reduce((a, g) => a + g.n, 0), 14, where);
+      let jokers = 0;
+      t.kinds.forEach((k, i) => {
+        assert.ok(k >= 0 && k <= Fl, where);
+        const have = k === Fl ? 8 : 4;
+        assert.ok(t.small[i] <= have, where + ' needs too many natural tiles');
+        jokers += Math.max(0, t.small[i] + t.big[i] - have);
+      });
+      assert.ok(jokers <= 8, where);
+      if (h.single) assert.ok(t.groups.every(g => g.n < 3), where + ' is singles and pairs');
+      // The tiles as written win, for at least the printed value.
+      const kinds = t.groups.flatMap(g => new Array(g.n).fill(g.kind));
+      if (!jokers) assert.ok(scoreUS(kinds, []).faan >= h.value, where);
+    }
+  }
+});
+
+test('us suits: letters are different suits, digits slide only where the card says so', () => {
+  const run = TARGETS.filter(t => t.hand.section === 'Runs' && t.hand.no === 1);
+  assert.equal(run.length, 5 * 3, 'five runs in three suits');
+  const evens = TARGETS.filter(t => t.hand.section === 'Evens' && t.hand.no === 1);
+  assert.equal(evens.length, 3 + 6);
+  for (const t of TARGETS.filter(t => t.hand.section === 'Evens' && t.hand.no === 4)) {
+    const suit = Math.floor(t.groups[1].kind / 9);
+    assert.equal(t.groups[3].kind, [31, 33, 32][suit], 'craks red, dots white, bams green');
+  }
+});
+
+test('us jokers fill groups of three or more, never singles or pairs', () => {
+  const win = K('222m 444m 6666m 8888m');
+  assert.equal(scoreUS(win, []).faan, 50, 'no jokers pays double');
+  assert.equal(scoreUS([...K('22m 444m 666m 888m'), J, J, J], []).faan, 25);
+  // FFFF 22 44 66 8888: a joker in the kong is fine, in a pair it is not.
+  assert.equal(scoreUS([Fl, 35, 36, 41, ...K('22m 44m 66m 888p'), J], []).faan, 30, 'any flower or season is a flower');
+  assert.equal(scoreUS([Fl, 35, 36, 41, ...K('22m 44m 6m 8888p'), J], []), null);
+  assert.equal(scoreUS(K('11m 22m 33m 44m 55m 66m 77m'), []).faan, 50, 'singles and pairs are not doubled');
+  assert.equal(scoreUS([...K('11m 22m 33m 44m 55m 66m 7m'), J], []), null);
+});
+
+test('us exposures: match a group exactly, bar concealed hands', () => {
+  const two = K('2m')[0], eight = K('8m')[0];
+  assert.ok(scoreUS(K('444m 6666m 8888m'), [exp(two, 3)]));
+  assert.equal(scoreUS(K('444m 6666m 888m'), [exp(two, 4)]), null, 'a kong where the card wants a pung');
+  // Evens 5 is concealed: complete in hand, but not with a pung on the rack.
+  const c = [Fl, Fl, ...K('222m 44m 666m 88m 88p')];
+  assert.equal(scoreUS(c, []).faan, 70);
+  assert.equal(scoreUS([Fl, Fl, ...K('44m 666m 88m 88p')], [exp(two, 3)]), null);
+  assert.deepEqual(exposures(K('88m 1m'), [], eight).map(e => e.n), [3]);
+  assert.deepEqual(exposures([...K('88m'), J], [], eight), [{ n: 3, jokers: 0 }, { n: 4, jokers: 1 }]);
+  assert.deepEqual(exposures([J, J], [], J), [], 'a discarded joker is dead');
+});
+
+const usAll = h => {
+  const ids = h.players.flatMap(p => [...p.hand, ...p.discards, ...p.melds.flatMap(m => m.tiles)]);
+  ids.push(...h.wall.slice(h.front, h.back));
+  assert.equal(ids.length, 152); assert.equal(new Set(ids).size, 152, 'a tile was lost or copied');
+};
+const usHand = (seed, extra = {}) => { const h = new Hand({ seed, dealer: seed % 4, handNo: seed, rules: US, ...extra }); h.start(); return h; };
+const size = h => h.players.map(p => p.hand.length);
+
+test('us Charleston: right, across, left; one no skips the second; courtesy takes the smaller offer', () => {
+  const h = usHand(4);
+  const dealt = size(h);
+  assert.deepEqual(dealt, [14, 13, 13, 13]);
+  for (const dir of [1, 2, 3]) {
+    const give = h.players.map(p => p.hand.filter(id => kindOf(id) !== J).slice(0, 3));
+    h.resolvePass(give.map(ids => ({ type: 'pass', ids })));
+    for (let s = 0; s < 4; s++) assert.deepEqual(h.players[(s + dir) % 4].received, give[s]);
+    usAll(h);
+  }
+  assert.equal(h.passOptions(0).vote, true);
+  h.resolvePass([true, true, false, true].map(go => ({ type: 'vote', go })));
+  assert.equal(h.passOptions(0).courtesy, true);
+  const pick = (s, n) => ({ type: 'pass', ids: h.players[s].hand.filter(id => kindOf(id) !== J).slice(0, n) });
+  h.resolvePass([pick(0, 3), pick(1, 0), pick(2, 1), pick(3, 2)]);
+  assert.deepEqual(h.players.map(p => p.received.length), [1, 0, 1, 0]);
+  assert.deepEqual(size(h), dealt);
+  assert.equal(h.phase, 'turn'); assert.equal(h.turn, h.dealer);
+  usAll(h);
+});
+
+test('us blind pass: unseen tiles move on, and four blind passes move nothing', () => {
+  const h = usHand(8);
+  for (let i = 0; i < 2; i++) h.resolvePass([]);        // nobody answers: the pass is filled in
+  assert.equal(h.passOptions(0).blind, true);
+  const own = h.players.map(p => p.hand.filter(id => kindOf(id) !== J).slice(0, 3));
+  // Seat 0 passes nothing of its own, so seat 1's tiles (sent left, to seat 0) go on to seat 3.
+  h.resolvePass([{ type: 'pass', ids: [] }, ...[1, 2, 3].map(s => ({ type: 'pass', ids: own[s] }))]);
+  assert.deepEqual(h.players[3].received, own[1]);
+  assert.deepEqual(h.players[0].received, []);
+  usAll(h);
+  h.resolvePass([0, 1, 2, 3].map(() => ({ type: 'vote', go: true })));
+  h.resolvePass([]); h.resolvePass([]);
+  const before = h.players.map(p => p.hand.slice());
+  h.resolvePass([0, 1, 2, 3].map(() => ({ type: 'pass', ids: [] })));
+  assert.deepEqual(h.players.map(p => p.hand), before);
+  assert.deepEqual(size(h), [14, 13, 13, 13]);
+});
+
+test('us Charleston refuses jokers, tiles not held, repeats and nonsense', () => {
+  const h = usHand(3);
+  h.players[1].hand[0] = 144; h.wall[h.wall.indexOf(144)] = -1;      // seat 1 holds a joker
+  const a = h.players[1].hand[1];
+  h.resolvePass([{ type: 'pass', ids: 7 }, { type: 'pass', ids: [144, a, a, 9999] }, null, { type: 'win' }]);
+  assert.ok(h.players[1].hand.includes(144));
+  assert.deepEqual(size(h).sort(), [13, 13, 13, 14]);
+});
+
+const usPlay = () => { const h = usHand(4); while (h.phase === 'charleston') h.resolvePass([]); return h; };
+const ids = (...ks) => { const used = {}; return ks.map(k => { used[k] = (used[k] ?? -1) + 1; return k === J ? 144 + used[k] : k >= 34 ? 136 + (k - 34) : k * 4 + used[k]; }); };
+
+test('us call, joker swap, and no win right after a call without a swap', () => {
+  const h = usPlay();
+  const [two, four, six, eight] = K('2468m');
+  h.players[0].hand = [two * 4, ...h.players[0].hand.slice(1)];
+  h.players[1].hand = ids(J, J, four, four, four, six, six, six, six, eight, eight, eight, 27);
+  h.players[2].hand = [two * 4 + 3, ...ids(...K('13579p 13579s 2z 3z'))];
+  h.act(0, { type: 'discard', id: two * 4 });
+  const o = h.claimOptions(1);
+  assert.equal(o.win, null); assert.deepEqual(o.expose, [{ n: 3, jokers: 2 }]);
+  h.resolveClaims([null, { type: 'expose', n: 3 }, null, null]);
+  assert.equal(h.turn, 1); assert.equal(h.players[1].melds[0].jokers, 2);
+  assert.equal(h.turnOptions(1).win, null);
+  h.act(1, { type: 'discard', id: 27 * 4 });
+  while (h.phase === 'claim') h.resolveClaims([]);
+  assert.equal(h.turn, 2);
+  const sw = h.turnOptions(2).swaps;
+  assert.equal(sw.length, 1); assert.equal(sw[0].seat, 1);
+  h.act(2, { type: 'swap', meld: sw[0].meld });
+  assert.equal(h.phase, 'turn'); assert.equal(h.turn, 2);
+  assert.equal(h.players[1].melds[0].jokers, 1);
+  assert.ok(h.players[2].hand.some(id => kindOf(id) === J));
+  assert.ok(h.players[1].melds[0].tiles.includes(two * 4 + 3));
+  assert.equal(h.turnOptions(2).swaps.length, 0);
+});
+
+test('us payments: discarder double, self-draw all double', () => {
+  let h = usPlay(); h.settleWin(2, 1, { faan: 25, items: [] }, null);
+  assert.deepEqual(h.result.payments, [-25, -50, 100, -25]);
+  h = usPlay(); h.settleWin(2, null, { faan: 50, items: [] }, null);
+  assert.deepEqual(h.result.payments, [-100, -100, 300, -100]);
+});
+
+test('us view hides other hands and what they were passed', () => {
+  const h = usHand(5); h.resolvePass([]);
+  const v = h.view(2);
+  assert.deepEqual(v.received, h.players[2].received);
+  for (const s of [0, 1, 3]) assert.equal(v.players[s].hand, null);
+  assert.ok(!JSON.stringify(v.events).includes('ids'));
+});
+
+function usPlayOut(h) {
+  let guard = 0;
+  while (h.phase !== 'over' && guard++ < 3000) {
+    if (h.phase === 'charleston') h.resolvePass([0, 1, 2, 3].map(s => botAnswer('pass', h.view(s), h.passOptions(s), true)));
+    else if (h.phase === 'turn') h.act(h.turn, botAnswer('turn', h.view(h.turn), h.turnOptions(h.turn), true));
+    else h.resolveClaims([0, 1, 2, 3].map(s => { const o = h.claimOptions(s); return o ? botAnswer('claim', h.view(s), o, true) : null; }));
+    usAll(h);
+    h.players.forEach(p => p.melds.length && assert.ok(fitting(p.melds).length, 'an exposure left no hand to make'));
+  }
+  assert.equal(h.phase, 'over', 'hand did not finish');
+}
+const NU = Math.max(40, N);
+test(`${NU} us bot hands: tiles accounted, payments balance, some hands drawn`, () => {
+  const stats = { win: 0, draw: 0, self: 0, sections: {} };
+  for (let seed = 1; seed <= NU; seed++) {
+    const h = usHand(seed);
+    usPlayOut(h);
+    const r = h.result;
+    assert.equal(r.payments.reduce((a, b) => a + b, 0), 0);
+    if (r.type !== 'win') { stats.draw++; continue; }
+    stats.win++; if (r.from === null) stats.self++;
+    const sec = HANDS[r.score.hand].section;
+    stats.sections[sec] = (stats.sections[sec] || 0) + 1;
+    assert.equal(r.score.groups.flatMap(g => g.tiles).filter(k => k != null).length, 14);
+  }
+  console.log('     ', JSON.stringify(stats));
+  assert.ok(stats.win / NU > 0.7, 'bots win too rarely');
+  assert.ok(stats.draw > 0, 'bots play too strongly for a person');
+});
+
+test('us match: the deal passes after every hand, four hands to a round', () => {
+  const m = new Match({ seed: 5, rules: { ...US, length: 'east' }, firstDealer: 2 });
+  const dealers = [];
+  while (!m.over) { const h = m.newHand(); dealers.push(h.dealer); usPlayOut(h); m.finishHand(); }
+  assert.deepEqual(dealers, [2, 3, 0, 1]);
   assert.equal(m.scores.reduce((a, b) => a + b, 0), 0);
 });
 
