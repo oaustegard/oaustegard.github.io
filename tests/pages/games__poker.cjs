@@ -48,5 +48,17 @@ module.exports = {
       expect(ties).toBeGreaterThan(20);
       expect(wrong.slice(0, 5)).toEqual([]);
     },
+  }, {
+    name: 'on a phone with a notch, the rules open clear of the status bar and fit the width',
+    phone: true,
+    async run({ page, expect }) {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, bottom: 34 } });
+      await page.click('#btn-rules');
+      const box = await page.evaluate(() => { const r = document.querySelector('#rules .card').getBoundingClientRect(); return { top: r.top, left: r.left, over: r.right - innerWidth }; });
+      expect(box.top).toBeGreaterThanOrEqual(59);
+      expect(box.left).toBeGreaterThanOrEqual(0);
+      expect(box.over).toBeLessThanOrEqual(0);
+    },
   }],
 };

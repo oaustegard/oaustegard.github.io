@@ -43,5 +43,19 @@ module.exports = {
       expect(shown.length).toBe(4);
       expect(shown.filter(h => h.includes('<img'))).toEqual([]);
     },
+  }, {
+    name: 'on a phone with a notch, the rules open clear of the status bar and fit the width',
+    phone: true,
+    async run({ page, expect }) {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, bottom: 34 } });
+      await page.click('#btn-rules');
+      const box = await page.evaluate(() => { const r = document.querySelector('#rules .card').getBoundingClientRect(); return { top: r.top, left: r.left, over: r.right - innerWidth }; });
+      expect(box.top).toBeGreaterThanOrEqual(59);
+      expect(box.left).toBeGreaterThanOrEqual(0);
+      expect(box.over).toBeLessThanOrEqual(0);
+      await page.click('#rules-tab [data-v=tw]');
+      expect(await page.isVisible('#rules-tw')).toBe(true);
+    },
   }],
 };
