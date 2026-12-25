@@ -412,7 +412,8 @@ button,input{font:inherit;color:inherit}
   const cache = new Map();
   async function getJSON(url) {
     if (cache.has(url)) return cache.get(url);
-    const p = fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    // null means the service failed; Geonorge says "no hits" with a 404, which is an answer.
+    const p = fetch(url).then((r) => (r.ok ? r.json() : r.status === 404 ? {} : null)).catch(() => null);
     cache.set(url, p);
     const v = await p;
     if (v === null) cache.delete(url);
@@ -504,7 +505,7 @@ button,input{font:inherit;color:inherit}
       `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
     if (addresses.length) html += `<div class="sub" style="margin:0">Address${addresses.length > 1 ? "es" : ""}</div><ul>${addresses.slice(0, 12).map((a) => `<li>${esc(a)}</li>`).join("")}` +
       `${addresses.length > 12 ? `<li>… ${addresses.length - 12} more</li>` : ""}</ul>`;
-    if (!teiger.length) html += `<p>No mapped parcel for this unit (it may be a section or lease without its own boundary).</p>`;
+    if (!teiger.length) html += geo ? `<p>No mapped parcel for this unit (it may be a section or lease without its own boundary).</p>` : `<p>The property service did not answer. Try again.</p>`;
     html += `<p><a href="${see}" target="_blank" rel="noopener">Open in SeEiendom</a> for owners, transfers and buildings.</p>`;
     if (others.length) html += `<div class="also">Also at this point: ${others.map((o, i) => `<button data-i="${i}">${esc(shortNr(o.properties))}</button>`).join("")}</div>`;
     showInfo(html);
@@ -555,16 +556,16 @@ button,input{font:inherit;color:inherit}
   let found = [], active = -1, searchSeq = 0, searchTimer = 0;
   const CADASTRAL = /^(?:(.+?)[\s,:-]+)?(\d{1,5})\s*\/\s*(\d{1,5})(?:\s*\/\s*(\d{1,5}))?(?:\s*\/\s*(\d{1,5}))?$/;
 
-  async function kommuneFor(term) {
+  // Every municipality that fits, because two are called Våler and two Herøy.
+  async function kommunerFor(term) {
     if (!term) {
       const [lon, lat] = fromVp(vp().getCenter(false));
       const k = await getJSON(`${API}/kommuneinfo/v1/punkt?nord=${lat.toFixed(6)}&ost=${lon.toFixed(6)}&koordsys=4258`);
-      return k ? { nr: k.kommunenummer, name: k.kommunenavn } : null;
+      return k?.kommunenummer ? [{ nr: k.kommunenummer, name: k.kommunenavn }] : [];
     }
-    if (/^\d{4}$/.test(term)) return { nr: term, name: await kommuneName(term) };
+    if (/^\d{4}$/.test(term)) return [{ nr: term, name: await kommuneName(term) }];
     const k = await getJSON(`${API}/kommuneinfo/v1/sok?knavn=${encodeURIComponent(term)}`);
-    const hit = k?.kommuner?.[0];
-    return hit ? { nr: hit.kommunenummer, name: hit.kommunenavnNorsk || hit.kommunenavn } : null;
+    return (k?.kommuner || []).map((hit) => ({ nr: hit.kommunenummer, name: hit.kommunenavnNorsk || hit.kommunenavn }));
   }
 
   async function search(text) {
@@ -572,15 +573,16 @@ button,input{font:inherit;color:inherit}
     const m = text.match(CADASTRAL);
     let out = [];
     if (m) {
-      const k = await kommuneFor(m[1]?.trim());
+      const kommuner = await kommunerFor(m[1]?.trim());
       if (my !== searchSeq) return;
-      if (k) {
+      for (const k of kommuner) {
         const p = { kommunenummer: k.nr, gardsnummer: +m[2], bruksnummer: +m[3], festenummer: +(m[4] || 0), seksjonsnummer: +(m[5] || 0) };
         const g = await getJSON(`${API}/eiendom/v1/geokoding?kommunenummer=${p.kommunenummer}&gardsnummer=${p.gardsnummer}&bruksnummer=${p.bruksnummer}&festenummer=${p.festenummer}&omrade=false&utkoordsys=4258`);
         if (my !== searchSeq) return;
         if (g?.features?.length) out.push({ kind: "Property", label: shortNr(p), sub: `${k.name || ""} ${k.nr}`, go: () => selectProperty(p, { fit: true }) });
-        else out.push({ kind: "", label: `No property ${shortNr(p)} in ${k.name || k.nr}`, msg: true });
-      } else out.push({ kind: "", label: `Unknown municipality “${m[1]}”`, msg: true });
+        else out.push({ kind: "", label: g ? `No property ${shortNr(p)} in ${k.name || k.nr}` : "The property service did not answer", msg: true });
+      }
+      if (!kommuner.length) out.push({ kind: "", label: m[1] ? `Unknown municipality “${m[1]}”` : `Zoom in to a municipality first, or name it: Oslo ${text}`, msg: true });
     } else {
       const [a, s] = await Promise.all([
         getJSON(`${API}/adresser/v1/sok?sok=${encodeURIComponent(text)}&fuzzy=true&treffPerSide=6&utkoordsys=4258`),
@@ -608,7 +610,7 @@ button,input{font:inherit;color:inherit}
       // An exact place-name match outranks fuzzy address hits ("Preikestolen" before "Preikestolvegen 133").
       const exact = places.some((p) => p.label.toLowerCase() === text.toLowerCase());
       out = exact ? [...places.slice(0, 5), ...addrs.slice(0, 4)] : [...addrs.slice(0, 5), ...places.slice(0, 4)];
-      if (!out.length) out.push({ label: "No matches", msg: true });
+      if (!out.length) out.push({ label: a || s ? "No matches" : "The search service did not answer", msg: true });
     }
     found = out; active = out.findIndex((r) => !r.msg);
     renderResults();

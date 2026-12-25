@@ -51,9 +51,13 @@ export function normalizeSVG(text) {
   if (/xlink:/.test(text) && !/xmlns:xlink=/.test(text)) text = text.replace(/<svg\b/i, '<svg xmlns:xlink="http://www.w3.org/1999/xlink"');
   const doc = new DOMParser().parseFromString(text, "image/svg+xml");
   const svg = doc.documentElement;
-  if (doc.querySelector("parsererror") || svg.nodeName.toLowerCase() !== "svg") throw new Error("That markup is not a valid SVG document.");
+  if (doc.querySelector("parsererror") || svg.nodeName.toLowerCase() !== "svg" || svg.namespaceURI !== "http://www.w3.org/2000/svg") throw new Error("That markup is not a valid SVG document.");
   doc.querySelectorAll("script, foreignObject").forEach(e => e.remove());
-  doc.querySelectorAll("*").forEach(e => { for (const a of [...e.attributes]) if (/^on/i.test(a.name)) e.removeAttribute(a.name); });
+  // Only SVG elements stay: an HTML iframe or img inside the file could run its own code on this page.
+  doc.querySelectorAll("*").forEach(e => {
+    if (e.namespaceURI !== "http://www.w3.org/2000/svg") return e.remove();
+    for (const a of [...e.attributes]) if (/^on/i.test(a.name)) e.removeAttribute(a.name);
+  });
   let w, h;
   const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
   if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) { w = vb[2]; h = vb[3]; }
@@ -67,7 +71,8 @@ export const LAYER_A = 0.2; // each painted shape adds 20% white: v = 1 - 0.8^k 
 export function heightSVG(text) {
   const host = document.createElement("div");
   host.style.cssText = "position:absolute;left:-99999px;top:0;width:10px;height:10px;overflow:hidden;visibility:hidden";
-  host.innerHTML = text;
+  // Read as XML, never as HTML: a comment that is harmless in XML can hide a live tag in HTML.
+  host.append(document.importNode(new DOMParser().parseFromString(text, "image/svg+xml").documentElement, true));
   document.body.appendChild(host);
   const svg = host.querySelector("svg");
   const shapes = svg.querySelectorAll("path,rect,circle,ellipse,polygon,polyline,line,text,tspan,textPath,use,image");

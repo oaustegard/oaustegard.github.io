@@ -782,8 +782,9 @@ background:var(--dz-panel);color:var(--dz-ink);font:16px/1 ui-sans-serif,system-
       }
     };
     if (viewer.world.getItemCount()) restore(); else viewer.addOnceHandler("open", restore);
+    window.addEventListener("hashchange", restore);   // another link opened in the same tab; replaceState below does not fire this
     let timer = 0;
-    viewer.addHandler("animation-finish", () => {
+    const save = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
         const t = DZ.transform(viewer);
@@ -793,7 +794,9 @@ background:var(--dz-panel);color:var(--dz-ink);font:16px/1 ui-sans-serif,system-
         q.set("v", [x0, y0, x1 - x0, y1 - y0].map((n) => Math.round(n)).join(","));
         try { history.replaceState(null, "", "#" + q.toString()); } catch (e) { /* sandboxed frame */ }
       }, 250);
-    });
+    };
+    viewer.addHandler("animation-finish", save);
+    if (extra) for (const ev of ["click", "change"]) document.addEventListener(ev, save);   // modes and sliders belong in the link too
     return { read, restore };
   };
 

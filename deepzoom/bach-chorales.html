@@ -705,8 +705,9 @@ background:var(--dz-panel);color:var(--dz-ink);font:16px/1 ui-sans-serif,system-
       }
     };
     if (viewer.world.getItemCount()) restore(); else viewer.addOnceHandler("open", restore);
+    window.addEventListener("hashchange", restore);   // another link opened in the same tab; replaceState below does not fire this
     let timer = 0;
-    viewer.addHandler("animation-finish", () => {
+    const save = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
         const t = DZ.transform(viewer);
@@ -716,7 +717,9 @@ background:var(--dz-panel);color:var(--dz-ink);font:16px/1 ui-sans-serif,system-
         q.set("v", [x0, y0, x1 - x0, y1 - y0].map((n) => Math.round(n)).join(","));
         try { history.replaceState(null, "", "#" + q.toString()); } catch (e) { /* sandboxed frame */ }
       }, 250);
-    });
+    };
+    viewer.addHandler("animation-finish", save);
+    if (extra) for (const ev of ["click", "change"]) document.addEventListener(ev, save);   // modes and sliders belong in the link too
     return { read, restore };
   };
 
@@ -1062,7 +1065,7 @@ background:var(--dz-panel);color:var(--dz-ink);font:16px/1 ui-sans-serif,system-
   const duration = (c) => warp(c, c.end);
   const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 
-  let ac = null, wave = null, bus = null, play = null;
+  let ac = null, wave = null, bus = null, play = null, starts = 0;
   window.__play = { playing: false, q: -1, measure: -1, x: null, audio: null };
   function audio() {
     if (ac) return ac;
@@ -1099,9 +1102,10 @@ background:var(--dz-panel);color:var(--dz-ink);font:16px/1 ui-sans-serif,system-
   }
 
   async function start(c) {
-    const ctx = audio();
+    const ctx = audio(), my = ++starts;
     if (ctx.state !== "running") {
       try { await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 1500))]); } catch (e) { /* reported below */ }
+      if (my !== starts || c !== selected) return;     // Play pressed again, or another chorale picked, while sound was starting
     }
     setTimeout(audioStatus, 600);
     // A context can report "running" while the output device renders nothing: its clock stands
