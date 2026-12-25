@@ -3,7 +3,7 @@ const rel = (id, skill, v, day, body) => ({ id, name: `${skill} v${v}`, tag_name
 const all = [
   rel(1, 'mapping', '1.0.0', '1-10', '# mapping\n\nFirst **release**\n\n---\nhidden'),
   rel(2, 'boxing', '2.1.0', '2-10', '<!-- generated -->\n\nFix <img src=x onerror="window.__xss=1"> and [this](javascript:window.__xss=2) or [docs](https://example.com/)'),
-  rel(3, 'mapping', '1.1.0', '3-10', 'Second'),
+  rel(3, 'mapping', '1.1.0', '3-10', 'Second ![diagram](assets/example.png)'),
 ];
 const before = ({ mock }) => mock('https://api.github.com/**', req => ({ json: new URL(req.url()).searchParams.get('page') === '1' ? all : [] }));
 const HOME = 'https://austegard.com/ai-tools/claude-skill-releases.html';
@@ -43,6 +43,13 @@ module.exports = {
       await expect(notes.locator('a')).toHaveCount(1);
       await sleep(300);
       expect(await page.evaluate(() => window.__xss)).toBeUndefined();
+    },
+  }, {
+    name: 'an image path from the skill repo shows as its description, not as a broken image',
+    before,
+    async run({ page, expect }) {
+      await expect(page.locator('.prose', { hasText: 'Second diagram' })).toBeVisible();
+      await expect(page.locator('.prose img')).toHaveCount(0);
     },
   }],
 };

@@ -23,7 +23,7 @@ module.exports = {
   page: '/games/tilt-invaders/',
   checks: [{
     name: 'clearing wave 1 leads to wave 2, and losing every ship ends the game with a card',
-    phone: true, init: PHONE,
+    phone: true, init: PHONE, timeout: 120000,
     async run({ page, expect }) {
       await page.waitForFunction(() => window.__ti?.renderer);
       await page.locator('#startBtn').click();
@@ -33,7 +33,7 @@ module.exports = {
       await expect(page.locator('#wave')).toHaveText('2');
       expect(Number((await page.locator('#score').textContent()).replace(/\D/g, ''))).toBeGreaterThanOrEqual(990);  // 55 invaders are worth 990
       await page.evaluate(() => { const G = __ti; for (let i = 0; i < 120 * 300 && G.game.phase !== 'over'; i++) { if (G.ship.alive) { G.ship.inv = 0; G.game.shield = 0; if (i % 60 === 0) G.game.ebul.push({ x: G.ship.x, y: 598, vx: 0, vy: 1, type: 'orb', t: 0 }); } G.update(1 / 120); } });
-      await expect(page.locator('#overTitle')).toBeVisible({ timeout: 20000 });
+      await expect(page.locator('#overTitle')).toBeVisible({ timeout: 60000 });  // the card is on a 0.9 s timer, which a machine without a GPU can delay by many seconds
     },
   }, {
     name: 'rolling the phone right flies right, held upright and in both landscape directions',
