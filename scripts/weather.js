@@ -45,7 +45,7 @@
     var w = { t: 8, ws: 4, wd: 220, cl: 50, fog: 0, pr: 0, sym: 'partlycloudy_day' };
     decodeURIComponent(m[1]).split(',').forEach(function (kv) {
       var p = kv.split(':');
-      if (p[0] in w) w[p[0]] = p[0] === 'sym' ? p[1] : parseFloat(p[1]);
+      if (p[0] in w) w[p[0]] = p[0] === 'sym' ? (p[1] || '').replace(/\W/g, '') : parseFloat(p[1]);   /* a symbol code is one word: it ends up in innerHTML */
     });
     return w;
   }

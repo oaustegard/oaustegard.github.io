@@ -6,6 +6,24 @@
 	var previewForm = document.getElementById('previewform');
 	var url = location.search.substring(1);
 
+	// A preview runs the scripts of whoever wrote it, and the other tools on this site keep sign-ins and keys in
+	// localStorage. So it is written into a sandboxed frame holding this same page, where the origin is opaque ("null").
+	var sandboxed = window.origin === 'null';
+	if (sandboxed) {
+		// no storage in there: give the page one that lasts as long as the preview
+		['localStorage', 'sessionStorage'].forEach(function (name) {
+			var own = function (box, key) { return Object.prototype.hasOwnProperty.call(box, key); };
+			Object.defineProperty(window, name, { configurable: true, value: Object.create({
+				getItem: function (key) { return own(this, key) ? this[key] : null; },
+				setItem: function (key, value) { this[key] = String(value); },
+				removeItem: function (key) { delete this[key]; },
+				clear: function () { Object.keys(this).forEach(this.removeItem, this); },
+				key: function (i) { return Object.keys(this)[i] || null; },
+				get length() { return Object.keys(this).length; }
+			}) });
+		});
+	}
+
 	// Extract decryption key from URL hash
 	var decryptionKey = null;
 	if (location.hash) {
@@ -92,9 +110,10 @@
 		set: function(theme) {
 			this.current = theme;
 			localStorage.setItem('pv-theme', theme);
+			if (sandboxed) window.parent.postMessage({ pvTheme: theme }, '*');
 			this.apply();
 			// Re-inject theme styles if content is loaded
-			if (!previewForm || previewForm.style.display === 'none') {
+			if (sandboxed) {
 				this.injectThemeStyles();
 			}
 		},
@@ -314,7 +333,16 @@
 		a = document.querySelectorAll('a[href]');
 		for (i = 0; i < a.length; ++i) {
 			href = a[i].href; //Get absolute URL
+			if (/^javascript:/i.test(href)) { //Chrome does not follow these in a sandboxed frame, so run them here
+				a[i].addEventListener('click', function (e) {
+					if (e.defaultPrevented) return;
+					e.preventDefault();
+					(0, eval)(decodeURIComponent(this.href.slice(11)));
+				});
+				continue;
+			}
 			if (href.indexOf('#') > 0) { //Check if it's an anchor
+				a[i].target = '_self';
 				a[i].href = '//' + location.hostname + location.pathname + location.search + '#' + a[i].hash.substring(1); //Then rewrite URL with support for empty anchor
 			} else if ((href.indexOf('//raw.githubusercontent.com') > 0 || href.indexOf('//bitbucket.org') > 0) && (href.indexOf('.html') > 0 || href.indexOf('.htm') > 0)) { //Check if it's from raw.github.com or bitbucket.org and to HTML files
 				a[i].href = '//' + location.hostname + location.pathname + '?' + href; //Then rewrite URL so it can be loaded using CORS proxy
@@ -390,9 +418,28 @@
 		}
 	};
 
+	// Hand the page to a sandboxed frame that fills the window (see `sandboxed` above)
+	var showInFrame = function (data) {
+		var frame = document.createElement('iframe');
+		frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock allow-top-navigation-by-user-activation');
+		frame.allow = 'clipboard-write *; fullscreen *; autoplay *';
+		frame.title = 'Preview';
+		frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff';
+		window.addEventListener('message', function (e) {
+			if (e.source !== frame.contentWindow || !e.data) return;
+			if (e.data.pvReady) frame.contentWindow.postMessage({ pvHtml: data, url: url, theme: themeManager.current }, '*');
+			if (typeof e.data.pvTitle === 'string') document.title = e.data.pvTitle;
+			if (/^(light|auto|dark)$/.test(e.data.pvTheme)) themeManager.set(e.data.pvTheme);
+		});
+		frame.src = '/pv.html';
+		document.getElementById('theme-controls').style.display = 'none'; // the frame has its own
+		document.body.appendChild(frame);
+	};
+
 	var loadHTML = function (data) {
+		if (!sandboxed) { if (data) showInFrame(data); return; }
 		if (data) {
-			data = data.replace(/<head([^>]*)>/i, '<head$1><base href="' + url + '">').replace(/<script(\s*src=["'][^"']*["'])?(\s*type=["'](text|application)\/javascript["'])?/gi, '<script type="text/htmlpreview"$1'); //Add <base> just after <head> and replace <script type="text/javascript"> with <script type="text/htmlpreview">
+			data = data.replace(/<head([^>]*)>/i, '<head$1><base href="' + url.replace(/"/g, '%22') + '" target="_top">').replace(/<script(\s*src=["'][^"']*["'])?(\s*type=["'](text|application)\/javascript["'])?/gi, '<script type="text/htmlpreview"$1'); //Add <base> just after <head> and replace <script type="text/javascript"> with <script type="text/htmlpreview">
 			setTimeout(function () {
 				document.open();
 				document.write(data);
@@ -439,13 +486,14 @@
 				document.head.appendChild(themeCSS);
 
 				var themeControls = '<div id="theme-controls">' +
-					'<button id="back-button" onclick="location.href=\'/pv.html\';return false;" title="Back to form">Back</button>' +
+					'<button id="back-button" onclick="window.open(location.origin + \'/pv.html\', \'_top\');return false;" title="Back to form">Back</button>' +
 					'<button data-theme="light" title="Light theme">Light</button>' +
 					'<button data-theme="auto" title="Auto (system preference)">Auto</button>' +
 					'<button data-theme="dark" title="Dark theme">Dark</button>' +
 					'</div>';
 
 				document.body.insertAdjacentHTML('afterbegin', themeControls);
+				window.parent.postMessage({ pvTitle: document.title }, '*');
 
 				// Re-initialize theme after content loads
 				setTimeout(function() {
@@ -487,7 +535,16 @@
 		})
 	};
 
-	if (url && url.indexOf(location.hostname) < 0) {
+	if (sandboxed && !url) {
+		window.addEventListener('message', function (e) {
+			if (e.source !== window.parent || !e.data || typeof e.data.pvHtml !== 'string') return;
+			url = e.data.url;
+			themeManager.current = e.data.theme;
+			loadHTML(e.data.pvHtml);
+		});
+		window.parent.postMessage({ pvReady: true }, '*');
+	}
+	else if (url && url.indexOf(location.hostname) < 0) {
 		showLoading('Resolving URL...');
 		resolveUrl(url).then(function(resolvedUrl) {
 			url = resolvedUrl;

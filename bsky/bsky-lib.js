@@ -24,13 +24,24 @@ export async function initializeLib() {
     }
 }
 
+/* An agent that keeps the stored session in step: the library renews the tokens by itself, and the
+   replaced refresh token stops working a few hours later. 'expired' is the only event that signs out.
+   A session made by Pad or FileDrop (atproto-rtc.js) also names its server, `pds`. */
+function createAuthAgent(pds) {
+    return new BskyAgent({
+        service: pds || 'https://bsky.social',
+        persistSession: (event, session) => {
+            if (event === 'expired') localStorage.removeItem('bsky_session');
+            else if (session) saveSession({ did: session.did, handle: session.handle, pds, accessJwt: session.accessJwt, refreshJwt: session.refreshJwt });
+        }
+    });
+}
+
 /* Authentication */
 export async function login(handle, password) {
     if (!BskyAgent) await initializeLib();
 
-    const agent = new BskyAgent({
-        service: 'https://bsky.social'
-    });
+    const agent = createAuthAgent();
 
     try {
         const result = await agent.login({
@@ -72,17 +83,16 @@ export async function checkStoredSession() {
         if (storedSession) {
             const sessionData = JSON.parse(storedSession);
 
-            const agent = new BskyAgent({
-                service: 'https://bsky.social'
-            });
+            const agent = createAuthAgent(sessionData.pds);
 
             await agent.resumeSession(sessionData);
             authAgent = agent;
             return sessionData;
         }
     } catch (err) {
+        /* the agent has already dropped a session that expired; one that could not be checked now may work later */
         console.error('Failed to resume session:', err);
-        localStorage.removeItem('bsky_session');
+        if (err instanceof SyntaxError) localStorage.removeItem('bsky_session');
     }
     return null;
 }
@@ -262,7 +272,19 @@ export async function getProfile(actor) {
 export async function getLists(actor) {
     const agent = getAgent();
     if (!agent) throw new Error('Agent not initialized');
-    return agent.app.bsky.graph.getLists({ actor, limit: 100 });
+    let lists = [];
+    let cursor;
+
+    do {
+        const params = { actor, limit: 100 };
+        if (cursor) params.cursor = cursor;
+
+        const response = await agent.app.bsky.graph.getLists(params);
+        lists = lists.concat(response.data.lists);
+        cursor = response.data.lists.length ? response.data.cursor : null;
+    } while (cursor);
+
+    return { data: { lists } };
 }
 
 export async function getListMembers(listUri) {

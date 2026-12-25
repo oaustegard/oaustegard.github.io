@@ -420,7 +420,7 @@ function renderRichText(text, facets) {
     const facetText = decoder.decode(bytes.slice(start, end));
     const feature = facet.features?.[0];
 
-    if (feature?.$type === 'app.bsky.richtext.facet#link') {
+    if (feature?.$type === 'app.bsky.richtext.facet#link' && /^https?:\/\//i.test(feature.uri)) {   // a stranger can post a javascript: link
       html += `<a href="${escapeHtml(feature.uri)}" target="_blank" rel="noopener">${escapeHtml(facetText)}</a>`;
     } else if (feature?.$type === 'app.bsky.richtext.facet#mention') {
       html += `<a href="https://bsky.app/profile/${escapeHtml(feature.did)}" target="_blank" rel="noopener">${escapeHtml(facetText)}</a>`;

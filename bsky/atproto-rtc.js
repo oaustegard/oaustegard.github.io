@@ -347,7 +347,7 @@ export class AtprotoRTC extends Emitter {
       const r = await fetch(pds + '/xrpc/com.atproto.server.refreshSession', {
         method: 'POST', headers: { 'Authorization': 'Bearer ' + s.refreshJwt }
       });
-      if (!r.ok) throw new Error('refresh failed: ' + r.status);
+      if (!r.ok) throw Object.assign(new Error('refresh failed: ' + r.status), { refused: r.status === 400 || r.status === 401 });
       const j = await r.json();
       this.me.did = j.did;
       this.me.handle = j.handle || s.handle;
@@ -360,7 +360,8 @@ export class AtprotoRTC extends Emitter {
       return this.me;
     } catch (e) {
       console.debug('[atproto-rtc] session resume failed:', e.message);
-      try { localStorage.removeItem('bsky_session'); } catch (e2) { /* ignore */ }
+      /* only the server can end a session: offline, or while it is down, the tokens stay good */
+      if (e.refused) try { localStorage.removeItem('bsky_session'); } catch (e2) { /* ignore */ }
       return null;
     }
   }
