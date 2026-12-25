@@ -1,0 +1,47 @@
+const fs = require('fs'), path = require('path'), vm = require('vm');
+// Runs the game's own sw.js in Node with in-memory caches: no https server or second visit needed.
+const worker = SITE => {
+  const stores = new Map([['another-page-model', new Map()], ['mahjong-old', new Map()]]), on = {}, hold = [];
+  const caches = {
+    open: async n => { await new Promise(r => setTimeout(r, 5)); if (!stores.has(n)) stores.set(n, new Map()); return { put: async (k, v) => { stores.get(n).set(k.url || k, await v.text()); }, add: async () => {}, addAll: async () => {}, match: async () => undefined }; },
+    keys: async () => [...stores.keys()], delete: async n => stores.delete(n), match: async () => undefined,
+  };
+  const location = new URL('https://austegard.com/games/mahjong/sw.js');
+  const self = { addEventListener: (t, f) => { on[t] = f; }, skipWaiting: async () => {}, clients: { claim: async () => {} }, location, registration: { scope: location.href.replace('sw.js', '') } };
+  vm.runInNewContext(fs.readFileSync(path.join(SITE, 'games/mahjong/sw.js'), 'utf8'), { self, caches, location, URL, Request, Response, console, setTimeout, fetch: async () => new Response('the newest page') });
+  return { stores, on, hold };
+};
+module.exports = {
+  page: '/games/mahjong/',
+  checks: [{
+    name: "a new version clears this game's old files and leaves other pages' stored files alone",
+    async run({ expect, SITE }) {
+      const w = worker(SITE);
+      w.on.activate({ waitUntil: p => w.hold.push(p) });
+      await Promise.all(w.hold);
+      expect([...w.stores.keys()]).toEqual(['another-page-model']);
+    },
+  }, {
+    name: 'the page kept for offline play is the newest one seen',
+    async run({ expect, SITE }) {
+      const w = worker(SITE), quiet = () => {}; let answer;
+      process.on('unhandledRejection', quiet);
+      w.on.fetch({ request: { url: 'https://austegard.com/games/mahjong/', method: 'GET', mode: 'navigate', headers: new Headers() }, respondWith: p => { answer = p; }, waitUntil: p => w.hold.push(p) });
+      expect(await (await answer).text()).toBe('the newest page');
+      await Promise.all(w.hold); await new Promise(r => setTimeout(r, 40));
+      process.off('unhandledRejection', quiet);
+      expect([...w.stores.values()].map(s => s.get('index.html')).filter(Boolean)).toEqual(['the newest page']);
+    },
+  }, {
+    name: "a friend's name in a claim message is shown as text, not run as HTML",
+    async run({ expect, SITE }) {
+      const html = fs.readFileSync(path.join(SITE, 'games/mahjong/index.html'), 'utf8');
+      expect(html).toMatch(/import\s*\{[^}]*\bescapeHtml\b[^}]*\}/);
+      const a = html.indexOf('function onEvent('), src = html.slice(a, html.indexOf('\n}\n', a) + 2), shown = [];
+      const env = { toast: h => shown.push(h), snd: () => {}, nameOf: () => '<img src=x onerror=alert(1)>', escapeHtml: s => s.replace(/</g, '&lt;') };
+      new Function(...Object.keys(env), src + '; for (const t of ["pung", "chow", "kong", "addkong"]) onEvent({ t, seat: 1 }, { seat: 0 });')(...Object.values(env));
+      expect(shown.length).toBe(4);
+      expect(shown.filter(h => h.includes('<img'))).toEqual([]);
+    },
+  }],
+};

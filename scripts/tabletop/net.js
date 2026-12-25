@@ -33,7 +33,8 @@ export function parseLink(text) {
 function wrap(channel, onMsg, onClose) {
   channel.addEventListener('message', ev => {
     if (typeof ev.data !== 'string') return;
-    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    // The games draw parts of these messages as HTML, and the other player may be a stranger: no text brings a tag along.
+    let m; try { m = JSON.parse(ev.data, (key, v) => (typeof v === 'string' ? v.replace(/</g, '') : v)); } catch { return; }
     if (m && m.t) onMsg(m);
   });
   channel.addEventListener('close', onClose);

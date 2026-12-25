@@ -1,4 +1,4 @@
-const CACHE_NAME = 'motion-player-v6';
+const CACHE_NAME = 'motion-player-v7';
 const PRECACHE_URLS = [
   './',
   'index.html',
@@ -33,7 +33,8 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((cacheNames) => {
       return Promise.all(
         cacheNames.map((cacheName) => {
-          if (cacheName !== CACHE_NAME) {
+          // The cache list is shared by every page on the site: only drop this player's old versions
+          if (cacheName.startsWith('motion-player-') && cacheName !== CACHE_NAME) {
             return caches.delete(cacheName);
           }
         })

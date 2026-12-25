@@ -3,7 +3,8 @@
 const VERSION = 'lantern-maze-v1';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  // The cache list is shared by every page on the site, so only this game's old versions go.
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('lantern-maze-') && k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
   const req = e.request, url = new URL(req.url);
