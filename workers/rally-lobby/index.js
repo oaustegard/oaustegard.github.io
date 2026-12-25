@@ -6,6 +6,7 @@
 
 const ORIGINS = /^(https:\/\/(austegard\.com|oaustegard\.github\.io)|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?)$/;
 const MAX_PEERS = 8, MAX_MESSAGE = 16384;
+const ROOM_ONLY = ["hello", "join", "leave", "full", "pong"];   // what the room itself says: a player cannot say it for the room
 
 export default {
   async fetch(req, env) {
@@ -46,7 +47,8 @@ export class Room {
     if (!m || typeof m !== "object") return;
     const me = ws.deserializeAttachment();
     if (m.t === "time") { ws.send(JSON.stringify({ t: "time", c: m.c, s: Date.now() })); return; }   // clock sync
-    if (m.t === "name" && typeof m.name === "string") { me.name = m.name.slice(0, 16); ws.serializeAttachment(me); }
+    if (ROOM_ONLY.includes(m.t)) return;
+    if (m.t === "name") { m.name = me.name = String(m.name || "Driver").slice(0, 16); ws.serializeAttachment(me); }
     m.from = me.id;
     const out = JSON.stringify(m);
     for (const w of this.peers(ws)) { if (m.to && w.deserializeAttachment().id !== m.to) continue; try { w.send(out); } catch {} }
