@@ -355,7 +355,7 @@ export class Hand {
     for (const s of this.live()) {
       const c = this.upCards(s)[0];
       const r = low ? lowRank(c) : c >> 2;
-      const key = low ? r * 4 + (c & 3) : -(r * 4 + (3 - (c & 3)));
+      const key = low ? r * 4 + (c & 3) : -(r * 4 + (c & 3));
       if (best < 0 || key > bestKey) { best = s; bestKey = key; }
     }
     return this.players[best].allIn ? this.nextFrom(best, false) : best;

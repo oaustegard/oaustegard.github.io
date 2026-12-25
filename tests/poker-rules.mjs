@@ -134,12 +134,12 @@ function scripted(variant, stacks, button, deckTop, structure) {
   eq(h.players.filter(Boolean).every(p => p.cards.length === 4), true, 'fourth street dealt');
 }
 {
-  // The bring-in goes to the lowest up card; in razz to the highest.
+  // The bring-in goes to the lowest up card (clubs lowest on a tie); in razz to the highest.
   for (let seed = 1; seed < 20; seed++) {
     for (const v of ['stud7', 'razz']) {
       const h = new Hand({ variant: v, stakes: stakesFor(20), seats: [0, 1, 2, 3].map(i => ({ seat: i, stack: 1000 })), n: 4, button: 0, rand: rng(seed) });
       const ups = [0, 1, 2, 3].map(i => h.players[i].cards[2].c);
-      const key = c => v === 'razz' ? ((c >> 2) + 1) % 13 * 4 + (c & 3) : -((c >> 2) * 4 + (3 - (c & 3)));
+      const key = c => v === 'razz' ? ((c >> 2) + 1) % 13 * 4 + (c & 3) : -c;
       const want = ups.indexOf(ups.slice().sort((a, b) => key(b) - key(a))[0]);
       ok(h.toAct === want, `${v} bring-in seed ${seed}`);
     }
