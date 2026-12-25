@@ -87,13 +87,14 @@ function houses(D, gone, era) {
   return { n: nb, rows, bt, rp: P, rn, ri: small(ri, rt, nv), wp: wp.slice(0, w * 16), wf: wf.slice(0, w * 16), wn: wn.slice(0, w * 16), wi: small(wi, wt, w * 4), tall, solid };
 }
 
+// `wild`: the planted spruces of today are drawn as pines, as in 1931 and 1947.
 // Trees in 16 blocks of 500 m, each in random order, so that a block can be thinned out by drawing only its first part.
 const T = 320, CELL = 200;   // squares along a side, and their size in 1/32 m
-function trees(D, hg, i0, j0) {
+function trees(D, hg, i0, j0, wild) {
   const t = D.t, n = T * T, B = Array.from({ length: 16 }, () => []), cover = new Uint8Array(n * 4); let s = 0;
   for (let r = 0; r < T; r++) for (let c = 0; c < T; c++) {
     const i = r * T + c; let k = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (t[Math.max(0, Math.min(T - 1, r + a)) * T + Math.max(0, Math.min(T - 1, c + b))]) k++; const dense = k > 4; cover[i * 4 + 1] = dense ? 255 : 0; cover[i * 4 + 2] = k > 6 ? 205 : dense ? 228 : 250; cover[i * 4 + 3] = 255;
-    if (!t[i]) continue; const a = hash(i0 * 8191 + c, j0 * 131071 + r), b = hash(r + 77, c + i0), q = dense ? -1 : D.ts[s++], fx = dense ? a : ((q & 7) + .5) / 8, fy = dense ? b : ((q >> 3) + .5) / 8, x = (c + fx) * CELL - H, y = H - (r + fy) * CELL, h = t[i] & 63, kind = t[i] >> 6; B[(y + H >= 32000 ? 2 : 0) * 4 + ((y + H) % 32000 >= 16000 ? 4 : 0) + Math.min(3, (x + H) / 16000 | 0)].push([x, y, heightAt(hg, x, y), h * (.94 + .12 * b) * Q, kind, (a * 7.13 + b) % 1]);
+    if (!t[i]) continue; const a = hash(i0 * 8191 + c, j0 * 131071 + r), b = hash(r + 77, c + i0), q = dense ? -1 : D.ts[s++], fx = dense ? a : ((q & 7) + .5) / 8, fy = dense ? b : ((q >> 3) + .5) / 8, x = (c + fx) * CELL - H, y = H - (r + fy) * CELL, h = t[i] & 63, k0 = t[i] >> 6, kind = wild && k0 === 1 ? 2 : k0; B[(y + H >= 32000 ? 2 : 0) * 4 + ((y + H) % 32000 >= 16000 ? 4 : 0) + Math.min(3, (x + H) / 16000 | 0)].push([x, y, heightAt(hg, x, y), h * (.94 + .12 * b) * Q, kind, (a * 7.13 + b) % 1]);
   }
   const N = B.reduce((m, b) => m + b.length, 0), A = new Int16Array(N * 4), K = new Uint8Array(N * 4), at = [0]; let o = 0;
   for (const b of B) { b.sort((p, q) => hash(p[0], p[1]) - hash(q[0], q[1])); b.forEach((q, k) => { A.set(q.slice(0, 4), o * 4); const h = q[3] / Q; K[o * 4] = Math.min(255, (q[4] === 1 ? 1.1 + h * .15 : 1.3 + h * .19) * 20); K[o * 4 + 1] = q[4]; K[o * 4 + 2] = q[5] * 255; K[o * 4 + 3] = k / b.length * 255; o++; }); at.push(o); }
@@ -106,7 +107,7 @@ function glow(D) {
   return { lampMap: o, lamps };
 }
 async function cell({ url, gone, px, era }) {
-  const D = await unpack(url), t0 = performance.now(), pic = new Blob([D.g], { type: "image/webp" }), [ga, mid] = await Promise.all([image(pic, px), image(D.c)]), [i, j] = D.meta.cell, g = ground(D), t = trees(D, g.hg, i, j), h = houses(D, gone || [], era), l = glow(era?.old ? {} : D); if (era?.old) D.meta.boats = [];
+  const D = await unpack(url), t0 = performance.now(), pic = new Blob([D.g], { type: "image/webp" }), [ga, mid] = await Promise.all([image(pic, px), image(D.c)]), [i, j] = D.meta.cell, g = ground(D), t = trees(D, g.hg, i, j, era?.old && era.codes), h = houses(D, gone || [], era), l = glow(era?.old ? {} : D); if (era?.old) D.meta.boats = [];
   const pairs = (q) => { const o = []; for (let k = 0; k < q.length; k += 2) o.push([q[k] + i * C + C / 2, q[k + 1] + j * C + C / 2]); return o; }; for (const l of D.meta.lakes) { l.r = pairs(l.r); l.h = l.h.map(pairs); }
   const out = { meta: D.meta, pic, ga, mid, g, t, h, ...l, ms: Math.round(performance.now() - t0) }, tr = [ga, mid]; for (const o of [g, t, h || {}, l]) for (const v of Object.values(o)) if (ArrayBuffer.isView(v)) tr.push(v.buffer); const keep = new Set(tr); free(...Object.values(D).filter((v) => ArrayBuffer.isView(v) && !keep.has(v.buffer))); return [out, [...keep]];
 }
