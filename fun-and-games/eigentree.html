@@ -273,6 +273,7 @@
         activeHeights = heights;
         loading.style.display = 'none';
         updateURL(); // Update URL with current parameters
+        cancelAnimationFrame(animationFrameId); // an earlier press may already have started the animation
         animate();
     }
 
@@ -522,8 +523,10 @@
     }
 
     function showBranchInfo(branchIndex) {
-        const aEv = A_diag_stored[branchIndex];
-        const bEv = B_diag_stored[branchIndex];
+        // The eigenvalues at both ends of the clicked line (the lines are sorted by height, the diagonals are not)
+        const toComplex = (v) => typeof v === 'number' ? math.complex(v, 0) : v;
+        const aEv = toComplex(activeTrajectories[0][branchIndex]);
+        const bEv = toComplex(activeTrajectories[steps][branchIndex]);
         const heightNorm = activeHeights[branchIndex];
         const side = bEv.re > 0 ? 'right' : 'left';
 
@@ -574,15 +577,20 @@
     }
 
     // UI Event Listeners
+    // Branches and Curvature shape the tree itself, so it is solved again when their slider is let go
     document.getElementById('nodes').oninput = (e) => {
+        document.getElementById('label-n').innerText = `Branches: ${e.target.value}`;
+    };
+    document.getElementById('nodes').onchange = (e) => {
         N = parseInt(e.target.value);
-        document.getElementById('label-n').innerText = `Branches: ${N}`;
-        updateURL();
+        computeTreeData();
     };
     document.getElementById('wiggle').oninput = (e) => {
+        document.getElementById('label-wiggle').innerText = `Curvature: ${(e.target.value / 100).toFixed(2)}`;
+    };
+    document.getElementById('wiggle').onchange = (e) => {
         couplingStrength = e.target.value / 100;
-        document.getElementById('label-wiggle').innerText = `Curvature: ${couplingStrength.toFixed(2)}`;
-        updateURL();
+        computeTreeData();
     };
     document.getElementById('speed').oninput = (e) => {
         const val = parseInt(e.target.value);

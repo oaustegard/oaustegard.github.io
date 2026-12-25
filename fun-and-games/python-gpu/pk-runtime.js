@@ -16,7 +16,7 @@ export async function initGPU() {
   if (!adapter) throw new Error("WebGPU is present but no GPU adapter was offered.");
   const device = await adapter.requestDevice();
   device.lost.then((info) => {
-    if (info.reason !== "destroyed") showFatal(`The GPU device was lost: ${info.message}`);
+    if (info.reason !== "destroyed") showFatal(`The GPU device was lost: ${info.message}\nReload the page to start again.`);
   });
   return { adapter, device, format: navigator.gpu.getPreferredCanvasFormat() };
 }

@@ -48,6 +48,8 @@
     #permission-screen {
       text-align: center;
       padding: 2rem;
+      max-height: 100%;
+      overflow-y: auto; /* the body never scrolls, and a phone on its side is shorter than this screen */
     }
 
     #permission-screen h1 {
@@ -184,6 +186,7 @@
     let wakeLock = null; // Wake Lock API handle
     let noSleepAudio = null; // Silent audio for iOS wake lock fallback
     let lastTapTime = 0; // For detecting double-tap gestures
+    let singleTapTimer = null; // Pending single tap, cancelled by a second one
     let showPaceMode = false; // Toggle between MPH and MIN/10MI
 
     // ============================================================================
@@ -257,6 +260,8 @@
       }
 
       errorMessage.textContent = '';
+      // Safari grants the wake lock only during a tap, and the first GPS fix can come long after this one
+      requestWakeLock();
 
       const options = {
         enableHighAccuracy: true,
@@ -269,7 +274,6 @@
           if (permissionScreen.style.display !== 'none') {
             permissionScreen.style.display = 'none';
             speedometer.style.display = 'block';
-            requestWakeLock();
           }
           handlePosition(position);
         },
@@ -330,14 +334,12 @@
 
       if (tapGap < 300 && tapGap > 0) {
         // Double tap - toggle rotation
+        clearTimeout(singleTapTimer);
         speedometer.classList.toggle('rotated');
       } else {
         // Single tap - toggle HUD mode (with delay to detect double tap)
-        setTimeout(() => {
-          const checkTime = new Date().getTime();
-          if (checkTime - currentTime >= 300) {
-            speedometer.classList.toggle('hud-mode');
-          }
+        singleTapTimer = setTimeout(() => {
+          speedometer.classList.toggle('hud-mode');
         }, 300);
       }
 

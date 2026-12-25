@@ -499,6 +499,7 @@
       // Current values
       speed: 0,             // mph
       heading: 90,
+      arrowAngle: 90,       // compass arrow in degrees, not wrapped at 360
       altitude: 150,        // meters
       tripDistance: 0,      // miles
       tripStartTime: Date.now(),
@@ -722,7 +723,9 @@
       // Heading with compass arrow
       const cardinal = headingToCardinal(state.heading);
       dom.headingText.textContent = `${cardinal} ${Math.round(state.heading)}°`;
-      dom.compassArrow.style.transform = `rotate(${state.heading}deg)`;
+      // Turn the short way: from 0° to 359° is 1° back, not almost a full turn
+      state.arrowAngle += ((state.heading - state.arrowAngle) % 360 + 540) % 360 - 180;
+      dom.compassArrow.style.transform = `rotate(${state.arrowAngle}deg)`;
 
       // Altitude
       dom.altitudeDisplay.textContent = metersToFeet(state.altitude).toLocaleString();

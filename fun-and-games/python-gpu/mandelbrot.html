@@ -57,9 +57,11 @@ let iters = 300, cycling = false, phase = 0, dirty = true;
 
 try {
   const h = new URLSearchParams(location.hash.slice(1));
-  if (h.has("x")) view = { cx: +h.get("x"), cy: +h.get("y"), span: +h.get("s") };
-  if (h.has("i")) iters = +h.get("i");
+  const [x, y, s, i] = ["x", "y", "s", "i"].map((k) => parseFloat(h.get(k)));
+  if (Number.isFinite(x) && Number.isFinite(y) && s > 0) view = { cx: x, cy: y, span: Math.min(8, s) };
+  if (i >= 1) iters = Math.min(4000, Math.round(i));
 } catch { /* a malformed hash just means the home view */ }
+window.addEventListener("hashchange", () => location.reload());   // another link pasted into this tab
 $("iters").value = iters;
 $("iters-out").textContent = iters;
 

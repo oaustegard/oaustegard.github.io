@@ -30,7 +30,7 @@
 
 <script type="module">
 const canvas = document.getElementById('c');
-const ctx = canvas.getContext('2d', { alpha: false });
+const ctx = canvas.getContext('2d');                  // transparent, so the page background shows around the circle
 
 const mask = document.createElement('canvas');        // white region mask
 const mctx = mask.getContext('2d', { willReadFrequently: true });
@@ -67,15 +67,15 @@ function drawWhiteBase(){
   mctx.closePath();
   mctx.fill();
 
-  // add top small circle
-  mctx.beginPath();
-  mctx.arc(cx, cy - R/2, R/2, 0, Math.PI*2);
-  mctx.fill();
-
-  // subtract bottom small circle
-  mctx.globalCompositeOperation='destination-out';
+  // add bottom small circle (the white lobe, home of the black dot)
   mctx.beginPath();
   mctx.arc(cx, cy + R/2, R/2, 0, Math.PI*2);
+  mctx.fill();
+
+  // subtract top small circle (the black lobe, home of the white dot)
+  mctx.globalCompositeOperation='destination-out';
+  mctx.beginPath();
+  mctx.arc(cx, cy - R/2, R/2, 0, Math.PI*2);
   mctx.fill();
   mctx.globalCompositeOperation='source-over';
 }
@@ -121,7 +121,7 @@ function keepInside(b){
 // If the ball crosses the mask boundary within dt, we binary-search the hit point,
 // estimate the normal from the alpha gradient, reflect, and finish remaining time.
 function collideYY(b, dt){
-  const startInWhite = alphaAt(b.x, b.y) > 0;
+  const startInWhite = b.color==='#000';   // the side each dot lives on: black in white, white in black
   const nx = b.x + b.vx*dt, ny = b.y + b.vy*dt;
   const endInWhite = alphaAt(nx, ny) > 0;
 
@@ -139,7 +139,7 @@ function collideYY(b, dt){
 
   // normal from alpha gradient (points from black->white)
   let [gnx,gny]=gradAt(px,py);
-  if (startInWhite) { gnx=-gnx; gny=-gny; } // make normal face INTO the side we are entering
+  if (!startInWhite) { gnx=-gnx; gny=-gny; } // make normal face back into the side the ball lives on
 
   // reflect
   [b.vx,b.vy]=reflect(b.vx,b.vy,gnx,gny);
@@ -177,7 +177,8 @@ let last=performance.now();
 function frame(now){
   const dt = Math.min(0.033, (now-last)/1000) * speedMul; last=now;
 
-  // physics
+  // physics, against the undented shape: a ball's own dent would hide the boundary from it
+  drawWhiteBase();
   for (const b of balls){
     // attempt move
     const nx=b.x + b.vx*dt, ny=b.y + b.vy*dt;
@@ -190,8 +191,7 @@ function frame(now){
     collideYY(b, dt*1.0);
   }
 
-  // build mask (base + dents)
-  drawWhiteBase();
+  // add the dents to the mask
   for (const b of balls){
     const inWhite = alphaAt(b.x,b.y) > 0;
     const dentR = Math.max(2, b.r*1.12);

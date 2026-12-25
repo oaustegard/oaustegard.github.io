@@ -267,10 +267,11 @@ async function start() {
   });
   if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
     $('motion').hidden = false;
-    $('motion').onclick = () => {
-      DeviceOrientationEvent.requestPermission().catch(() => {});
-      if (typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission) DeviceMotionEvent.requestPermission().catch(() => {});
-      $('motion').classList.add('on'); $('motion').textContent = 'Motion on';
+    $('motion').onclick = async () => {
+      const asks = [DeviceOrientationEvent.requestPermission().catch(() => 'denied')];
+      if (typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission) asks.push(DeviceMotionEvent.requestPermission().catch(() => 'denied'));
+      const ok = (await Promise.all(asks)).every(a => a === 'granted');
+      $('motion').classList.toggle('on', ok); $('motion').textContent = ok ? 'Motion on' : 'Motion blocked';
     };
   }
 

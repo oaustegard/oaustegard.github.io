@@ -570,17 +570,26 @@ async function grantMotion() {
       const resp = await Cls.requestPermission();
       if (resp !== 'granted') { $('grant-err').textContent = 'Permission denied.'; return; }
     }
+    $('grant-err').textContent = '';
     window.addEventListener('devicemotion', onMotion);
     enterCollect();
+    setTimeout(() => { if (!lastEventT) noSensor('No motion data from this device. Open this page on a phone.'); }, 2000);
   } catch (err) {
     $('grant-err').textContent = 'Error: ' + err.message;
   }
 }
 
+// The message sits on the first screen, so go back there to show it.
+function noSensor(msg) {
+  $('grant-err').textContent = msg;
+  if ($('collect').classList.contains('active')) { closeCapture(); showPhase('permission'); }
+}
+
 function onMotion(e) {
   const a = e.acceleration;
   if (!a || a.x === null || a.x === undefined) {
-    $('grant-err').textContent = 'Sensor reports gravity only — tap detection will not work.';
+    const g = e.accelerationIncludingGravity;
+    noSensor(g && g.x !== null && g.x !== undefined ? 'Sensor reports gravity only — tap detection will not work.' : 'No motion data from this device. Open this page on a phone.');
     return;
   }
   const r = e.rotationRate || { alpha: 0, beta: 0, gamma: 0 };
@@ -604,13 +613,14 @@ function onMotion(e) {
 
   // Tap impulse detection
   if (pendingTap) {
-    if (t - pendingTap.t >= POST_SAMPLES * 16) {
+    // Count samples, not milliseconds: at 60 Hz or slower 352 ms could end one sample short and lose the tap
+    if (++pendingTap.after >= POST_SAMPLES) {
       const feat = extractFeatures(pendingTap.t);
-      if (feat) handleAccelTap(feat.feat, feat.peakMag);
+      if (feat) handleAccelTap(feat.feat, feat.peakMag, pendingTap.t);
       pendingTap = null;
     }
   } else if (mag > TAP_THRESHOLD && (t - lastTapTime) > TAP_COOLDOWN) {
-    pendingTap = { t, mag };
+    pendingTap = { t, mag, after: 0 };
     lastTapTime = t;
   }
 }
@@ -695,9 +705,9 @@ function regressFrontXY(feat) {
 // ============================================================================
 // TAP HANDLERS (training & inference)
 // ============================================================================
-function handleAccelTap(feat, peakMag) {
-  // Was this an accidental screen touch? (touchstart in last 150ms)
-  const wasTouch = (performance.now() - lastTouchT) < TOUCH_CORRELATION_MS;
+function handleAccelTap(feat, peakMag, tapT) {
+  // Was this a screen touch? (touchstart within 150ms of the impulse, which is a third of a second old by now)
+  const wasTouch = Math.abs(tapT - lastTouchT) < TOUCH_CORRELATION_MS;
 
   if (mode === 'capturing') {
     if (captureZone === 'front') return;   // front uses touch trigger, ignore accel-only
@@ -709,7 +719,8 @@ function handleAccelTap(feat, peakMag) {
     addSample(captureZone, feat);
     flashCapture(true, peakMag);
   } else if (mode === 'inferring') {
-    if (wasTouch && lastTouchXY) {
+    if (wasTouch && !lastTouchXY) return;   // a tap on one of the buttons
+    if (wasTouch) {
       // Forced front prediction + position regression eval
       const pred = regressFrontXY(feat);
       showPrediction({
@@ -737,16 +748,16 @@ function handleScreenTap(clientX, clientY) {
   lastTouchXY = xy;
 
   if (mode === 'capturing' && captureZone === 'front') {
-    // Wait briefly for impulse to land in buffer, then capture window
+    // Wait for the impulse to land in buffer, then cut the same window around it that inference uses
+    const touchT = lastTouchT;
     setTimeout(() => {
-      // Build window ending at the most recent sample
-      if (buffer.length < WIN_SIZE) { flashCapture(false); return; }
-      const win = buffer.slice(-WIN_SIZE);
-      const feat = featurize(win);
-      const peakMag = win.reduce((m, s) => Math.max(m, s.mag), 0);
-      addSample('front', feat, xy);
-      flashCapture(true, peakMag);
-    }, 180);   // ~10-11 samples post-touch
+      const near = buffer.filter(s => Math.abs(s.t - touchT) < TOUCH_CORRELATION_MS);
+      const hit = near.find(s => s.mag > TAP_THRESHOLD) || near.reduce((m, s) => !m || s.mag > m.mag ? s : m, null);
+      const cut = hit && extractFeatures(hit.t);
+      if (!cut) { flashCapture(false); return; }
+      addSample('front', cut.feat, xy);
+      flashCapture(true, cut.peakMag);
+    }, 550);   // the 150ms above plus 22 samples at 60 Hz
   }
   // For inference, the touchstart is just a marker — actual prediction happens
   // when the accel impulse fires (handleAccelTap). If no impulse fires (very
@@ -1069,6 +1080,9 @@ window.addEventListener('resize', () => {
 // ============================================================================
 // TOUCH HANDLING
 // ============================================================================
+// Any touch of the glass, a button included, also shakes the sensor: note when, so handleAccelTap can tell it from a knock.
+document.addEventListener('touchstart', () => { lastTouchT = performance.now(); lastTouchXY = null; }, { capture: true, passive: true });
+
 // Capture area: front-mode captures here; other-mode swallows touches.
 $('capture-area').addEventListener('touchstart', (e) => {
   if (e.touches.length !== 1) return;

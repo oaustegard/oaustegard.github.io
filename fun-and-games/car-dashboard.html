@@ -49,6 +49,8 @@
       text-align: center;
       padding: 2rem;
       max-width: 500px;
+      max-height: 100%;
+      overflow-y: auto; /* the body never scrolls, and a phone on its side is shorter than this screen */
     }
 
     #permission-screen h1 {
@@ -394,13 +396,14 @@
       background: rgba(0, 0, 0, 0.95);
       padding: 2rem;
       z-index: 100;
+      overflow-y: auto;
     }
 
     #settings-panel.visible {
       display: flex;
       flex-direction: column;
       align-items: center;
-      justify-content: center;
+      justify-content: safe center; /* keeps the top reachable when the panel is taller than the screen */
     }
 
     #settings-panel h2 {
@@ -520,7 +523,7 @@
     <div class="info-row">
       <div class="info-item">
         <div class="info-value" id="trip-display">0.0</div>
-        <div class="info-label">Trip (mi)</div>
+        <div class="info-label" id="trip-label">Trip (mi)</div>
       </div>
       <div class="info-item">
         <div class="info-value" id="elapsed-display">0:00</div>
@@ -528,11 +531,11 @@
       </div>
       <div class="info-item">
         <div class="info-value" id="avg-speed-display">--</div>
-        <div class="info-label">Avg MPH</div>
+        <div class="info-label" id="avg-label">Avg MPH</div>
       </div>
       <div class="info-item">
         <div class="info-value" id="max-speed-display">0</div>
-        <div class="info-label">Max MPH</div>
+        <div class="info-label" id="max-label">Max MPH</div>
       </div>
     </div>
 
@@ -655,6 +658,7 @@
       // Current readings
       speed: 0,           // m/s from GPS
       heading: null,      // degrees (0-360)
+      arrowAngle: 0,      // compass arrow in degrees, not wrapped at 360
       altitude: null,     // meters
       accuracy: null,     // meters
       lastPosition: null, // for distance calc
@@ -811,6 +815,14 @@
       dom.clock.textContent = `${h12}:${minutes} ${ampm}`;
     }
 
+    // Runs every second with the clock: a parked phone may get no new GPS fixes
+    function updateElapsed() {
+      if (state.tripStartTime) {
+        const elapsed = Date.now() - state.tripStartTime;
+        dom.elapsedDisplay.textContent = formatElapsed(elapsed);
+      }
+    }
+
     // ============================================================================
     // TRIP RESET
     // ============================================================================
@@ -934,7 +946,9 @@
 
       // Rotate compass arrow to point in heading direction
       if (state.heading !== null) {
-        dom.compassArrow.style.transform = `rotate(${state.heading}deg)`;
+        // Turn the short way: from 359° to 1° is 2° clockwise, not almost a full turn back
+        state.arrowAngle += ((state.heading - state.arrowAngle) % 360 + 540) % 360 - 180;
+        dom.compassArrow.style.transform = `rotate(${state.arrowAngle}deg)`;
       }
 
       // Altitude
@@ -954,11 +968,7 @@
       // Trip distance
       dom.tripDisplay.textContent = formatDistance(state.tripDistance);
 
-      // Elapsed time
-      if (state.tripStartTime) {
-        const elapsed = Date.now() - state.tripStartTime;
-        dom.elapsedDisplay.textContent = formatElapsed(elapsed);
-      }
+      updateElapsed();
 
       // Average speed (based on moving time)
       if (state.movingTime > 10000) { // At least 10 seconds of movement
@@ -1008,6 +1018,8 @@
 
       dom.errorMessage.textContent = '';
       state.tripStartTime = Date.now();
+      // Safari grants the wake lock only during a tap, and the first GPS fix can come long after this one
+      requestWakeLock();
 
       const options = {
         enableHighAccuracy: true,
@@ -1020,8 +1032,8 @@
           if (dom.permissionScreen.style.display !== 'none') {
             dom.permissionScreen.style.display = 'none';
             dom.dashboard.style.display = 'flex';
-            requestWakeLock();
-            state.clockInterval = setInterval(updateClock, 1000);
+            clearInterval(state.clockInterval);
+            state.clockInterval = setInterval(() => { updateClock(); updateElapsed(); }, 1000);
             updateClock();
           }
           handlePosition(position);
@@ -1083,12 +1095,26 @@
       dom.settingsPanel.classList.remove('visible');
     });
 
+    // The numbers follow the unit setting, so their labels must too. The histogram bins are 10 mph wide.
+    function updateUnitLabels() {
+      const mph = state.speedUnit === 'mph';
+      document.getElementById('trip-label').textContent = mph ? 'Trip (mi)' : 'Trip (km)';
+      document.getElementById('avg-label').textContent = mph ? 'Avg MPH' : 'Avg KPH';
+      document.getElementById('max-label').textContent = mph ? 'Max MPH' : 'Max KPH';
+      const edge = v => mph ? v : Math.round(v * 1.609344);
+      document.querySelectorAll('.histogram-label').forEach((el, i) => {
+        const { min, max } = state.speedRanges[i];
+        el.textContent = max === Infinity ? `${edge(min)}+` : `${edge(min)}-${edge(max)}`;
+      });
+    }
+
     // Setting buttons
     document.querySelectorAll('.setting-btn[data-unit]').forEach(btn => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.setting-btn[data-unit]').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         state.speedUnit = btn.dataset.unit;
+        updateUnitLabels();
         updateDisplay();
       });
     });

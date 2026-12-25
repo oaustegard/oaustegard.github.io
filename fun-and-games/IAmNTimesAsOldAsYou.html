@@ -97,9 +97,15 @@
     </div>
 
     <script>
+    /* Today as midnight UTC, which is also how the browser reads the date inputs, so no time zone can shift a day */
+    function today() {
+        const now = new Date();
+        return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+    }
+
     /* Main application state */
     const state = {
-        currentDate: new Date(),
+        currentDate: today(),
         params: new URLSearchParams(window.location.search)
     };
 
@@ -128,7 +134,7 @@
 
     /* Load values from URL parameters */
     function loadFromURL() {
-        const today = new Date().toISOString().split('T')[0];
+        const today = state.currentDate.toISOString().split('T')[0];
         elements.older.value = state.params.get('o') || '';
         elements.younger.value = state.params.get('y') || '';
         elements.precision.value = state.params.get('p') || 'y';
@@ -193,9 +199,9 @@
     function normalizeDate(date, precision) {
         const normalized = new Date(date);
         if (precision === 'y') {
-            normalized.setMonth(0, 1);
+            normalized.setUTCMonth(0, 1);
         } else if (precision === 'm') {
-            normalized.setDate(1);
+            normalized.setUTCDate(1);
         }
         return normalized;
     }
@@ -207,7 +213,7 @@
 
         for (let n = 2; n <= maxMultiple; n++) {
             const targetAge = olderAge + (olderAge - (n * youngerAge)) / (n - 1);
-            const targetDate = new Date(olderDate.getTime() + targetAge * 365.25 * 24 * 60 * 60 * 1000);
+            const targetDate = new Date(Math.round(olderDate.getTime() + targetAge * 365.25 * 24 * 60 * 60 * 1000));
             
             if (targetDate > state.currentDate) {
                 futureMultiples.push({ multiple: n, date: targetDate });
@@ -223,7 +229,7 @@
         url.searchParams.set('o', olderDate);
         url.searchParams.set('y', youngerDate);
         url.searchParams.set('p', precision);
-        window.history.pushState({}, '', url);
+        window.history.replaceState({}, '', url);
     }
 
     /* Display results */
@@ -237,18 +243,19 @@
         `;
 
         elements.multiplier.innerHTML = `
-            <p>Current age multiplier: ${multiplier.toFixed(2)}x</p>
+            <p>Current age multiplier: ${Number.isFinite(multiplier) ? multiplier.toFixed(2) + 'x' : 'none yet, the younger person is 0'}</p>
         `;
 
         elements.futureValues.innerHTML = futureMultiples
             .map(({ multiple, date }) => `
-                <p>Will be exactly ${multiple}x on: ${date.toLocaleDateString()}</p>
+                <p>Will be exactly ${multiple}x on: ${date.toLocaleDateString(undefined, { timeZone: 'UTC' })}</p>
             `)
             .join('') || '<p>No future integer multiples possible</p>';
     }
 
     /* Main calculation handler */
     function handleCalculate() {
+        if (!elements.older.value || !elements.younger.value) return; /* the browser points at the empty field */
         if (!validateDates()) return;
 
         const olderDate = new Date(elements.older.value);
@@ -256,7 +263,10 @@
         const precision = elements.precision.value;
 
         const { olderAge, youngerAge, multiplier } = calculateAges(olderDate, youngerDate, precision);
-        const futureMultiples = calculateFutureMultiples(olderAge, youngerAge, olderDate, multiplier);
+        /* At age 0 the ratio is infinite: list the multiples from the one a year, month or day from now */
+        const unit = { y: 1, m: 1 / 12, d: 1 / 365.25 }[precision] || 1;
+        const highest = youngerAge > 0 ? multiplier : (olderAge + unit) / unit;
+        const futureMultiples = calculateFutureMultiples(olderAge, youngerAge, olderDate, highest);
 
         updateURL(elements.older.value, elements.younger.value, precision);
         displayResults(olderAge, youngerAge, multiplier, futureMultiples);

@@ -45,7 +45,7 @@ _OP_SYMBOL = {ast.FloorDiv: "//", ast.Mod: "%"}
 
 # Identifiers a Python name must not take verbatim in WGSL (keywords, reserved words,
 # and the builtins this translator emits). A clashing name becomes "pk_" + name.
-_WGSL_RESERVED = frozenset(["alias", "break", "case", "const", "const_assert", "continue", "continuing", "default", "diagnostic", "discard", "else", "enable", "false", "fn", "for", "if", "let", "loop", "override", "return", "struct", "switch", "true", "var", "while", "array", "atomic", "bool", "f16", "f32", "i32", "u32", "ptr", "sampler", "texture", "vec2", "vec3", "vec4", "mat2x2", "mat3x3", "mat4x4", "abs", "ceil", "clamp", "floor", "min", "max", "select", "sqrt", "main", "Params", "NULL", "Self", "abstract", "active", "alignas", "alignof", "as", "asm", "asm_fragment", "async", "attribute", "auto", "await", "become", "binding_array", "cast", "catch", "class", "co_await", "co_return", "co_yield", "coherent", "column_major", "common", "compile", "compile_fragment", "concept", "const_cast", "consteval", "constexpr", "constinit", "crate", "debugger", "decltype", "delete", "demote", "demote_to_helper", "do", "dynamic_cast", "enum", "explicit", "export", "extends", "extern", "external", "fallthrough", "filter", "final", "finally", "friend", "from", "fxgroup", "get", "goto", "groupshared", "highp", "impl", "implements", "import", "inline", "instanceof", "interface", "layout", "lowp", "macro", "macro_rules", "match", "mediump", "meta", "mod", "module", "move", "mut", "mutable", "namespace", "new", "nil", "noexcept", "noinline", "nointerpolation", "noperspective", "null", "nullptr", "of", "operator", "package", "packoffset", "partition", "pass", "patch", "pixelfragment", "precise", "precision", "premerge", "priv", "protected", "pub", "public", "readonly", "ref", "regardless", "register", "reinterpret_cast", "require", "resource", "restrict", "self", "set", "shared", "sizeof", "smooth", "snorm", "static", "static_assert", "static_cast", "std", "subroutine", "super", "target", "template", "this", "thread_local", "throw", "trait", "try", "type", "typedef", "typeid", "typename", "typeof", "union", "unless", "unorm", "unsafe", "unsized", "use", "using", "varying", "virtual", "volatile", "wgsl", "where", "with", "writeonly", "yield"])
+_WGSL_RESERVED = frozenset(["_", "alias", "break", "case", "const", "const_assert", "continue", "continuing", "default", "diagnostic", "discard", "else", "enable", "false", "fn", "for", "if", "let", "loop", "override", "return", "struct", "switch", "true", "var", "while", "array", "atomic", "bool", "f16", "f32", "i32", "u32", "ptr", "sampler", "texture", "vec2", "vec3", "vec4", "mat2x2", "mat3x3", "mat4x4", "abs", "ceil", "clamp", "floor", "min", "max", "select", "sqrt", "main", "Params", "NULL", "Self", "abstract", "active", "alignas", "alignof", "as", "asm", "asm_fragment", "async", "attribute", "auto", "await", "become", "binding_array", "cast", "catch", "class", "co_await", "co_return", "co_yield", "coherent", "column_major", "common", "compile", "compile_fragment", "concept", "const_cast", "consteval", "constexpr", "constinit", "crate", "debugger", "decltype", "delete", "demote", "demote_to_helper", "do", "dynamic_cast", "enum", "explicit", "export", "extends", "extern", "external", "fallthrough", "filter", "final", "finally", "friend", "from", "fxgroup", "get", "goto", "groupshared", "highp", "impl", "implements", "import", "inline", "instanceof", "interface", "layout", "lowp", "macro", "macro_rules", "match", "mediump", "meta", "mod", "module", "move", "mut", "mutable", "namespace", "new", "nil", "noexcept", "noinline", "nointerpolation", "noperspective", "null", "nullptr", "of", "operator", "package", "packoffset", "partition", "pass", "patch", "pixelfragment", "precise", "precision", "premerge", "priv", "protected", "pub", "public", "readonly", "ref", "regardless", "register", "reinterpret_cast", "require", "resource", "restrict", "self", "set", "shared", "sizeof", "smooth", "snorm", "static", "static_assert", "static_cast", "std", "subroutine", "super", "target", "template", "this", "thread_local", "throw", "trait", "try", "type", "typedef", "typeid", "typename", "typeof", "union", "unless", "unorm", "unsafe", "unsized", "use", "using", "varying", "virtual", "volatile", "wgsl", "where", "with", "writeonly", "yield"])
 
 _HELPERS = {
     "pk_mod": [
@@ -60,6 +60,14 @@ _HELPERS = {
         "  let q = a / b;",
         "  if ((a % b != 0) && ((a < 0) != (b < 0))) { return q - 1; }",
         "  return q;",
+        "}",
+    ],
+    # WGSL leaves pow() undefined for a negative base; Python's takes one with a whole exponent
+    "pk_pow": [
+        "fn pk_pow(a: f32, b: f32) -> f32 {",
+        "  let r = pow(abs(a), b);",
+        "  if (a < 0.0 && fract(b * 0.5) != 0.0) { return -r; }",
+        "  return r;",
         "}",
     ],
 }
@@ -356,7 +364,7 @@ class _Translator:
         ub = len(buffers)
         g = self.wname(self.gid)
         out = [f"// generated by pykernel from {self.kname}(); do not edit", ""]
-        for h in ("pk_mod", "pk_floordiv"):
+        for h in ("pk_mod", "pk_floordiv", "pk_pow"):
             if h in self.helpers:
                 out.extend(_HELPERS[h])
                 out.append("")
@@ -767,7 +775,9 @@ class _Translator:
             return f"{name}({a}, {b})", t
         if name in _FLOAT_FNS:
             cs = [self.coerce(a, c, t, F32) for a, (c, t) in zip(node.args, args)]
-            return f"{name}({', '.join(cs)})", F32
+            if name == "pow":
+                self.helpers.add("pk_pow")
+            return f"{'pk_pow' if name == 'pow' else name}({', '.join(cs)})", F32
         c, t = args[0]
         if name == "abs":
             if t == BOOL:

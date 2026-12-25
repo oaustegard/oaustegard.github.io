@@ -33,10 +33,22 @@
       display: block;
       background: #000;
       cursor: grab;
+      touch-action: none;
     }
     
     canvas:active {
       cursor: grabbing;
+    }
+    
+    #no-webgl {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      color: #ccc;
+      font: 16px/1.5 system-ui, sans-serif;
+      text-align: center;
     }
   </style>
 <meta property="og:image" content="https://austegard.com/images/og/fun-and-games-shader.jpg">
@@ -67,7 +79,8 @@
       #define PI 3.14159265359
       
       float tanh(float x) {
-        float e = exp(2.0 * x);
+        // 0.15/abs(tan) grows without limit at the middle of a band: past 20 tanh is 1, and exp would overflow
+        float e = exp(2.0 * min(x, 20.0));
         return (e - 1.0) / (e + 1.0);
       }
       
@@ -121,6 +134,7 @@
     function App() {
       const canvasRef = useRef(null);
       const [zoom, setZoom] = useState(1.5);
+      const [noWebGL, setNoWebGL] = useState(false);
       const glRef = useRef(null);
       const programRef = useRef(null);
       const rafRef = useRef(null);
@@ -130,7 +144,7 @@
       useEffect(() => {
         const canvas = canvasRef.current;
         const gl = canvas.getContext('webgl', { alpha: false });
-        if (!gl) return;
+        if (!gl) { setNoWebGL(true); return; }
         
         glRef.current = gl;
         
@@ -181,9 +195,24 @@
         };
         canvas.addEventListener('wheel', handleWheel, { passive: false });
         
+        // Pinch zooms on a touch screen
+        let spread = 0;
+        const handleTouch = (e) => {
+          if (e.touches.length !== 2) { spread = 0; return; }
+          e.preventDefault();
+          const [a, b] = e.touches;
+          const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+          const ratio = spread ? d / spread : 1;
+          spread = d;
+          setZoom(prev => Math.max(0.5, Math.min(5.0, prev * ratio)));
+        };
+        const touchEvents = ['touchstart', 'touchmove', 'touchend', 'touchcancel'];
+        touchEvents.forEach(type => canvas.addEventListener(type, handleTouch, { passive: false }));
+        
         return () => {
           window.removeEventListener('resize', resize);
           canvas.removeEventListener('wheel', handleWheel);
+          touchEvents.forEach(type => canvas.removeEventListener(type, handleTouch));
         };
       }, []);
       
@@ -220,6 +249,7 @@
         };
       }, [zoom]);
       
+      if (noWebGL) return html`<p id="no-webgl">This animation needs WebGL, which this browser does not offer.</p>`;
       return html`<canvas ref=${canvasRef}></canvas>`;
     }
     

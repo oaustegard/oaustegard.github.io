@@ -17,7 +17,7 @@ This is a simple, visually-engaging web toy that renders a complex, ever-changin
 
 ## Usage
 
-- **Scroll** your mouse wheel up and down to zoom in and out of the animation.
+- **Scroll** your mouse wheel up and down to zoom in and out of the animation. On a touch screen, **pinch**.
 
 ## Technical Details
 

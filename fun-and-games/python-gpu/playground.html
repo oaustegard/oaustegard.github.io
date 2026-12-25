@@ -104,6 +104,7 @@ const canvas = $("view"), src = $("src"), hl = $("hl"), gutter = $("gutter"), er
 const check = $("check"), wtabs = $("wtabs"), wgslOut = $("wgsl-out");
 const EXAMPLES = ["plasma", "mandelbrot", "life", "trails", "waves", "julia"];
 const DRAFT_KEY = "python-gpu-playground:draft";
+const RUNNING_KEY = "python-gpu-playground:running";   // the source whose first run the GPU has not finished
 const MAX_PX = +new URLSearchParams(location.search).get("px") || 2.5e6;   // ?px= caps canvas pixels
 // Every ramp ends on two different colours, so the default linear 0..1 display
 // keeps 0 and 1 apart. Cyclic display wraps from the last stop back to the first.
@@ -128,6 +129,7 @@ let sliderValues = new Map();
 const ptr = { x: -1, y: -1, down: 0 };
 const pointers = new Set();
 let compileSeq = 0, lastTried = null, errLine = null;
+let firstRuns = 0, lost = false;
 let autoTimer = 0, draftTimer = 0, relayoutTimer = 0, gutterLines = 0, wgslTab = null;
 
 // ---- directives: # slider, # steps, # display -------------------------------------
@@ -266,6 +268,7 @@ async function build(source) {
     byName,
     init: byName.get("init")?.kernel ?? null,
     frameKs: plan.frameNames.map((n) => byName.get(n).kernel),
+    source,
     okText: "✓ compiled: " + modules.map((m) => `${m.name}()`).join(", "),
     time: 0, frame: 0, halted: false, pendingCheck: false,
   };
@@ -283,6 +286,17 @@ function valuesOf(p) {
   return { w: W, h: H, t: p.time, frame: p.frame, mx: ptr.x, my: ptr.y, mdown: ptr.down, ...Object.fromEntries(sliderValues) };
 }
 
+// A loop that never ends takes the GPU down, and the saved draft would start it again on every visit.
+// So the source is noted while its first run is on the GPU, and boot() does not start a noted source.
+function submitFirst(p, commands) {
+  try { localStorage.setItem(RUNNING_KEY, p.source); } catch { /* blocked storage: no draft to start either */ }
+  gpu.device.queue.submit([commands]);
+  const run = ++firstRuns;
+  gpu.device.queue.onSubmittedWorkDone().then(() => setTimeout(() => {   // a lost GPU also reports its work as done
+    if (!lost && run === firstRuns) try { localStorage.removeItem(RUNNING_KEY); } catch { /* as above */ }
+  }, 500), () => {});
+}
+
 // Resets: fresh zeroed buffers, then init once.
 function startProgram(p) {
   const device = gpu.device;
@@ -298,7 +312,7 @@ function startProgram(p) {
     try {
       const enc = device.createCommandEncoder();
       p.init.set(valuesOf(p)).dispatch(enc, bufs, N);
-      device.queue.submit([enc.finish()]);
+      submitFirst(p, enc.finish());
     } catch (e) {
       p.halted = true;
       showRuntime(e);
@@ -344,7 +358,8 @@ function tick(now) {
     field.style({ stops: RAMPS[$("palette").value], ...p.ramp, phase: 0, inside: null });
     field.draw(enc, bufs[p.show], W, H);
   }
-  device.queue.submit([enc.finish()]);
+  if (p?.pendingCheck) submitFirst(p, enc.finish());
+  else device.queue.submit([enc.finish()]);
   if (p) {
     field.present();
     if (p.pendingCheck) {
@@ -480,7 +495,6 @@ function setSource(text) {
   src.value = text;
   setError(null);
   refreshEditor();
-  saveDraft();
 }
 
 function saveDraft() {
@@ -488,6 +502,14 @@ function saveDraft() {
   draftTimer = setTimeout(() => {
     try { localStorage.setItem(DRAFT_KEY, src.value); } catch { /* blocked storage: the draft is only a convenience */ }
   }, 300);
+}
+
+// Once the program differs from the link or example it came from, a reload must bring back the draft.
+function ownAddress() {
+  const q = new URLSearchParams(location.search);
+  if (!location.hash && !q.has("example")) return;
+  q.delete("example");
+  history.replaceState(null, "", location.pathname + (String(q) && `?${q}`));
 }
 
 // Inserts through execCommand so the browser's undo stack keeps the edit.
@@ -545,6 +567,7 @@ src.addEventListener("keydown", (e) => {
 src.addEventListener("input", () => {
   refreshEditor();
   saveDraft();
+  ownAddress();
   scheduleAuto();
 });
 src.addEventListener("scroll", sync);
@@ -587,7 +610,8 @@ async function fetchExample(name) {
 async function loadExample(name) {
   try {
     setSource(await fetchExample(name));
-    history.replaceState(null, "", location.pathname + location.search);   // a loaded example replaces #code=
+    saveDraft();
+    ownAddress();   // a loaded example replaces #code=
     compileNow();
   } catch (e) {
     setCheck(`✗ could not load ${name}.py: ${e.message}`, "bad");
@@ -663,7 +687,7 @@ async function boot() {
   if (text === null) {
     try { text = await fetchExample("plasma"); } catch { text = ""; }
   }
-  setSource(text);
+  setSource(text);   // not saved as the draft: opening a link must not replace the visitor's own program
   if (note) $("share-msg").textContent = note;
 
   try {
@@ -673,9 +697,18 @@ async function boot() {
     showFatal(e.message);
     return;
   }
+  gpu.device.lost.then(() => { lost = true; });
   requestAnimationFrame(tick);
+  let unfinished = null;
+  try { unfinished = localStorage.getItem(RUNNING_KEY); } catch { /* blocked storage */ }
+  if (unfinished !== null && unfinished === text) {
+    $("auto").checked = false;
+    setCheck("✗ not started: last time this program never finished. Look for a loop that does not end, then press Run.", "bad");
+    return;
+  }
   await compileNow();
 }
+window.addEventListener("hashchange", () => location.reload());   // another link pasted into this tab
 boot();
 </script>
 </body>
