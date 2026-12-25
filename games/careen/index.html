@@ -314,7 +314,11 @@ function onOrient(e) {
   motion.gx = gx; motion.gd = gd;
   if (!motion.ok) { motion.ok = true; motion.sgx = gx; motion.sgd = gd; }
   motion.sgx += (gx - motion.sgx) * 0.25; motion.sgd += (gd - motion.sgd) * 0.25;
-  if (motion.pendingLevel) { motion.pendingLevel = false; levelHere(true); }
+  if (motion.pendingLevel) {
+    motion.pendingLevel = false; levelHere(true);
+    // The first reading comes after Start, which had to assume there was no tilt.
+    if (mode === 'play' && settings.tilt) { updateDial(); showTip('Tilt to slide the tiles'); }
+  }
 }
 async function enableMotion() {
   if (motion.listening) return;
@@ -351,7 +355,7 @@ function tiltDirection() {
 /* ---------- game state ---------- */
 let L = LEVELS[settings.level];
 let board = null, g = 'down', mode = 'menu', phase = 'idle';
-let chain = 0, score = 0, cleared = 0, level = 1, best = 0;
+let chain = 0, score = 0, cleared = 0, level = 1, best = store.get(bestKey(), 0);
 let pourT = 0, pourEvery = 0, nextColors = [], overflowT = -1;
 let idleT = 0, hint = null, selected = null, warned = false;
 let popT = 0, pendingSettle = false;
@@ -390,7 +394,7 @@ function setGravity(d) {
   g = d;
   selected = null;
   touchAction();
-  if (phase === 'popping') { pendingSettle = true; return; }
+  if (phase === 'popping') { pendingSettle = true; updateDial(); return; }
   const moved = board.settle(g);
   if (moved) {
     phase = 'moving'; sfx.slide(moved);
@@ -440,7 +444,8 @@ function doPour() {
 function endGame() {
   mode = 'over';
   const isBest = score > best;
-  if (isBest) { best = score; store.set(bestKey(), best); }
+  if (isBest) best = score;
+  store.set(bestKey(), best);
   sfx.over();
   $('overTitle').textContent = isBest && score > 0 ? 'New best' : 'The board filled';
   $('overText').innerHTML = `<b>${score.toLocaleString()}</b> points, level ${level}, ${cleared} tiles cleared.` +
@@ -733,7 +738,13 @@ async function start() {
   mode = 'play';
   syncOptions();
 }
-function pauseGame() { if (mode !== 'play') return; mode = 'paused'; syncOptions(); $('pause').hidden = false; }
+function pauseGame() {
+  if (mode !== 'play') return;
+  mode = 'paused';
+  // Restart, Menu and closing the page all come through here, and the score strip already shows this score as the best.
+  if (score > best) store.set(bestKey(), score);
+  syncOptions(); $('pause').hidden = false;
+}
 function resumeGame() { if (mode !== 'paused') return; $('pause').hidden = true; mode = 'play'; last = performance.now(); }
 $('startBtn').addEventListener('click', start);
 $('againBtn').addEventListener('click', start);

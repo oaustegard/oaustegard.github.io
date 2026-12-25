@@ -97,6 +97,7 @@
     height: calc(100vh - 140px);
     background: repeating-radial-gradient(circle at 50% 70%, transparent 0 8px, #09203b 8px 9px);
     image-rendering: pixelated;
+    touch-action: none;
   }
   footer {
     padding: 10px 16px;
@@ -170,7 +171,7 @@
         <div class="title">Blaster: Neon Run</div>
         <div class="subtitle">Move with A / D or ◀ ▶, Fire with Space. Survive waves, score points!</div>
         <div class="keys">
-          <div class="key">A / ◀</div><div class="key">D / ▶</div><div class="key">Space</div><div class="key">P: Pause</div>
+          <div class="key">A / ◀</div><div class="key">D / ▶</div><div class="key">Space</div><div class="key">P: Pause</div><div class="key">Touch: hold and drag to move and fire</div>
         </div>
         <button id="start" class="btn start-btn">Start Game</button>
       </div>
@@ -210,6 +211,12 @@ window.addEventListener('keydown', e => {
   audioCtxUnlock();
 });
 window.addEventListener('keyup', e => keys.delete(e.code || e.key));
+/* Touch: the ship heads for the finger and fires while it is down */
+let touchX = null;
+const onTouch = e => { if (e.pointerType !== 'mouse') touchX = e.offsetX / canvas.clientWidth; };
+canvas.addEventListener('pointerdown', onTouch);
+canvas.addEventListener('pointermove', e => { if (touchX !== null) onTouch(e); });
+for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, () => { touchX = null; });
 
 /* Game State */
 const state = {
@@ -549,8 +556,9 @@ function update(dt) {
   const fire = keys.has('Space');
   if (left) player.x -= player.speed * dt;
   if (right) player.x += player.speed * dt;
+  if (touchX !== null) player.x += Math.max(-player.speed * dt, Math.min(player.speed * dt, touchX - player.x));
   player.x = Math.max(0.05, Math.min(0.95, player.x));
-  if (fire) shoot();
+  if (fire || touchX !== null) shoot();
 
   // Spawn enemies
   state.enemySpawn -= dt;

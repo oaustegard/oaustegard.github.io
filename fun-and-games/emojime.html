@@ -30,6 +30,7 @@
             padding: 1rem;
             width: 100%;
             max-width: 100vw;
+            box-sizing: border-box;
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -365,12 +366,12 @@ const rgbToXyz = (r, g, b) => {
                     return matches[0][0];
                 }
 
-                /* More granular fallback selection */
-                if (l < 15) return index.fallbacks.veryDark;
+                /* More granular fallback selection; the nearest emoji where none is set */
+                if (l < 15) return bestMatch[0];
                 if (l < 30) return index.fallbacks.dark;
-                if (l < 45) return index.fallbacks.mediumDark;
+                if (l < 45) return bestMatch[0];
                 if (l < 60) return index.fallbacks.medium;
-                if (l < 75) return index.fallbacks.mediumLight;
+                if (l < 75) return bestMatch[0];
                 if (l < 90) return index.fallbacks.light;
                 return index.fallbacks.veryLight;
             } catch (error) {
@@ -382,6 +383,11 @@ const rgbToXyz = (r, g, b) => {
 
         /****** End Find Similar Emoji *******/
         /*************************************/
+
+        /* Emojis differ in width between systems: this letter spacing gives each one a square cell */
+        const measureCtx = document.createElement('canvas').getContext('2d');
+        measureCtx.font = '40px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Android Emoji"';
+        const cellSpacing = `${(1 - measureCtx.measureText('😀').width / 40).toFixed(4)}em`;
 
         function WebcamEmoji() {
             const videoRef = useRef(null);
@@ -536,6 +542,8 @@ const rgbToXyz = (r, g, b) => {
                     }).join('\n');
 
                     if (outputRef.current) {
+                        /* The whole grid fits its square box, on a phone too */
+                        outputRef.current.style.fontSize = (outputRef.current.clientWidth / outputSize) + 'px';
                         outputRef.current.textContent = output;
                     }
                 } catch (error) {
@@ -603,7 +611,8 @@ const rgbToXyz = (r, g, b) => {
                         }),
                         h('pre', {
                             ref: outputRef,
-                            className: 'emoji-output border rounded p-2 text-center overflow-hidden whitespace-pre'
+                            className: 'emoji-output border rounded p-2 text-center overflow-hidden whitespace-pre',
+                            style: { letterSpacing: cellSpacing }
                         })
                     ])
                 ])

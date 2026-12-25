@@ -520,6 +520,7 @@
       const [processing, setProcessing] = useState(false);
       const [zoomLevel, setZoomLevel] = useState(1);
       const [bgColor, setBgColor] = useState('#ffffff');
+      const [imageError, setImageError] = useState('');
 
 
       useEffect(() => {
@@ -549,6 +550,13 @@
         return () => window.removeEventListener('resize', handleResize);
       }, []);
 
+      /* The page shows the picture on white, so transparent parts count as white. Without this they are read as black */
+      const drawOnWhite = (ctx, img, w, h) => {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+      };
+
       const calculateResolution = (w, h) => {
         const minDimension = 32;
         const aspectRatio = w / h;
@@ -560,20 +568,21 @@
       const updateResolution = (newW, newH, isWidth) => {
         if (!originalImage || !canvasRef.current) return;
         const aspect = originalImage.width / originalImage.height;
+        const atLeastOne = (n) => Math.max(1, Math.round(n) || 1); // an emptied box counts as 0
         let updatedW, updatedH;
         if (isWidth) {
-          updatedW = newW;
-          updatedH = Math.round(newW / aspect);
+          updatedW = atLeastOne(newW);
+          updatedH = atLeastOne(updatedW / aspect);
         } else {
-          updatedH = newH;
-          updatedW = Math.round(newH * aspect);
+          updatedH = atLeastOne(newH);
+          updatedW = atLeastOne(updatedH * aspect);
         }
         setResolution({ width: updatedW, height: updatedH });
         const canvas = canvasRef.current;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         canvas.width = updatedW;
         canvas.height = updatedH;
-        ctx.drawImage(originalImage, 0, 0, updatedW, updatedH);
+        drawOnWhite(ctx, originalImage, updatedW, updatedH);
         setImageData(ctx.getImageData(0, 0, updatedW, updatedH));
         setCollage([]);
       };
@@ -581,6 +590,8 @@
       const handleImageUpload = (e) => {
         const file = e.target.files[0];
         if (!file) return;
+        setImageError('');
+        const unreadable = () => setImageError(`This browser cannot open “${file.name}” as a picture. Try a JPEG, PNG or WebP file.`);
         const reader = new FileReader();
         reader.onload = (evt) => {
           const img = new Image();
@@ -593,17 +604,17 @@
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
             canvas.width = newRes.width;
             canvas.height = newRes.height;
-            ctx.drawImage(img, 0, 0, newRes.width, newRes.height);
+            drawOnWhite(ctx, img, newRes.width, newRes.height);
             const imgData = ctx.getImageData(0, 0, newRes.width, newRes.height);
             setImageData(imgData);
             const suggested = suggestBackgroundColor(imgData);
             setBgColor(suggested);
             setCollage([]);
               };
-          img.onerror = (err) => console.error('Image load error:', err);
+          img.onerror = unreadable;
           img.src = evt.target.result;
         };
-        reader.onerror = (err) => console.error('File read error:', err);
+        reader.onerror = unreadable;
         reader.readAsDataURL(file);
       };
 
@@ -843,7 +854,8 @@
                   accept: 'image/*',
                   onChange: handleImageUpload,
                   className: 'block w-full text-sm text-gray-500'
-                })
+                }),
+                imageError && h('p', { className: 'text-sm text-red-600', role: 'alert' }, imageError)
               ]),
               originalImage && h('div', { className: 'space-y-2 mb-4' }, [
                 h('label', { className: 'block text-sm font-medium' }, 'Resolution:'),

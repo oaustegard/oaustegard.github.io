@@ -662,7 +662,9 @@ const BRIEF = {
 
 /* ===== SMALL TOOLS ===== */
 const $ = s => document.querySelector(s);
-const now = () => performance.now();
+// Game time stands still while the page is out of sight, so switching apps can't hold a stare or miss a call.
+let hidAt = 0, hidFor = 0;
+const now = () => (hidAt || performance.now()) - hidFor;
 const pick = a => a[(Math.random() * a.length) | 0];
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const QS = new URLSearchParams(location.search);
@@ -964,7 +966,7 @@ function timecode(t) {
 }
 let lastDraw = 0;
 function render(t) {
-  requestAnimationFrame(render);
+  requestAnimationFrame(render); t = now();
   const dt = Math.min(0.1, (t - lastDraw) / 1000);
   if (dt < 0.012) return;
   lastDraw = t;
@@ -1265,7 +1267,12 @@ function brief(mode) {
 }
 let wake = null;
 async function keepAwake() { try { wake = await navigator.wakeLock?.request('screen'); } catch { /* optional */ } }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && trk.on) keepAwake(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hidAt = hidAt || performance.now();
+  else if (hidAt) { hidFor += performance.now() - hidAt; hidAt = 0; trk.lastT = 0; }
+  if (snd.ac) (document.hidden ? snd.ac.suspend() : snd.ac.resume()).catch(() => {});
+  if (!document.hidden && trk.on) keepAwake();
+});
 
 for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => { audio(); brief(b.dataset.mode); };
 $('#b-back').onclick = title;

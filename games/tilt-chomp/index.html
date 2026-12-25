@@ -342,7 +342,7 @@ window.addEventListener('keydown', e => {
   if (e.code in KEYS) { want = KEYS[e.code]; e.preventDefault(); }
   else if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
   else if (e.code === 'KeyM') toggleSound();
-  else if ((e.code === 'Enter' || e.code === 'Space') && game.phase === 'menu') { e.preventDefault(); startGame(); }
+  else if ((e.code === 'Enter' || e.code === 'Space') && game.phase === 'menu' && e.target.tagName !== 'BUTTON') { e.preventDefault(); startGame(); }
 });
 const stage = document.getElementById('stage');
 let touch0 = null;
@@ -371,6 +371,7 @@ function spec(L) {
 }
 const CORNERS = [[25, -3], [2, -3], [27, 31], [0, 31]];
 let hi = 0; try { hi = +localStorage.getItem('tiltchomp.hi') || 0; } catch {}
+function saveHi() { try { if (hi > (+localStorage.getItem('tiltchomp.hi') || 0)) localStorage.setItem('tiltchomp.hi', hi); } catch {} } // another tab may have saved a higher one
 const pellets = new Uint32Array(W * H);
 let pelletsDirty = true;
 const game = {
@@ -622,15 +623,16 @@ function setPhase(p) {
   if (p === 'ready') { showMsg('READY!', '#ffd21f'); if (game.firstReady) Sound.jingle(); }
   else if (p === 'gameover') {
     showMsg('GAME OVER', '#ff3b5c');
-    try { localStorage.setItem('tiltchomp.hi', hi); } catch {}
+    saveHi();
     buildShare();
   }
   else if (p === 'menu') { showMsg(''); menuEl.hidden = false; $('start').textContent = 'Play again'; $('start').focus(); }
   else showMsg('');
 }
+function keepAwake() { try { navigator.wakeLock?.request('screen').catch(() => {}); } catch {} }
 function startGame() {
   Sound.init(); enableTilt(); tilt.base = null;
-  try { navigator.wakeLock?.request('screen').catch(() => {}); } catch {}
+  keepAwake();
   menuEl.hidden = true;
   Object.assign(game, { level: 1, score: 0, lives: 2, bonusGiven: false, firstReady: true, paused: false, eatenTotal: 0 });
   $('shareBtn').hidden = true;
@@ -653,7 +655,11 @@ function toggleSound() { Sound.setMuted(!Sound.muted); $('btn-sound').innerHTML 
 $('btn-sound').innerHTML = SND_ON;
 $('btn-sound').addEventListener('click', toggleSound);
 $('btn-pause').addEventListener('click', togglePause);
-document.addEventListener('visibilitychange', () => { if (document.hidden && !game.paused && game.phase !== 'menu') togglePause(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { saveHi(); if (!game.paused && game.phase !== 'menu') togglePause(); }
+  else if (game.phase !== 'menu') keepAwake(); // hiding the page released the lock
+});
+window.addEventListener('pagehide', saveHi);
 
 // ---------- Layout ----------
 const canvas = $('gl');

@@ -802,11 +802,13 @@ function onOrient(e) {
   if (!t.on) { t.on = true; t.base = t.raw.slice(); $('#tiltFlag').hidden = false; $('#calBtn').hidden = false; }
 }
 function calibrate() { const t = Input.tilt; if (t.raw) t.base = t.raw.slice(); }
+addEventListener('orientationchange', calibrate);
 function tiltVector() {
   const t = Input.tilt; if (!t.on || !t.raw) return [0, 0];
   const gx = t.raw[0] - t.base[0], gy = t.raw[1] - t.base[1];
   const ang = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) * Math.PI / 180;
-  const sx = gx * Math.cos(ang) + gy * Math.sin(ang), sy = -gx * Math.sin(ang) + gy * Math.cos(ang);
+  // At 90 the phone is turned counter-clockwise, so the screen's right edge is the phone's bottom edge.
+  const sx = gx * Math.cos(ang) - gy * Math.sin(ang), sy = gx * Math.sin(ang) + gy * Math.cos(ang);
   const SENS = 0.27; // about 16 degrees of tilt is full throttle
   const dz = (v) => Math.abs(v) < 0.025 ? 0 : v;
   return [clamp(dz(sx) / SENS, -1, 1), clamp(dz(sy) / SENS, -1, 1)]; // screen-up positive
@@ -950,11 +952,12 @@ function onStart() {
   try { if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') DeviceOrientationEvent.requestPermission().catch(() => {}); } catch (e) { /* not needed */ }
   Chip.init();
   if (!GFX.ok) return;
-  try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch (e) { /* optional */ }
+  keepAwake();
   $('#title').hidden = true; $('#hud').hidden = false;
   Game.score = 0; Game.paused = false;
   beginRace(0, 0);
 }
+function keepAwake() { try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch (e) { /* optional */ } }
 function togglePause() {
   if (!['play', 'ready', 'dead'].includes(Game.state)) return;
   Game.paused = !Game.paused;
@@ -967,7 +970,11 @@ $('#musBtn').addEventListener('click', toggleMusic);
 $('#pauseBtn').addEventListener('click', togglePause);
 $('#calBtn').addEventListener('click', calibrate);
 $('#bBtn').addEventListener('click', () => { if (Game.paused) togglePause(); else onStart(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden && !Game.paused && ['play', 'ready', 'dead'].includes(Game.state)) togglePause(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && !Game.paused && ['play', 'ready', 'dead'].includes(Game.state)) togglePause();
+  if (Chip.ctx) (document.hidden ? Chip.ctx.suspend() : Chip.ctx.resume()).catch(() => {}); // no music from a page out of sight
+  if (!document.hidden && Game.state !== 'title') keepAwake(); // hiding the page released the lock
+});
 
 function die(kind) {
   const P = Game.player; if (Game.state !== 'play') return;

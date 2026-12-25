@@ -25,7 +25,7 @@ The game supports several control methods:
 -   **Thrust**: `W` or `Up Arrow`
 -   **Rotate Left**: `A` or `Left Arrow`
 -   **Rotate Right**: `D` or `Right Arrow`
--   **Fire**: `Space`
+-   **Fire**: `Space` (it also starts a game, and resumes a paused one)
 
 ### Touch (Mobile)
 -   **Thrust**: Tap the top third of the screen.

@@ -25,6 +25,7 @@ This game was created as an AI-assisted project, starting as a fork of the Aster
 -   **Move Right**: `D` or `Right Arrow`
 -   **Fire**: `Space`
 -   **Pause**: `P`
+-   **Touch**: hold a finger on the field and drag; the ship follows it and fires while it is down
 
 ## Technical Details
 

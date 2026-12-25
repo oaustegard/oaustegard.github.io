@@ -1347,7 +1347,11 @@ for (const id of ['sndChip', 'sndChip2']) $(id).addEventListener('click', () => 
 for (const id of ['hapChip', 'hapChip2']) $(id).addEventListener('click', () => { settings.haptics = !settings.haptics; saveSettings(); syncSettingsUI(); buzz(15); });
 $('sweep').addEventListener('input', e => { settings.sweep = +e.target.value; saveSettings(); syncSettingsUI(); });
 document.querySelectorAll('[data-flick]').forEach(b => b.addEventListener('click', () => { settings.flick = +b.dataset.flick; saveSettings(); syncSettingsUI(); }));
-document.addEventListener('visibilitychange', () => { if (document.hidden && playing()) togglePause(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && playing()) togglePause();
+  // The backing music runs on its own timer, so without this it plays on in a hidden tab.
+  if (Snd.ctx) (document.hidden ? Snd.ctx.suspend() : Snd.ctx.resume()).catch(() => {});
+});
 addEventListener('resize', resize);
 if (screen.orientation) screen.orientation.addEventListener('change', resize);
 

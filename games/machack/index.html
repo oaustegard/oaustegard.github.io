@@ -99,6 +99,11 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 30px; border-radius: 
   #paper { height: auto; font-size: 13px; }
   #quote { font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
+/* a phone on its side: the tube fits the height of the screen, the board left and the tree right */
+@media (orientation: landscape) and (max-height: 559px) {
+  #bezel { aspect-ratio: auto; height: calc(100vh - 46px); height: calc(100dvh - 46px); padding: 1.6%; border-radius: 5% / 8%; }
+  #tube { border-radius: 6% / 9%; }
+}
 @media (max-width: 520px) { #plate span:first-child { display: none; } #plate b { font-size: 13px; } input[type=range] { width: 120px; } }
 @media (prefers-reduced-motion: reduce) { #paper::after { animation: none; } }
 </style>
@@ -223,7 +228,9 @@ function make(m) {
     else if (m.fl === 3) { const r = board[t - 2]; board[t - 2] = 0; board[t + 1] = r; keyLo ^= ZL[r][t - 2] ^ ZL[r][t + 1]; keyHi ^= ZH[r][t - 2] ^ ZH[r][t + 1]; }
   }
   castle &= CM[f] & CM[t];
-  ep = m.fl === 4 ? (f + t) >> 1 : -1;
+  // the square counts only if a pawn can take there; otherwise the position is the same as without it (for repetitions)
+  const foe = side ? 1 : 9;
+  ep = m.fl === 4 && (board[t - 1] === foe || board[t + 1] === foe) ? (f + t) >> 1 : -1;
   if (ep >= 0) { keyLo ^= ZEL[ep]; keyHi ^= ZEH[ep]; }
   keyLo ^= ZCL[castle] ^ ZSL; keyHi ^= ZCH[castle] ^ ZSH;
   side ^= 1;
@@ -876,7 +883,7 @@ const E = ENGINE();
 const KEY = 'machack-v1';
 const S = { hc: 0, depth: 4, tourn: 0, full: false, rate: 32, sound: true, desc: true, p7: true, book: false };
 const G = { moves: [], over: null, legal: [], check: false };   // moves: engine move objects, in order
-let sel = -1, lastMv = null, thinking = false, snap = null, lastRes = null, searchMs = 0, dirty = true, drv = null, worker = null, pendingPromo = null, askedBack = false;
+let sel = -1, lastMv = null, thinking = false, snap = null, lastRes = null, searchMs = 0, dirty = true, drv = null, bookTimer = 0, worker = null, pendingPromo = null, askedBack = false;
 const widthsOf = () => S.tourn ? [15, 15, 9, 9, 7] : [6];
 const epsOf = () => 1.5 * Math.pow(10, S.rate / 100 * 3.2);
 
@@ -967,13 +974,13 @@ function next() { lamps(); dirty = true; if (!G.over && E.side !== S.hc) startTh
 
 function startThink() {
   const played = G.moves.map(E.uci);
-  if (S.book) { const b = E.bookMove(played), m = b && G.legal.find(x => E.uci(x) === b); if (m) { thinking = true; lamps(); setTimeout(() => { thinking = false; snap = null; lastRes = null; play(m, 'BOOK'); }, 500); return; } }
+  if (S.book) { const b = E.bookMove(played), m = b && G.legal.find(x => E.uci(x) === b); if (m) { thinking = true; lamps(); bookTimer = setTimeout(() => { thinking = false; snap = null; lastRes = null; play(m, 'BOOK'); }, 500); return; } }
   thinking = true; snap = null; searchMs = 0; lamps(); dirty = true;
   const msg = { t: 'go', fen: E.START, moves: played, depth: S.depth, widths: widthsOf(), desc: S.desc, eps: epsOf(), full: S.full };
   if (!drv) drv = makeDriver();
   drv.send(msg);
 }
-function stopThink() { if (drv) { drv.kill(); drv = null; } thinking = false; lamps(); }
+function stopThink() { clearTimeout(bookTimer); if (drv) { drv.kill(); drv = null; } thinking = false; lamps(); }
 function makeDriver() {
   try {
     const url = URL.createObjectURL(new Blob([ENGINE.toString(), ';', DRIVER.toString(), ';const d=DRIVER(ENGINE(),m=>postMessage(m));onmessage=e=>d[e.data.t](e.data);'], { type: 'text/javascript' }));
@@ -1288,12 +1295,17 @@ function frame(now) {
   present(now, up);
 }
 function bindCanvas(c) {
-  c.addEventListener('pointerdown', e => {
+  // A mouse acts on the press, a finger on the finished tap: a scroll that starts on the board must not move a piece, the tap that
+  // opens the promotion choice must not also close it, and iOS starts sound only at the end of a tap.
+  let mouse = false;
+  c.addEventListener('pointerdown', e => { mouse = e.pointerType === 'mouse'; if (mouse) pick(e); });
+  c.addEventListener('click', e => { if (!mouse) pick(e); });
+  function pick(e) {
     const r = c.getBoundingClientRect(), [u, v] = bend((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height), x = u * SW, y = v * SH;
     const col = Math.floor((x - L.bx) / L.q), row = Math.floor((y - L.by) / L.q);
     if (col < 0 || col > 7 || row < 0 || row > 7) { audio(); if (sel >= 0) { sel = -1; dirty = true; } return; }
     tapSquare((S.hc ? row : 7 - row) * 16 + (S.hc ? 7 - col : col));
-  });
+  }
 }
 // where a square's centre lands on the page (for tests and keyboard-free automation)
 function squareClient(sq) { const [x, y] = sqXY(sq), [u, v] = unbend((x + L.q / 2) / SW, (y + L.q / 2) / SH), r = $('crt').getBoundingClientRect(); return { x: r.left + u * r.width, y: r.top + v * r.height }; }

@@ -30,7 +30,8 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((cacheNames) => {
       return Promise.all(
         cacheNames.map((cacheName) => {
-          if (cacheName !== CACHE_NAME) {
+          // The cache list is shared by every page on the site: only drop this game's old versions
+          if (cacheName.startsWith('ball-maze-') && cacheName !== CACHE_NAME) {
             return caches.delete(cacheName);
           }
         })

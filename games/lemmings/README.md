@@ -23,7 +23,7 @@ pixels kills, a builder lays twelve bricks, bashers and miners stop at steel.
 | N twice | nuke: every lemming becomes a bomber |
 | arrows / W A S D, wheel, drag, screen edges | scroll; click or drag the map under the level to jump |
 | H, ? | the skills sheet |
-| esc | the level menu |
+| esc | closes the skills sheet if it is open, otherwise the level menu |
 
 ## Levels
 

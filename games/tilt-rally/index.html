@@ -332,6 +332,7 @@ function onEvent(type, d) {
 const keys = new Set();
 addEventListener("keydown", (e) => { keys.add(e.key.toLowerCase()); if (e.key === " ") recenter(); });
 addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+addEventListener("blur", () => keys.clear());                 // the key-up goes to the other window, and the car would drive on
 let lastTap = 0;
 canvas.addEventListener("pointerdown", () => { const t = performance.now(); if (t - lastTap < 320) recenter(); lastTap = t; });
 $("center").addEventListener("click", recenter);
@@ -482,13 +483,14 @@ function layout() {
   if (Q.has("vp")) $("status").textContent = `inner ${innerWidth}x${innerHeight} · visual ${window.visualViewport ? Math.round(visualViewport.width) + "x" + Math.round(visualViewport.height) : "none"} · svh ${svh.offsetHeight} · using ${w}x${h}`;
 }
 layout(); addEventListener("resize", layout); addEventListener("orientationchange", layout); window.visualViewport?.addEventListener("resize", layout);
+function keepAwake() { Promise.resolve().then(() => navigator.wakeLock?.request("screen")).catch(() => {}); }
 // Everything a tap must do before the race: the motion prompt, sound, and the fullscreen and wake-lock niceties.
 async function prepare(button, label) {
   const asked = enableMotion();                       // still inside the tap, so iOS can show its prompt
   audio.on = $("sound").checked; startAudio();        // sound also needs the tap
   // Fullscreen, landscape lock and wake lock can reject or never settle: never wait on them.
   Promise.resolve().then(() => document.documentElement.requestFullscreen?.({ navigationUI: "hide" })).then(() => screen.orientation?.lock?.("landscape")).catch(() => {});
-  Promise.resolve().then(() => navigator.wakeLock?.request("screen")).catch(() => {});
+  keepAwake();
   if (NEEDS_PERMISSION && !sensor.events) {
     // Stay on the start screen until the prompt is answered or readings arrive, whichever comes first.
     button.disabled = true; button.textContent = "Waiting for motion…";
@@ -665,7 +667,8 @@ function netFrame(dt) {
   const mine = G.cars.filter((c) => !c.remote);                             // my car, plus the computer cars if I host
   net.broadcast({ k: "car", s: mine.map(G.snapshot) }); net.sent = (net.sent || 0) + 1;
 }
-document.addEventListener("visibilitychange", () => { if (audio.ctx) document.hidden ? audio.ctx.suspend() : audio.ctx.resume(); last = 0; });
+document.addEventListener("visibilitychange", () => { if (audio.ctx) document.hidden ? audio.ctx.suspend() : audio.ctx.resume(); last = 0;
+  if (!document.hidden && started) keepAwake(); });          // hiding the page released the lock, and a tilting driver never touches the screen
 if ("serviceWorker" in navigator && location.hostname !== "127.0.0.1" && location.hostname !== "localhost") navigator.serviceWorker.register("sw.js").catch(() => {});
 
 // ---------------------------------------------------------------- the back-seat driver
@@ -748,6 +751,7 @@ async function init() {
 }
 const ok = await init().catch((e) => { status("Could not start WebGPU: " + e.message); console.error(e); return false; });
 if (ok) { if (DEMO) { $("intro").hidden = true; newRace(); } requestAnimationFrame(frame); }
+else $("start").disabled = $("friends").disabled = true;      // nothing to draw with: a race with friends could not start either
 </script>
 </body>
 </html>

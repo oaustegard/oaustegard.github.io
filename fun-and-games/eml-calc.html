@@ -42,26 +42,28 @@
     const C = (re, im = 0) => ({ re, im });
     const cadd = (a, b) => C(a.re + b.re, a.im + b.im);
     const csub = (a, b) => C(a.re - b.re, a.im - b.im);
-    const cmul = (a, b) =>
+    const cmul = (a, b) => a.im === 0 && b.im === 0 ? C(a.re * b.re) :
       C(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re);
     const cexp = (z) => {
-      if (z.re === -Infinity) return C(0, 0);
-      if (z.re === Infinity) return C(Infinity, 0);
-      const ea = Math.exp(z.re);
-      return C(ea * Math.cos(z.im), ea * Math.sin(z.im));
+      // Keeps the signs of 0 and ∞, which carry the phase through ln(0). In floating point sin(π) is 1e-16, not 0
+      const ea = Math.exp(z.re), s = Math.sin(z.im);
+      return C(ea * Math.cos(z.im), ea === Infinity && Math.abs(s) < 1e-15 ? 0 : ea * s);
     };
     const cln = (z) => {
       const r = Math.hypot(z.re, z.im);
-      if (r === 0) return C(-Infinity, 0);
       return C(Math.log(r), Math.atan2(z.im, z.re));
     };
 
+    // Drops zeros after the decimal point only: not those of 1000000000 or of e-10
+    const trimZeros = (s) => s.replace(/(\.\d*?)0+(e|$)/, "$1$2").replace(/\.(e|$)/, "$1");
+
     const fmtNum = (z) => {
-      if (!z || (!isFinite(z.re) && !isFinite(z.im))) return "∞";
+      if (!z || isNaN(z.re) || isNaN(z.im)) return "undefined";
+      if (!isFinite(z.re) || !isFinite(z.im)) return z.re === -Infinity && z.im === 0 ? "−∞" : "∞";
       const r = z.re, i = z.im;
-      if (Math.abs(i) < 1e-10) {
+      if (Math.abs(i) < 1e-10 * Math.max(1, Math.abs(r))) {
         if (Number.isInteger(r)) return String(r);
-        return r.toPrecision(10).replace(/\.?0+$/, "");
+        return trimZeros(r.toPrecision(10));
       }
       if (Math.abs(r) < 1e-10)
         return `${i.toPrecision(4)}i`;
@@ -80,7 +82,8 @@
         if (/[0-9.]/.test(s[i])) {
           let n = "";
           while (i < s.length && /[0-9.]/.test(s[i])) n += s[i++];
-          t.push({ t: "N", v: parseFloat(n) });
+          if (isNaN(Number(n))) throw new Error(`Bad number: '${n}'`);
+          t.push({ t: "N", v: Number(n) });
           continue;
         }
         if (/[a-zA-Zπ]/.test(s[i])) {
@@ -122,20 +125,18 @@
         }
         return left;
       }
+      // A minus sign binds looser than ^, so -2^2 is -(2^2)
       function factor() {
-        let base = unary();
-        if (peek()?.t === "^") {
-          eat();
-          base = { k: "bin", op: "^", l: base, r: factor() };
-        }
-        return base;
-      }
-      function unary() {
         if (peek()?.t === "-") {
           eat();
-          return { k: "un", op: "neg", a: unary() };
+          return { k: "un", op: "neg", a: factor() };
         }
-        return atom();
+        const base = atom();
+        if (peek()?.t === "^") {
+          eat();
+          return { k: "bin", op: "^", l: base, r: factor() };
+        }
+        return base;
       }
       function atom() {
         const tk = peek();
@@ -179,15 +180,15 @@
       }
       if (n.k === "un") {
         const a = evalAST(n.a);
-        if (n.op === "neg") return C(-a.re, -a.im);
+        if (n.op === "neg") return csub(C(0), a); // not -a.im: a -0 there puts √ and ln on the wrong branch
         if (n.op === "exp") return cexp(a);
         if (n.op === "ln" || n.op === "log") return cln(a);
         if (n.op === "sqrt") {
           const r = Math.hypot(a.re, a.im), t = Math.atan2(a.im, a.re) / 2, m = Math.sqrt(r);
           return C(m * Math.cos(t), m * Math.sin(t));
         }
-        if (n.op === "sin") return C(Math.sin(a.re) * Math.cosh(a.im), Math.cos(a.re) * Math.sinh(a.im));
-        if (n.op === "cos") return C(Math.cos(a.re) * Math.cosh(a.im), -Math.sin(a.re) * Math.sinh(a.im));
+        if (n.op === "sin") return C(Math.sin(a.re) * Math.cosh(a.im), a.im === 0 ? 0 : Math.cos(a.re) * Math.sinh(a.im));
+        if (n.op === "cos") return C(Math.cos(a.re) * Math.cosh(a.im), a.im === 0 ? 0 : -Math.sin(a.re) * Math.sinh(a.im));
         throw new Error(`Unknown fn: ${n.op}`);
       }
       const l = evalAST(n.l), r = evalAST(n.r);
@@ -195,11 +196,12 @@
       if (n.op === "-") return csub(l, r);
       if (n.op === "*") return cmul(l, r);
       if (n.op === "/") {
+        if (r.im === 0) return r.re === 0 ? C(l.re === 0 && l.im === 0 ? NaN : Infinity) : C(l.re / r.re, l.im / r.re);
         const d = r.re * r.re + r.im * r.im;
         return C((l.re * r.re + l.im * r.im) / d, (l.im * r.re - l.re * r.im) / d);
       }
       if (n.op === "^") {
-        if (l.re === 0 && l.im === 0) return C(0);
+        if (l.im === 0 && r.im === 0 && (l.re >= 0 || Number.isInteger(r.re))) return C(Math.pow(l.re, r.re));
         return cexp(cmul(r, cln(l)));
       }
       throw new Error(`Unknown op: ${n.op}`);
@@ -253,6 +255,12 @@
     function evalEML(n) {
       if (n.t === "L") return C(n.v);
       return csub(cexp(evalEML(n.l)), cln(evalEML(n.r)));
+    }
+
+    // Same value to 9 digits, in both parts
+    function closeTo(a, b) {
+      if (a.re === b.re && a.im === b.im) return true;
+      return Math.hypot(a.re - b.re, a.im - b.im) <= 1e-9 * Math.max(1, Math.hypot(a.re, a.im));
     }
 
     function treeSize(n) {
@@ -581,14 +589,14 @@
                 <!-- SVG tree -->
                 <div ref=${svgWrap} style=${{
                   width: "100%", height: "100%", overflow: "auto",
-                  display: "flex", justifyContent: "center",
+                  display: "flex",
                 }}
                   onMouseOver=${handleSvgMouse}
                   onMouseOut=${handleSvgMouse}
                 >
                   <svg width=${svgW * zoom} height=${svgH * zoom}
                     viewBox=${`0 0 ${svgW} ${svgH}`}
-                    style=${{ minWidth: svgW * zoom, minHeight: svgH * zoom }}
+                    style=${{ minWidth: svgW * zoom, minHeight: svgH * zoom, margin: "0 auto" }}
                     xmlns="http://www.w3.org/2000/svg"
                     dangerouslySetInnerHTML=${{ __html: `
                       <defs>
@@ -623,10 +631,10 @@
                   </div>
                   <div style=${{ marginTop: 8, color: "#506878", fontSize: 10 }}>
                     EML eval: ${" "}
-                    <span style=${{ color: Math.abs(result.direct.re - result.emlVal.re) < 1e-8 ? "#22c870" : "#e05040" }}>
+                    <span style=${{ color: closeTo(result.direct, result.emlVal) ? "#22c870" : "#e05040" }}>
                       ${fmtNum(result.emlVal)}
                     </span>
-                    ${Math.abs(result.direct.re - result.emlVal.re) < 1e-8 && html`
+                    ${closeTo(result.direct, result.emlVal) && html`
                       <span style=${{ color: "#22c870", marginLeft: 6 }}>✓ match</span>
                     `}
                   </div>

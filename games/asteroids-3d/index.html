@@ -535,7 +535,7 @@ async function enableTilt() {
   if (!('DeviceOrientationEvent' in window)) return;
   try {
     if (typeof DeviceOrientationEvent.requestPermission === 'function') {
-      const r = await DeviceOrientationEvent.requestPermission(); if (r !== 'granted') return;
+      const r = await DeviceOrientationEvent.requestPermission(); if (r !== 'granted') { showMsg('TILT IS BLOCKED', 4); return; }
     }
   } catch { return; }
   window.addEventListener('deviceorientation', onOrient);
@@ -707,7 +707,11 @@ function hitRock(i, dir, rammed) {
       rocks.push(makeRock(k.size + 1, wrapV(add(k.p, mul(perp, s * k.r * 0.5))), nv));
     }
   }
-  if (!rocks.length && game.phase === 'play') { game.phase = 'clear'; game.phaseT = 0; addScore(500 * game.wave); showMsg(`WAVE CLEAR +${500 * game.wave}`, 2.2); Sound.bells([69, 72, 76, 81, 84], 0.09); }
+  // A shot still in flight can clear the wave while the ship is down; respawn() then goes on to the next one.
+  if (!rocks.length && (game.phase === 'play' || game.phase === 'dead')) {
+    if (game.phase === 'play') { game.phase = 'clear'; game.phaseT = 0; }
+    addScore(500 * game.wave); showMsg(`WAVE CLEAR +${500 * game.wave}`, 2.2); Sound.bells([69, 72, 76, 81, 84], 0.09);
+  }
 }
 
 function addScore(n) {
@@ -730,7 +734,8 @@ function shipHit(k) {
 function respawn() {
   // Clear a bubble around the ship by moving nearby rocks to the far side of the torus.
   for (const k of rocks) { const d = rel(k.p); if (len(d) < 40) k.p = wrapV(add(k.p, [HALF, HALF * 0.5, 0])); }
-  ship.v = [0, 0, 0]; ship.wx = ship.wy = 0; game.invuln = LV.invuln; game.phase = 'play';
+  // The rock that hit the ship can have been the last one: then the wave is clear, not in play with nothing left to hit.
+  ship.v = [0, 0, 0]; ship.wx = ship.wy = 0; game.invuln = LV.invuln; game.phase = rocks.length ? 'play' : 'clear';
   Sound.rise(); showMsg(`${game.lives} ${game.lives === 1 ? 'SHIP' : 'SHIPS'} LEFT`, 1.4);
 }
 
@@ -874,7 +879,11 @@ function togglePause() {
 }
 $('btn-pause').addEventListener('click', togglePause);
 $('resume').addEventListener('click', togglePause);
-document.addEventListener('visibilitychange', () => { if (document.hidden && !game.paused && game.phase !== 'menu' && game.phase !== 'over') togglePause(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && !game.paused && game.phase !== 'menu' && game.phase !== 'over') togglePause();
+  // The hum and the drone keep going behind the game over card; a hidden page must not.
+  else if (Sound.ctx && game.phase === 'over') document.hidden ? Sound.ctx.suspend() : Sound.ctx.resume();
+});
 $('start').addEventListener('click', startGame);
 $('again').addEventListener('click', startGame);
 let lock = null;

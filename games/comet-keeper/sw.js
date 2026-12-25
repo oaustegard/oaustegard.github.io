@@ -11,7 +11,8 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k))))
+      // The cache list is shared by every page on the site, so only this game's old versions go.
+      .then(keys => Promise.all(keys.filter(k => k.startsWith('comet-keeper-') && k !== VERSION).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -26,7 +27,11 @@ self.addEventListener('fetch', e => {
     e.respondWith(
       // A navigate-mode Request cannot be re-initialised, so fetch its URL to bypass the HTTP cache.
       fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
-        .then(res => { if (res.ok) caches.open(VERSION).then(c => c.put('index.html', res.clone())); return res; })
+        .then(res => {
+          // Clone before handing the response back: once the page is reading it, clone() throws.
+          if (res.ok && /\/(index\.html)?$/.test(url.pathname)) { const copy = res.clone(); e.waitUntil(caches.open(VERSION).then(c => c.put('index.html', copy))); }
+          return res;
+        })
         .catch(() => caches.open(VERSION).then(c => c.match('index.html')))
     );
     return;

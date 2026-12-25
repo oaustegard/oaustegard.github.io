@@ -32,7 +32,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Oxanium:wght@400;600&display=swap">
 <script src="/experiments/gpu-bridge/web/relay.js"></script>
 <script>
-const BUILD = window.BUILD = "202611210003";   // keep equal to build.json
+const BUILD = window.BUILD = "202612250015";   // keep equal to build.json
 window.relay = (window.Relay || { start() { return this; }, log() {}, warn() {}, error() {} }).start({ page: "swarmfall", build: BUILD });
 // A phone can keep serving a cached copy after a deploy: build.json is fetched past every cache,
 // and when it names another build the page reloads once under a URL no cache holds.
@@ -645,7 +645,7 @@ function buzz(ms) { if (settings.haptics && navigator.vibrate && !game.demo) try
 /* ---------- motion: gravity components, as in Plumb ---------- */
 // gx: gravity along the screen's right edge, gd: down its long axis. Both stay right in any pose,
 // including lying down screen-to-floor where the raw gamma angle flips sign.
-const motion = { ok: false, gx: 0, gd: .7, sgx: 0, sgd: .7, gx0: 0, gd0: .7, listening: false, denied: false };
+const motion = { ok: false, ang: 0, asking: false, gx: 0, gd: .7, sgx: 0, sgd: .7, gx0: 0, gd0: .7, listening: false, denied: false };
 const deg = v => Math.asin(clamp(v, -1, 1)) * 180 / Math.PI;
 function onOrient(e) {
   if (e.beta == null || e.gamma == null) return;
@@ -653,7 +653,10 @@ function onOrient(e) {
   let gx = Math.cos(b) * Math.sin(g), gd = Math.sin(b);
   const ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
   if (Math.abs(ang) === 180) { gx = -gx; gd = -gd; }
+  else if (ang === 90) [gx, gd] = [gd, -gx];                  // turned counter-clockwise: the phone's bottom edge is on the right
+  else if (ang === 270 || ang === -90) [gx, gd] = [-gd, gx];
   motion.gx = gx; motion.gd = gd;
+  if (ang !== motion.ang) { motion.ang = ang; if (motion.ok) { motion.sgx = gx; motion.sgd = gd; levelHere(); } } // a new way up is a new centre
   if (!motion.ok) { motion.ok = true; motion.sgx = gx; motion.sgd = gd; levelHere(); $('gauge').classList.remove('off'); updateTiltNote(); }
   motion.sgx += (gx - motion.sgx) * .35; motion.sgd += (gd - motion.sgd) * .35;
 }
@@ -661,7 +664,8 @@ async function enableMotion() {
   if (motion.listening) return;
   try {
     if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-      const r = await DeviceOrientationEvent.requestPermission();
+      motion.asking = true;
+      const r = await DeviceOrientationEvent.requestPermission().finally(() => { motion.asking = false; });
       if (r !== 'granted') { motion.denied = true; updateTiltNote(); return; }
     }
   } catch { motion.denied = true; updateTiltNote(); return; }
@@ -703,6 +707,7 @@ addEventListener('keydown', e => {
   else if (e.code === 'KeyP' || e.code === 'Escape') { if (['play', 'dead', 'clear'].includes(game.phase)) togglePause(); }
   else if (e.code === 'KeyM') toggleMute();
 });
+addEventListener('blur', () => { input.keyDir = 0; }); // the key-up goes to the other window
 addEventListener('keyup', e => {
   if ((e.code === 'ArrowLeft' || e.code === 'KeyA') && input.keyDir < 0) input.keyDir = 0;
   if ((e.code === 'ArrowRight' || e.code === 'KeyD') && input.keyDir > 0) input.keyDir = 0;
@@ -1401,16 +1406,20 @@ function resetLoadout() {
   game.weapon = 'basic'; game.wlvl = 1; game.rapid = 0; game.missiles = 0; game.wing = 0; game.shield = 0; game.freeze = 0;
 }
 function newGame(start) {
-  game.demo = false; game.score = 0; game.lives = mode().lives; game.nukes = mode().nukes; game.wave = start;
+  game.demo = false; game.newBest = false; game.score = 0; game.lives = mode().lives; game.nukes = mode().nukes; game.wave = start;
   game.nextLife = mode().firstExtra; game.fired = 0; game.landed = 0; game.volleys = 0; game.kills = 0; game.chain = 0;
   resetLoadout(); game.pbul = []; ship.x = W / 2; input.x = W / 2; ship.alive = true; ship.inv = 0; ship.fireCd = .4;
   startWave(); hideAll(); Music.start(); wake(true);
   relay.log('new game', { mode: settings.mode, start, tilt: motion.ok && settings.tilt, renderer: renderer && renderer.kind });
 }
+// The best score shows as soon as it is beaten, so quitting or closing the page mid-game must keep it.
+function saveBest() {
+  if (!game.demo && game.score > store.get('best-' + settings.mode, 0)) { store.set('best-' + settings.mode, game.score); game.newBest = true; }
+  return !!game.newBest;
+}
 function gameOver(why) {
   setPhase('over'); Music.stop(); Snd.gameover(); hideMsg(); wake(false);
-  const prev = store.get('best-' + settings.mode, 0), newBest = game.score > prev;
-  if (newBest) store.set('best-' + settings.mode, game.score);
+  const newBest = saveBest();
   best = store.get('best-' + settings.mode, 0);
   if (game.wave > unlocked) { unlocked = game.wave; store.set('unlocked-' + settings.mode, unlocked); }
   $('overTitle').textContent = 'GAME OVER';
@@ -1471,10 +1480,15 @@ $('modeSeg').addEventListener('click', e => {
 });
 let afterPlumb = null;
 $('startBtn').addEventListener('click', () => {
-  unlockAudio(); enableMotion();
+  unlockAudio(); const asked = settings.tilt ? enableMotion() : null;
   afterPlumb = () => newGame(startChoice);
   if (motion.ok && settings.tilt) { show('plumb'); return; }
-  setTimeout(() => { if (motion.ok && settings.tilt) show('plumb'); else { const f = afterPlumb; afterPlumb = null; if (f) f(); } }, motion.listening ? 50 : 700);
+  const go = () => { const f = afterPlumb; afterPlumb = null; if (f) f(); };
+  setTimeout(() => {
+    // An iPhone is still showing its motion prompt: wait on the level card, so the battle doesn't start behind it.
+    if (motion.asking) { show('plumb'); asked.then(() => setTimeout(() => { if (!motion.ok && !$('plumb').hidden) go(); }, 700)); }
+    else if (motion.ok && settings.tilt) show('plumb'); else go();
+  }, motion.listening ? 50 : 700);
 });
 $('plumbBtn').addEventListener('click', () => { unlockAudio(); levelHere(); buzz(12); const f = afterPlumb; afterPlumb = null; if (f) f(); });
 $('touchBtn').addEventListener('click', () => { settings.tilt = false; saveSettings(); updateTiltNote(); syncToggles(); const f = afterPlumb; afterPlumb = null; if (f) f(); });
@@ -1487,7 +1501,7 @@ function togglePause() {
 $('btnPause').addEventListener('click', () => { if (!game.demo && !game.paused) togglePause(); });
 $('resumeBtn').addEventListener('click', () => { unlockAudio(); togglePause(); });
 $('replumbBtn').addEventListener('click', () => { settings.tilt = true; saveSettings(); syncToggles(); enableMotion(); afterPlumb = () => togglePause(); show('plumb'); });
-$('quitBtn').addEventListener('click', () => { game.paused = false; toMenu(); });
+$('quitBtn').addEventListener('click', () => { saveBest(); game.paused = false; toMenu(); });
 $('againBtn').addEventListener('click', () => { unlockAudio(); newGame(startChoice); });
 $('menuBtn').addEventListener('click', toMenu);
 $('nukeBtn').addEventListener('click', () => nuke());
@@ -1513,7 +1527,8 @@ const SND_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stro
 function toggleMute() { unlockAudio(); Snd.setMuted(!Snd.muted); $('btnMute').innerHTML = Snd.muted ? SND_OFF : SND_ON; }
 $('btnMute').innerHTML = Snd.muted ? SND_OFF : SND_ON;
 $('btnMute').addEventListener('click', toggleMute);
-document.addEventListener('visibilitychange', () => { if (document.hidden && !game.paused && !game.demo && ['play', 'dead', 'clear'].includes(game.phase)) togglePause(); });
+addEventListener('pagehide', saveBest);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveBest(); if (document.hidden && !game.paused && !game.demo && ['play', 'dead', 'clear'].includes(game.phase)) togglePause(); });
 let lock = null;
 async function wake(on) {
   try { if (on && !lock && navigator.wakeLock) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } else if (!on && lock) { lock.release(); lock = null; } } catch {}

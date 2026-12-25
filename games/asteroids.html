@@ -32,6 +32,7 @@
     }
     .topbar {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
       padding: 8px;
       align-items: center;
@@ -68,10 +69,11 @@
       height: 100%;
       display: block;
       background: var(--bg);
-      touch-action: manipulation;
+      touch-action: none;
     }
     .links {
       display: flex;
+      flex-wrap: wrap;
       gap: 10px;
       align-items: center;
       font-size: 12px;
@@ -209,6 +211,7 @@
     function App(){
       const canvasRef = useRef(null);
       const [running, setRunning] = useState(false);
+      const [paused, setPaused] = useState(false);
       const [score, setScore] = useState(0);
       const [level, setLevel] = useState(1);
       const [useAccel, setUseAccel] = useState(false);
@@ -230,6 +233,7 @@
       const bulletsRef = useRef(/** @type {Bullet[]} */([]));
       const lastTime = useRef(0);
       const anim = useRef(0);
+      const endedAt = useRef(-1e9); // when the last ship was lost
 
       function resizeCanvas(c){
         const dpr = Math.max(1, window.devicePixelRatio || 1);
@@ -264,6 +268,12 @@
         setLevel(1);
         resetLevel(w,h,1);
         setRunning(true);
+      }
+
+      function pauseGame(){ setRunning(false); setPaused(true); }
+      function startOrResume(){
+        if (paused) { setPaused(false); setRunning(true); }
+        else startGame();
       }
 
       // Keyboard controls
@@ -523,6 +533,7 @@
 
           // Game over
           if (ship.lives<=0) {
+            endedAt.current = performance.now();
             setRunning(false);
           }
         }
@@ -530,6 +541,7 @@
         function renderFrame(){
           const rect = c.getBoundingClientRect();
           const W = rect.width, H = rect.height;
+          if (c.height !== Math.round(H * Math.max(1, window.devicePixelRatio || 1))) resizeCanvas(c);
           ctx.clearRect(0,0,W,H);
 
           // Background
@@ -616,27 +628,31 @@
             ctx.fillStyle = '#E6F1FF';
             ctx.textAlign = 'center';
             ctx.font = 'bold 28px system-ui, -apple-system, Segoe UI, Roboto';
-            ctx.fillText('ASTEROIDS', W/2, H/2 - 40);
+            ctx.fillText(paused ? 'PAUSED' : 'ASTEROIDS', W/2, H/2 - 40);
             ctx.font = '16px system-ui, -apple-system, Segoe UI, Roboto';
-            ctx.fillText('Press Space or Tap to Start', W/2, H/2);
-            ctx.fillText('W/Up=Thrust  A/Left=Rotate Left  D/Right=Rotate Right  Space=Fire', W/2, H/2+24);
-            ctx.fillText('Touch: Top=Thrust, Left/Right=Rotate, Double-tap=Fire', W/2, H/2+44);
+            // the last argument squeezes a line to fit a phone's width
+            ctx.fillText(paused ? 'Press Space or Tap to Resume' : 'Press Space or Tap to Start', W/2, H/2, W-16);
+            ctx.fillText('W/Up=Thrust  A/Left=Rotate Left  D/Right=Rotate Right  Space=Fire', W/2, H/2+24, W-16);
+            ctx.fillText('Touch: Top=Thrust, Left/Right=Rotate, Double-tap=Fire', W/2, H/2+44, W-16);
           }
         }
-      },[running, level, score, useAccel]);
+      },[running, paused, level, score, useAccel]);
 
-      // Start on click/tap when not running
+      // Start or resume on click/tap or Space when not running
       useEffect(()=>{
         const c = canvasRef.current;
         if (!c) return;
-        const onTap = ()=> { if (!running) startGame(); };
+        // The shot being fired when the last ship is lost must not start a new game over the final score.
+        const onTap = ()=> { if (!running && performance.now() - endedAt.current > 1000) startOrResume(); };
+        const onSpace = (e)=> { if (e.code==='Space' && !e.repeat) onTap(); };
         c.addEventListener('click', onTap);
-        return ()=> c.removeEventListener('click', onTap);
-      },[running]);
+        window.addEventListener('keydown', onSpace);
+        return ()=> { c.removeEventListener('click', onTap); window.removeEventListener('keydown', onSpace); };
+      },[running, paused]);
 
       return h('div', { class: 'app' },
         h('div', { class: 'topbar' },
-          h('button', { onClick: ()=> running? setRunning(false): startGame() }, running ? 'Pause' : 'Start'),
+          h('button', { onClick: ()=> running? pauseGame(): startOrResume() }, running ? 'Pause' : paused ? 'Resume' : 'Start'),
           h('label', { style:'display:flex; align-items:center; gap:6px;' },
             h('input', {
               type:'checkbox',
