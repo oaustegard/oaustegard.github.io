@@ -179,6 +179,8 @@ const pasteBtn = $('pasteBtn'), pasteBox = $('pasteBox');
 const resumeBox = $('resume'), resumeText = $('resumeText'), resumeGo = $('resumeGo'), resumeNo = $('resumeNo');
 
 let bitmap = null, currentFile = null, baseName = 'image', ort = null, session = null, backend = null, busy = false;
+let stopped = false;                                   // another image was chosen during a run, which ends at its next tile
+let picks = 0;
 let full = null, resultReady = false, lastScale = 4, pending = null;   // full: the full-size result, a canvas that is never attached to the page
 const shown = () => (resultReady ? full : null);       // the result, once every tile is in
 
@@ -224,6 +226,9 @@ async function loadFile(file, restore = false) {
       say(`${w} × ${h} is too large: even 2× would pass the ${MAX_OUT / 1e6} megapixel output limit. Use an image under ${Math.floor(MAX_OUT / 4 / 1e4) / 100} megapixels.`, true);
       return false;
     }
+    const turn = ++picks;
+    if (busy) { stopped = true; say('Stopping the current run…'); while (busy) await new Promise(r => setTimeout(r, 30)); }
+    if (turn !== picks) { bmp.close(); return false; }   // a later choice is waiting too
     if (bitmap) bitmap.close();
     bitmap = bmp; currentFile = file;
     baseName = (file.name || 'image').replace(/\.[^.]+$/, '') || 'image';
@@ -465,6 +470,7 @@ async function upscaleInto(ctx, src, scale, st) {
   for (let ty = 0; ty < ny; ty++) {
     for (let tx = 0; tx < nx; tx++) {
       const idx = ty * nx + tx;
+      if (stopped) throw new Error('stopped');
       if (done.has(idx)) continue;
       const x0 = tx * tile, y0 = ty * tile, ox = x0 - pad, oy = y0 - pad;
       for (let j = 0; j < TS; j++) {
@@ -571,7 +577,7 @@ async function runJob(scale, resumeJob = null) {
     say(`${outW} × ${outH} is over the ${MAX_OUT / 1e6} megapixel output limit.` + (fit ? ` Try ${fit}×.` : ' Use a smaller image.'), true);
     return;
   }
-  busy = true; go.disabled = true; actions.classList.remove('on'); lastScale = scale;
+  busy = true; stopped = false; go.disabled = true; actions.classList.remove('on'); lastScale = scale;
   const t0 = performance.now();
   try {
     const src = readPixels(bitmap);
@@ -614,8 +620,10 @@ async function runJob(scale, resumeJob = null) {
     say(st.persist ? 'Done. The result is saved in this browser, so a reload brings it back. Drag the handle to compare.'
                    : 'Done. Drag the handle to compare.');
   } catch (e) {
-    console.error(e);
-    say('Upscaling failed: ' + (e && e.message ? e.message : e), true);
+    if (!stopped) {
+      console.error(e);
+      say('Upscaling failed: ' + (e && e.message ? e.message : e), true);
+    }
     if (full) { full.width = full.height = 0; full = null; }
     resultReady = false;
     layout(true);

@@ -14,6 +14,8 @@ This utility provides a fast and private way to convert comma-separated values (
     -   Drag and drop a `.csv` file anywhere on the page.
     -   Click the "Load CSV File" button to select a file.
     -   Copy CSV data from another application and paste it directly onto the page.
+-   **Values Arrive as Written**: Plain numbers, amounts (`$1,234.50`), percentages and ISO dates (`2024-01-15`) become Excel numbers and dates. Anything a conversion would change stays text: postcodes such as `02139`, whole numbers over 15 digits, ranges such as `10-12`, other date styles, and values starting with `=`, which are never run as formulas.
+-   **Regional Files**: Reads comma, semicolon, tab and pipe separated files, UTF-8, UTF-16 and Windows-1252 (Latin-1) text. In a semicolon file `29,90` is a number with a decimal comma.
 -   **Instant Conversion**: The tool processes the data immediately and triggers a download of the finished `.xlsx` file.
 -   **Privacy First**: 100% client-side operation. Your data never leaves your computer.
 -   **No Server Uploads**: Eliminates the risk and delay associated with uploading files to a server.

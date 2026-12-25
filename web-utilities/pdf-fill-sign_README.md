@@ -25,10 +25,10 @@ Fill in a PDF form and sign it without uploading it anywhere.
 
 ## Limits
 
-- Text stamps use Helvetica, which covers Western European characters (å, æ, ø, é…). Other scripts are replaced with `?`.
-- Field values with characters outside that range may lose their appearance in some viewers.
+- Text stamps use Helvetica, which covers Western European characters (å, æ, ø, é…). A line with other letters (Ł, Greek, 日本…) is placed as a picture of the text.
+- Form fields with letters outside that range are saved, but the PDF viewer has to draw them; the tool names those fields when it saves and leaves out Flatten.
 - This is a visual signature, not a cryptographic digital signature.
-- Encrypted PDFs that forbid editing may not save.
+- PDFs that are locked against editing can be viewed but not saved with changes; the tool says so when it opens one.
 
 ## Technical details
 

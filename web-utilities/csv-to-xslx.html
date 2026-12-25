@@ -184,21 +184,46 @@
         }
 
         /**
+         * Function to tell whether a file is a CSV file. Windows with Excel installed reports
+         * .csv files as application/vnd.ms-excel, so the name counts as well as the type.
+         * @param {File} file - The file to check
+         */
+        function isCSV(file) {
+            return Boolean(file) && (file.type === 'text/csv' || /\.csv$/i.test(file.name));
+        }
+
+        /**
+         * Function to decode a file's bytes: UTF-8 or UTF-16, else Windows-1252 (Latin-1), which
+         * Excel writes for "CSV (Comma delimited)"
+         * @param {ArrayBuffer} buffer - The file's content
+         */
+        function decodeText(buffer) {
+            const [a, b] = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
+            if (a === 0xFF && b === 0xFE) return new TextDecoder('utf-16le').decode(buffer);
+            if (a === 0xFE && b === 0xFF) return new TextDecoder('utf-16be').decode(buffer);
+            try {
+                return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+            } catch (error) {
+                return new TextDecoder('windows-1252').decode(buffer);
+            }
+        }
+
+        /**
          * Function to read file as text
          * @param {File} file - The file to read
          */
         function readFile(file) {
             const reader = new FileReader();
             reader.onload = function(e) {
-                const content = e.target.result;
-                handleCSVData(content, file.name.replace(/\.csv$/i, '.xlsx'));
+                const content = decodeText(e.target.result);
+                handleCSVData(content, file.name.replace(/(\.csv)?$/i, '.xlsx'));
                 fileInfo.textContent = `Loaded file: ${file.name}`;
             };
             reader.onerror = function() {
                 messageDiv.textContent = 'Error reading file.';
                 fileInfo.textContent = 'No file or data loaded.';
             };
-            reader.readAsText(file);
+            reader.readAsArrayBuffer(file);
         }
 
         /**
@@ -212,7 +237,7 @@
             for (const element of items) {
                 if (element.kind === 'file') {
                     const file = element.getAsFile();
-                    if (file && file.type === 'text/csv') {
+                    if (isCSV(file)) {
                         hasFile = true;
                         readFile(file);
                         break;
@@ -232,14 +257,85 @@
         }
 
         /**
+         * Function to find the column separator: the one that splits the first lines into equally
+         * many columns. Commas inside numbers (1,5) don't count. Undefined leaves it to SheetJS.
+         * @param {string} csv - The CSV data as a string
+         */
+        function findSeparator(csv) {
+            const declared = /^sep=(.)\r?\n/i.exec(csv);
+            if (declared) return declared[1];
+            const lines = csv.slice(0, 20000).replace(/"[^"]*"/g, '').split(/\r\n|\r|\n/)
+                .filter(line => line.trim()).slice(0, 5).map(line => line.replace(/\d,(?=\d)/g, ''));
+            return [',', ';', '\t', '|'].find(separator => {
+                const columns = lines.length && lines[0].split(separator).length;
+                return columns > 1 && lines.every(line => line.split(separator).length === columns);
+            });
+        }
+
+        /**
+         * Function to make an Excel cell of a CSV value. It becomes a number or a date only if
+         * nothing is lost by it. Everything else stays text, exactly as written: 02139, 16-digit
+         * card numbers, 1-2, 12/31/2024, and =1+1, which must not run as a formula.
+         * @param {string} text - The value
+         * @param {boolean} decimalComma - True if 1,5 means one and a half in this file
+         */
+        function toCell(text, decimalComma) {
+            let value = text.trim();
+            if (value === 'TRUE' || value === 'FALSE') return { t: 'b', v: value === 'TRUE' };
+
+            const date = /^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::(\d\d))?)?$/.exec(value);
+            if (date && date[1] > 1900) {
+                const [, y, m, d, hour = '00', minute = '00', second = '00'] = date;
+                const time = new Date(Date.UTC(y, m - 1, d, hour, minute, second));
+                if (time.toISOString().startsWith(`${y}-${m}-${d}T${hour}:${minute}:${second}`)) {
+                    return { t: 'n', v: time / 864e5 + 25569, z: 'yyyy-mm-dd' + (date[4] ? ' hh:mm' : '') + (date[6] ? ':ss' : '') };
+                }
+            }
+
+            if (/^-?\d(\.\d+)?e[+-]\d{1,3}$/i.test(value) && isFinite(value)) return { t: 'n', v: Number(value) };
+            if (decimalComma) {
+                value = value.replace(/^-?(\d+|\d{1,3}([ .\u00a0\u202f]\d{3})+),\d+(?=%?$)/, number => number.replace(/[^\d,-]/g, '').replace(',', '.'));
+            }
+            const number = /^(-|\()?(\$)?(\d+|\d{1,3}(?:,\d{3})+)?(\.\d+)?(%)?(\))?$/.exec(value);
+            if (number && /\d/.test(value)) {
+                const [, sign, dollar, whole = '0', fraction = '', percent, close] = number;
+                const grouped = Boolean(dollar) || whole.includes(',');
+                const lossless = !/^0\d/.test(whole) && (fraction || whole.replace(/,/g, '').length <= 15);
+                const brackets = sign === '(' ? close && (grouped || fraction) : !close;
+                if (lossless && brackets) {
+                    const cell = { t: 'n', v: Number((sign ? '-' : '') + whole.replace(/,/g, '') + fraction) / (percent ? 100 : 1) };
+                    const decimals = fraction.replace(/\d/g, '0');
+                    if (percent) cell.z = `0${decimals}%`;
+                    else if (grouped) cell.z = `${dollar ? '"$"' : ''}#,##0${decimals}`;
+                    return cell;
+                }
+            }
+
+            // ="0123" is how a CSV tells Excel to keep a value as text
+            return { t: 's', v: text.replace(/^="([^]*)"$/, (match, inner) => inner.replace(/""/g, '"')) };
+        }
+
+        /**
          * Function to Convert CSV to Excel
          * @param {string} csv - The CSV data as a string
          * @param {string} filename - The desired filename for the Excel file
          */
         function convertCSVToExcel(csv, filename) {
             try {
-                // Parse CSV data
-                const workbook = XLSX.read(csv, { type: 'string' });
+                // Parse CSV data as text, then type each value. SheetJS's own typing turns dates into
+                // day counts, 1,5 into 15 and 02139 into 2139.
+                const separator = findSeparator(csv);
+                const decimalComma = separator === ';' || (separator === '\t' && /(^|\t)-?\d+,\d\d?(?=\t|\r?$)/m.test(csv));
+                const workbook = XLSX.read(csv, { type: 'string', raw: true, FS: separator });
+                const sheet = workbook.Sheets[workbook.SheetNames[0]];
+                const columns = [];
+                for (const address of Object.keys(sheet)) {
+                    if (address.startsWith('!')) continue;
+                    const cell = sheet[address] = toCell(sheet[address].v, decimalComma);
+                    // A date wider than its column shows as ####
+                    if (/^y/.test(cell.z)) columns[XLSX.utils.decode_cell(address).c] = { wch: cell.z.length + 2 };
+                }
+                sheet['!cols'] = columns;
 
                 // Generate Excel file
                 XLSX.writeFile(workbook, filename);
@@ -292,7 +388,7 @@
             const files = e.dataTransfer.files;
             if (files.length > 0) {
                 const file = files[0];
-                if (file.type === 'text/csv') {
+                if (isCSV(file)) {
                     readFile(file);
                 } else {
                     messageDiv.textContent = 'Please drop a valid CSV file.';
@@ -314,7 +410,7 @@
          */
         csvFileInput.addEventListener('change', (event) => {
             const file = event.target.files[0];
-            if (file && file.type === 'text/csv') {
+            if (isCSV(file)) {
                 readFile(file);
             } else {
                 messageDiv.textContent = 'Please select a valid CSV file.';

@@ -224,6 +224,10 @@
             border-color: #444;
         }
 
+        #decrypted-display {
+            white-space: pre-wrap;
+        }
+
         .copy-btn {
             width: 100%;
             margin-top: 8px;
@@ -506,8 +510,8 @@
                 return input;
             }
 
-            // gist.github.com URL
-            const match = input.match(/gist\.github\.com\/[^\/]+\/([a-f0-9]{32})/i);
+            // gist.github.com URL, with or without the username
+            const match = input.match(/gist\.github\.com\/(?:[^\/]+\/)?([a-f0-9]{32})/i);
             if (match) return match[1];
 
             return null;
@@ -562,7 +566,10 @@
                 document.getElementById('decrypted-display').textContent = decrypted;
                 document.getElementById('decrypt-result').classList.add('show');
             } catch (error) {
-                document.getElementById('error-message').textContent = error.message;
+                // a failed authentication check is an OperationError, and browsers give it an empty or cryptic message
+                document.getElementById('error-message').textContent = error.name === 'OperationError'
+                    ? 'The key does not match this text, or the text was changed.'
+                    : error.message;
                 document.getElementById('decrypt-error').classList.add('show');
             }
         });

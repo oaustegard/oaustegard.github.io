@@ -687,6 +687,18 @@
       return { pdfUrl, format, pages, order, concurrency, cleanup };
     }
 
+    // URLs, file names and error texts come from outside: they go in as text, never as HTML
+    function setWarning(el, message, className = 'warning') {
+      const span = document.createElement('span');
+      span.className = className;
+      span.textContent = message;
+      el.replaceChildren(span);
+    }
+    function showLoadError(error, url) {
+      setWarning(progress, `⚠ Error loading PDF from URL: ${error.message}`);
+      setWarning(fileInfo, `Failed to load: ${url}`);
+    }
+
     // Fetch PDF from URL
     async function fetchPdfFromUrl(url) {
       try {
@@ -771,8 +783,7 @@
         }, 500);
 
       } catch (error) {
-        progress.innerHTML = `<span class="warning">⚠ Error loading PDF from URL: ${error.message}</span>`;
-        fileInfo.innerHTML = `<span class="warning">Failed to load: ${pdfUrl}</span>`;
+        showLoadError(error, pdfUrl);
         console.error('URL fetch error:', error);
       }
     }
@@ -801,8 +812,7 @@
             }
           }, 500);
         } catch (error) {
-          progress.innerHTML = `<span class="warning">⚠ Error loading PDF from URL: ${error.message}</span>`;
-          fileInfo.innerHTML = `<span class="warning">Failed to load: ${url}</span>`;
+          showLoadError(error, url);
           console.error('URL drop error:', error);
         }
       } else if (e.dataTransfer.files.length > 0) {
@@ -845,8 +855,7 @@
             }
           }, 500);
         } catch (error) {
-          progress.innerHTML = `<span class="warning">⚠ Error loading PDF from URL: ${error.message}</span>`;
-          fileInfo.innerHTML = `<span class="warning">Failed to load: ${text}</span>`;
+          showLoadError(error, text);
           console.error('Paste URL error:', error);
         }
         return;
@@ -1175,7 +1184,17 @@
     // Build geometry-boxed runs in device (top-left, y-down) space for reading-order analysis,
     // using pdf.js's own viewport transform so glyph height/width and baseline match layout.
     function boxedRuns(page, textContent) {
-      const viewport = page.getViewport({ scale: 1 });
+      let viewport = page.getViewport({ scale: 1 });
+      // Pages shown sideways or upside down: use the quarter turn most of the text runs in,
+      // otherwise the lines come out in reverse order or run together.
+      const turns = [0, 0, 0, 0];
+      for (const it of textContent.items) {
+        if (typeof it.str !== 'string' || !it.str.trim()) continue;
+        const [a, b] = pdfjsLib.Util.transform(viewport.transform, it.transform);
+        turns[(Math.round(Math.atan2(b, a) / (Math.PI / 2)) + 4) % 4] += it.str.length;
+      }
+      const turn = turns.indexOf(Math.max(...turns));
+      if (turn) viewport = page.getViewport({ scale: 1, rotation: (viewport.rotation - turn * 90 + 360) % 360 });
       const boxed = [];
       for (const it of textContent.items) {
         if (typeof it.str !== 'string' || !it.str.trim()) continue;
@@ -1225,7 +1244,8 @@
 
       currentFile = file;
       extractBtn.disabled = false;
-      fileInfo.innerHTML = `<strong>Ready to extract:</strong> ${file.name} (${formatBytes(file.size)})`;
+      fileInfo.innerHTML = '<strong>Ready to extract:</strong> ';
+      fileInfo.append(`${file.name} (${formatBytes(file.size)})`);
       progress.textContent = 'Click "Extract Text" to begin';
       outputContainer.style.display = 'none';
     }
@@ -1360,10 +1380,10 @@
         const pageMsg = selectedPages
           ? `${selectedPages.length} of ${pdf.numPages} pages (${pageRangeInput.value.trim()})`
           : `${pdf.numPages} pages`;
-        progress.innerHTML = `<span class="success">✓ Extracted ${pageMsg} in ${elapsedTotal}s (${rate} pages/s, concurrency ${concurrency})</span>`;
+        setWarning(progress, `✓ Extracted ${pageMsg} in ${elapsedTotal}s (${rate} pages/s, concurrency ${concurrency})`, 'success');
 
       } catch (error) {
-        progress.innerHTML = `<span class="warning">⚠ Error: ${error.message}</span>`;
+        setWarning(progress, `⚠ Error: ${error.message}`);
         console.error('Extraction error:', error);
       } finally {
         extractBtn.disabled = false;

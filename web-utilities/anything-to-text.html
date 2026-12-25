@@ -887,7 +887,7 @@ const PDF_DOC_OPTS = {
 };
 
 
-const BUILD = "2026-12-24-slices"; /* keep equal to anything-to-text_build.json */
+const BUILD = "2026-12-25-midrun"; /* keep equal to anything-to-text_build.json */
 const relay = (window.Relay || { start() { return this; }, log() {}, warn() {}, error() {} }).start({ page: "anything-to-text", build: BUILD });
 window.a2tRelay = relay; /* the transcriber module below logs through the same relay */
 /* With logging on (?log=1), count the GPU buffers every engine creates and destroys, so the log shows live
@@ -1595,6 +1595,9 @@ async function accept(fileList) {
     } catch (e) {
       console.error("[intake] failed for", f.name, e);
       setStatus("Could not read " + (f.name || "a file") + ": " + (e && e.message || e));
+      /* a card for it too: the status line moves on as soon as another file is read */
+      addImage(f);
+      pages[pages.length - 1].render = async () => { throw e; };
     }
   }
   renderPages();
@@ -2339,6 +2342,7 @@ async function runAll() {
 async function reprocessPage(id, mode) {
   const pg = pages[id];
   if (!pg) return;
+  if (running) { setStatus("Read this page again once the current read has finished."); return; }
   if (mode === "text") { pg.forceOcr = false; pg.forceText = true; }
   else { pg.forceOcr = true; pg.forceText = false; }
   pg.status = "pending";
@@ -2356,7 +2360,7 @@ async function reprocessPage(id, mode) {
   updatePage(pg);
   setBusy(false);
   setStatus("Done.");
-  refreshControls();
+  afterRun();   /* a file added or a setting changed meanwhile is read now */
 }
 
 /* Manual rotation. The preview turns at once; the page is read again once the clicks stop
@@ -2617,10 +2621,10 @@ function refreshControls() {
   const has = pages.length > 0;
   const more = nextIndex < pages.length;
   const someDone = pages.some(p => p.status === "done");
-  estimateBtn.disabled = !has;
+  estimateBtn.disabled = running || !has;
   runBtn.disabled = running || !more;
   stopBtn.disabled = !running;
-  clearBtn.disabled = !has;
+  clearBtn.disabled = running || !has;   /* files added during a run come through here too: Clear would pull the pages from under it */
   resetBtn.disabled = running || !pages.some(p => p.status !== "pending");
   copyBtn.disabled = !someDone;
   txtBtn.disabled = !someDone;
@@ -2695,7 +2699,7 @@ function settingsChanged() {
 
 function clearAll() {
   for (const p of pages) dropPreview(p);
-  for (const d of pdfDocs) d.destroy().catch(() => {});
+  for (const d of pdfDocs) d.loadingTask.destroy().catch(() => {});   /* pdf.js 6 dropped destroy() on the document itself */
   pages = []; nextIndex = 0; pdfDocs.length = 0;
   if (previewWindow) previewWindow.disconnect();
   pagesEl.innerHTML = ""; etaEl.textContent = "";
@@ -3337,6 +3341,7 @@ function showBar() { dom.bar.classList.add("show"); }
 function hideBar() { dom.bar.classList.remove("show"); dom.barFill.style.width = "0%"; }
 
 function renderDownloadProgress() {
+  if (!state.busy) return;   /* the run already ended on an error: leave its message up */
   let loaded = 0, total = 0;
   for (const k in download.files) { loaded += download.files[k].loaded; total += download.files[k].total; }
   if (total > 0) {
@@ -3514,6 +3519,7 @@ async function run() {
   dom.cmpWrap.hidden = true;
   resetStages();
 
+  const file = state.file;   /* another file may be chosen while this one is read */
   const language = dom.lang.value;
   const task = state.task;
   const entry = MODELS.find((x) => x.id === dom.model.value) || MODELS[0];
@@ -3527,7 +3533,7 @@ async function run() {
     setStage("model", "active");
     setStatus("Preparing model and extracting audio\u2026");
 
-    const decodePromise = fileToMono16k(state.file, (s) => setStatus(s))
+    const decodePromise = fileToMono16k(file, (s) => setStatus(s))
       .then((audio) => { setStage("decode", "done"); return audio; });
 
     const loadPromise = (state.loadedModel === model)
@@ -3572,9 +3578,9 @@ async function run() {
     startTranscribeUI();
     transcribeProgress.totalWindows = bundles.length || 1;
 
-    state.result = { text: "", chunks: [], elapsed: 0 };
-    state.bundles = bundles;
-    state.spans = [];
+    state.result = { text: "", chunks: [], elapsed: 0, file, model: entry.id };
+    const spans = [];
+    if (state.file === file) { state.bundles = bundles; state.spans = spans; }
     state.runOpts = { language, task };
     let elapsed = 0;
     for (let r = 0; r < bundles.length; r++) {
@@ -3593,7 +3599,7 @@ async function run() {
         lastStart = st;
         state.result.chunks.push({ timestamp: [st, en], text: c.text });
       }
-      state.spans.push([from, state.result.chunks.length]);
+      spans.push([from, state.result.chunks.length]);
       appendSegments(state.result.chunks, from, seconds, true);
       syncEditedText();
 
@@ -3650,8 +3656,9 @@ async function compareBundles() {
   const { language, task } = state.runOpts;
   const pack = entry.packed ? packFor(entry, dom.build.value, language, task) : null;
   const model = pack ? pack.url : entry.id;
-  const primary = MODELS.find((x) => x.id === dom.model.value) || MODELS[0];
-  const n = state.bundles.length;
+  const primary = MODELS.find((x) => x.id === (state.result.model || dom.model.value)) || MODELS[0];
+  const bundles = state.bundles, spans = state.spans;
+  const n = bundles.length;
   relay.log("compare", { a: primary.name, b: entry.name, pack: pack ? pack.url.replace(entry.cohere ? COHERE_BASE : PACK_BASE, "") : null, bundles: n });
 
   state.phase = "compare";
@@ -3675,18 +3682,18 @@ async function compareBundles() {
       setStatus("Comparing with Whisper " + entry.name + " · bundle " + (r + 1) + "/" + n);
       dom.barFill.style.width = ((r / n) * 100).toFixed(1) + "%";
       dom.cmpPartial.textContent = "";
-      const built = materializeBundle(state.bundles[r], state.audio, TARGET_RATE, seamSamples);
+      const built = materializeBundle(bundles[r], state.audio, TARGET_RATE, seamSamples);
       const spanS = built.buffer.length / TARGET_RATE;
       const out = await transcribe(built.buffer, language, task, spanS > 30 ? 30 : 0);
       elapsed += out.elapsed || 0;
-      const [c0, c1] = state.spans[r];
+      const [c0, c1] = spans[r];
       const aText = state.result.chunks.slice(c0, c1).map((c) => (c.text || "").trim()).filter(Boolean).join(" ");
       const bText = (out.chunks && out.chunks.length
         ? out.chunks.map((c) => (c.text || "").trim()).filter(Boolean).join(" ") : (out.text || "")).trim();
       const d = A2T.diff(aText, bText);
       if (d.hunks) { differ++; hunks += d.hunks; }
       words += d.words; agreeing += (d.agree || 0) * d.words;
-      dom.cmpRows.appendChild(makeCompareRow(state.bundles[r], d));
+      dom.cmpRows.appendChild(makeCompareRow(bundles[r], d));
     }
     dom.cmpStat.className = "cmp-stat" + (differ ? "" : " same");
     dom.cmpStat.textContent = differ
@@ -3955,7 +3962,7 @@ function setResultMeta(out, audioSeconds, editable) {
 
   const rt = audioSeconds > 0 ? (audioSeconds / out.elapsed).toFixed(1) + "\u00d7 real-time" : "";
   dom.metaline.textContent = [
-    dom.model.value.split("/").pop(),
+    (out.model || dom.model.value).split("/").pop(),
     DEVICE.toUpperCase(),
     fmtClock(audioSeconds) + " audio",
     out.elapsed.toFixed(1) + "s compute",
@@ -4001,11 +4008,11 @@ function fmtClock(sec) {
   return (h ? pad(h) + ":" : "") + pad(m) + ":" + pad(s);
 }
 function fmtSrtTime(sec) {
-  sec = Math.max(0, sec || 0);
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = Math.floor(sec % 60);
-  const ms = Math.floor((sec - Math.floor(sec)) * 1000);
+  const all = Math.round(Math.max(0, sec || 0) * 1000);   /* whole milliseconds: 1.2 s must not come out as 1,199 */
+  const h = Math.floor(all / 3600000);
+  const m = Math.floor((all % 3600000) / 60000);
+  const s = Math.floor((all % 60000) / 1000);
+  const ms = all % 1000;
   const pad = (x, n) => String(x).padStart(n || 2, "0");
   return pad(h) + ":" + pad(m) + ":" + pad(s) + "," + pad(ms, 3);
 }
@@ -4029,7 +4036,8 @@ function downloadBlob(filename, text, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function baseName() {
-  const n = (state.file && state.file.name) || "transcript";
+  const f = (state.result && state.result.file) || state.file;
+  const n = (f && f.name) || "transcript";
   return n.replace(/\.[^.]+$/, "") || "transcript";
 }
 
@@ -4100,7 +4108,8 @@ function parseTxtToChunks(text) {
    ========================================================================= */
 function syncEditedText() {
   if (!state.result || !state.result.chunks) return;
-  state.result.text = state.result.chunks.map(function (c) { return (c.text || "").trim(); }).filter(Boolean).join(" ");
+  /* a loaded .txt keeps its lines */
+  state.result.text = state.result.chunks.map(function (c) { return (c.text || "").trim(); }).filter(Boolean).join(state.result.sep || " ");
 }
 async function loadForEditing() {
   const af = state.editAudio;
@@ -4140,7 +4149,7 @@ async function loadForEditing() {
     const text = await tf.text();
     const isSrt = /\.srt$/i.test(tf.name) || /-->/.test(text);
     const chunks = isSrt ? parseSrt(text) : parseTxtToChunks(text);
-    state.result = { text: "", chunks: chunks, elapsed: null };
+    state.result = { text: "", chunks: chunks, elapsed: null, file: af, sep: isSrt ? " " : "\n" };
     syncEditedText();
     dom.results.classList.add("show");
     renderResult(state.result, audioSeconds, true);
@@ -4158,13 +4167,19 @@ async function loadForEditing() {
 /* =========================================================================
    Wiring
    ========================================================================= */
+/* file names are shown as text: one can hold markup */
+function showFileMeta(node, file, type) {
+  const b = document.createElement("b");
+  b.textContent = file.name;
+  node.replaceChildren(b, " \u00b7 " + fmtBytes(file.size) + (type ? " \u00b7 " + type : ""));
+}
 function acceptFile(file) {
   if (!file) return;
   state.file = file;
   state.bundles = state.spans = null;   /* a compare chosen from now on waits for this file's run */
   dom.drop.classList.add("has-file");
   dom.filemeta.hidden = false;
-  dom.filemeta.innerHTML = "<b>" + file.name + "</b> \u00b7 " + fmtBytes(file.size) + (file.type ? " \u00b7 " + file.type : "");
+  showFileMeta(dom.filemeta, file, file.type);
   dom.run.disabled = state.busy;
   setStatus("Ready.");
   console.log("[file] %s (%s, %d bytes)", file.name, file.type, file.size);
@@ -4195,7 +4210,7 @@ function acceptEditFile(slot, file) {
   state[slot] = file;
   zone.classList.add("has-file");
   meta.hidden = false;
-  meta.innerHTML = "<b>" + file.name + "</b> \u00b7 " + fmtBytes(file.size);
+  showFileMeta(meta, file);
   console.log("[edit-file] %s = %s (%d bytes)", slot, file.name, file.size);
   updateEditLoadState();
 }

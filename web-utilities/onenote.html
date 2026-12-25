@@ -48,6 +48,7 @@
         #result {
             margin-top: 20px;
             display: none;
+            overflow-wrap: anywhere;
         }
     </style>
 <meta property="og:image" content="https://austegard.com/images/og/web-utilities-onenote.jpg">
@@ -87,7 +88,26 @@
     <script>
     /* Get the full query string including any '#' parts */
     function getFullQueryString() {
-        return window.location.href.split('?')[1] || '';
+        const href = window.location.href, start = href.indexOf('?');
+        return start === -1 ? '' : href.slice(start + 1);
+    }
+
+    /* A link made by the form is encoded whole. One appended by hand is used as it is, apart from the
+       braces, which some applications encode: its %23 and %26 stand for a # or & in a name. */
+    function decodeQuery(query) {
+        if (query.includes('/')) return query.replace(/%7B/gi, '{').replace(/%7D/gi, '}');
+        try {
+            return decodeURIComponent(query);
+        } catch (e) {
+            return query;
+        }
+    }
+
+    /* Show a URL as a link. It comes from the query string, so it must never be parsed as HTML. */
+    function showLink(element, url) {
+        const link = document.createElement('a');
+        link.textContent = link.href = url;
+        element.replaceChildren(link);
     }
 
     /* Extract OneNote link from the query string */
@@ -113,8 +133,8 @@
             resultDiv.style.display = 'block';
 
             // Update example links
-            oneNoteExample.innerHTML = `<a href="${oneNoteUrl}">${oneNoteUrl}</a>`;
-            forwarderExample.innerHTML = `<a href="${forwarderUrl}">${forwarderUrl}</a>`;
+            showLink(oneNoteExample, oneNoteUrl);
+            showLink(forwarderExample, forwarderUrl);
         } else {
             resultDiv.style.display = 'none';
         }
@@ -131,7 +151,7 @@
     }
 
     const thisUrl = `${window.location.protocol}//${window.location.host}${window.location.pathname}`;
-    const fullQuery = decodeURIComponent(getFullQueryString());
+    const fullQuery = decodeQuery(getFullQueryString());
     const oneNoteUrl = getOneNoteLink(fullQuery);
 
     /* Update links and redirect if a URL is provided */

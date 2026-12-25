@@ -205,7 +205,7 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
 (() => {
 'use strict';
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-const { PDFDocument, StandardFonts, rgb, degrees, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList } = PDFLib;
+const { PDFDocument, StandardFonts, rgb, degrees, PDFName, PDFBool, PDFHexString, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList } = PDFLib;
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -222,13 +222,16 @@ const S = {
 
 /* ---------- loading ---------- */
 async function loadBytes(buf, name) {
-  S.bytes = new Uint8Array(buf);
-  S.name = (name || 'document.pdf').replace(/[?#].*$/, '');
+  const bytes = new Uint8Array(buf);
+  let pdf;
   try {
-    S.pdf = await pdfjsLib.getDocument({ data: S.bytes.slice() }).promise;
+    pdf = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
   } catch (e) {
     toast('Could not open that PDF: ' + (e.message || e), 5000); return;
   }
+  // only now replace the open document, so a file that fails to open can't end up in its download
+  S.bytes = bytes; S.name = name || 'document.pdf'; S.pdf = pdf;
+  S.locked = !!(await pdf.getPermissions().catch(() => null));
   S.items = []; S.fields = new Map(); S.sel = null; S.fit = true;
   S.pages = [];
   for (let i = 1; i <= S.pdf.numPages; i++) {
@@ -241,8 +244,10 @@ async function loadBytes(buf, name) {
   document.title = S.name + ' · PDF Fill & Sign';
   buildPages();
   const nf = new Set(S.pages.flatMap(p => p.annots.filter(isField).map(a => a.fieldName))).size;
-  hint(nf ? `${nf} form field${nf > 1 ? 's' : ''} found. Fill them in, or pick a tool and click the page.` : 'No form fields. Pick a tool above and click where it belongs.');
+  if (S.locked) { hint(LOCKED); toast(LOCKED, 9000); }
+  else hint(nf ? `${nf} form field${nf > 1 ? 's' : ''} found. Fill them in, or pick a tool and click the page.` : 'No form fields. Pick a tool above and click where it belongs.');
 }
+const LOCKED = 'This PDF is locked against editing, so what you add here cannot be saved into it. Print it to a new PDF first and open that one.';
 async function loadUrl(url) {
   try {
     const r = await fetch(url);
@@ -307,10 +312,13 @@ function buildFields(P) {
       if (a.maxLen) inp.maxLength = a.maxLen;
       inp.addEventListener('input', () => { st.value = inp.value; st.dirty = true; syncSiblings(a.fieldName, inp); });
     } else if (a.fieldType === 'Btn' && a.checkBox) {
-      const st = fieldState(a.fieldName, { kind: 'check', value: !!a.fieldValue && a.fieldValue !== 'Off', dirty: false });
+      // boxes that share a name each have their own on-value ("Single", "Married"…): the value is the ticked one's
+      const on = a.exportValue || 'Yes';
+      const st = fieldState(a.fieldName, { kind: 'check', value: 'Off', dirty: false });
+      if (!st.dirty && a.fieldValue && a.fieldValue !== 'Off') st.value = a.fieldValue;
       box.classList.add('check');
-      inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = st.value;
-      inp.addEventListener('change', () => { st.value = inp.checked; st.dirty = true; syncSiblings(a.fieldName, inp); });
+      inp = document.createElement('input'); inp.type = 'checkbox'; inp.value = on; inp.checked = st.value === on;
+      inp.addEventListener('change', () => { st.value = inp.checked ? on : 'Off'; st.dirty = true; syncSiblings(a.fieldName, inp); });
     } else if (a.fieldType === 'Btn' && a.radioButton) {
       const st = fieldState(a.fieldName, { kind: 'radio', value: a.fieldValue && a.fieldValue !== 'Off' ? a.fieldValue : null, dirty: false });
       box.classList.add('check');
@@ -334,7 +342,7 @@ function buildFields(P) {
 }
 function syncSiblings(name, src) {
   for (const o of $$('[data-field]')) if (o !== src && o.dataset.field === name) {
-    if (o.type === 'checkbox') o.checked = src.checked; else if (o.type !== 'radio') o.value = src.value;
+    if (o.type === 'checkbox') o.checked = src.checked && o.value === src.value; else if (o.type !== 'radio') o.value = src.value;
   }
 }
 
@@ -693,16 +701,43 @@ function useImage(src) {
 
 /* ---------- export ---------- */
 const WINANSI_OK = /^[\x20-\x7E\xA0-\xFF€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]*$/;
-function safeText(s) { return [...s].map(ch => WINANSI_OK.test(ch) ? ch : '?').join(''); }
+// Helvetica in a PDF has no Ł, Greek, 日本…: such a line is drawn with the browser's fonts and placed as a picture.
+async function linePng(doc, line, size) {
+  const k = Math.min(6, 8000 / (line.length * size)), px = size * k, font = `${px}px Helvetica, Arial, sans-serif`;
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  x.font = font; c.width = Math.ceil(x.measureText(line).width + px * 0.4); c.height = Math.ceil(px * 1.5);
+  x.font = font; x.fillText(line, 0, px * 1.1);
+  return { img: await doc.embedPng(c.toDataURL('image/png')), w: c.width / k, h: c.height / k, below: c.height / k - size * 1.1 };
+}
+function setCheck(f, value) {
+  const widgets = f.acroField.getWidgets(), names = widgets.map(w => w.getOnValue());
+  if (value === 'Off') { f.uncheck(); return; }
+  if (new Set(names).size < 2) { f.check(); return; }
+  const on = names.find(n => n && n.decodeText() === value);
+  if (!on) throw new Error('no such option: ' + value);
+  f.acroField.dict.set(PDFName.of('V'), on);
+  widgets.forEach((w, i) => w.setAppearanceState(names[i] === on ? on : PDFName.of('Off')));
+}
+function setChoice(f, value, font) {
+  if (!value) { f.clear(); return; }
+  // pdf-lib picks by the text shown in the list; the form itself stores the option's export value
+  const o = f.acroField.getOptions().find(o => (o.value || o.display).decodeText() === value);
+  const shown = o ? (o.display || o.value).decodeText() : value;
+  f.select(shown);
+  if (shown === value) return;
+  try { f.defaultUpdateAppearances(font); } finally { f.acroField.dict.set(PDFName.of('V'), PDFHexString.fromText(value)); }
+}
 
 async function exportPdf() {
   const btn = $('#saveBtn'); btn.disabled = true;
   try {
     document.activeElement?.blur?.();
+    if (S.locked) { toast(LOCKED, 9000); return; }
     const doc = await PDFDocument.load(S.bytes, { ignoreEncryption: true });
+    if (doc.isEncrypted) { toast(LOCKED, 9000); return; }
     const helv = await doc.embedFont(StandardFonts.Helvetica);
     const pages = doc.getPages();
-    const problems = [];
+    const problems = [], redraw = [];
 
     // form fields
     let form = null;
@@ -713,7 +748,7 @@ async function exportPdf() {
         try {
           const f = form.getField(name);
           if (st.kind === 'text' && f instanceof PDFTextField) f.setText(st.value || undefined);
-          else if (st.kind === 'check' && f instanceof PDFCheckBox) st.value ? f.check() : f.uncheck();
+          else if (st.kind === 'check' && f instanceof PDFCheckBox) setCheck(f, st.value);
           else if (st.kind === 'radio' && f instanceof PDFRadioGroup) {
             if (st.value != null) {
               const opts = f.getOptions();
@@ -721,8 +756,19 @@ async function exportPdf() {
               f.select(opts.includes(st.value) ? st.value : /^\d+$/.test(st.value) && opts[+st.value] !== undefined ? opts[+st.value] : st.value);
             }
           }
-          else if (st.kind === 'choice' && (f instanceof PDFDropdown || f instanceof PDFOptionList)) { st.value ? f.select(st.value) : f.clear(); }
+          else if (st.kind === 'choice' && (f instanceof PDFDropdown || f instanceof PDFOptionList)) setChoice(f, st.value, helv);
         } catch (e) { problems.push(name); console.warn('field', name, e); }
+      }
+      // one value Helvetica can't write must not cost the other fields their appearance: leave that one to the viewer
+      for (const f of form.getFields()) {
+        if (!f.needsAppearancesUpdate()) continue;
+        try { f.defaultUpdateAppearances(helv); }
+        catch (e) {
+          console.warn('appearance', f.getName(), e);
+          f.acroField.getWidgets().forEach(w => w.dict.delete(PDFName.of('AP')));
+          form.acroForm.dict.set(PDFName.of('NeedAppearances'), PDFBool.True);
+          redraw.push(f.getName());
+        }
       }
     }
 
@@ -740,14 +786,21 @@ async function exportPdf() {
           pg.drawLine({ start: b, end: c, thickness, color, lineCap: 1 });
           continue;
         }
-        lines.forEach((line, i) => {
-          if (!line) return;
-          const [px, py] = P.vp1.convertToPdfPoint(it.x, it.y + it.size * (0.93 + 1.2 * i));
-          pg.drawText(safeText(line), {
+        for (const [i, line] of lines.entries()) {
+          if (!line) continue;
+          const base = it.y + it.size * (0.93 + 1.2 * i);
+          if (!WINANSI_OK.test(line)) {
+            const p = await linePng(doc, line, it.size);
+            const [px, py] = P.vp1.convertToPdfPoint(it.x, base + p.below);
+            pg.drawImage(p.img, { x: px, y: py, width: p.w, height: p.h, rotate: degrees(rot) });
+            continue;
+          }
+          const [px, py] = P.vp1.convertToPdfPoint(it.x, base);
+          pg.drawText(line, {
             x: px, y: py, size: it.size, font: helv,
             color: rgb(0, 0, 0), rotate: degrees(rot),
           });
-        });
+        }
       } else {
         const bytes = await (await fetch(it.src)).arrayBuffer();
         const img = await doc.embedPng(bytes);
@@ -756,11 +809,11 @@ async function exportPdf() {
       }
     }
 
-    if (form && $('#flatten').checked) {
+    if (form && $('#flatten').checked && !redraw.length) {
       try { form.flatten(); } catch (e) { problems.push('(flatten)'); console.warn(e); }
     }
     let out;
-    try { out = await doc.save(); }
+    try { out = await doc.save({ updateFieldAppearances: !redraw.length }); }
     catch (e) { console.warn('save with appearances failed, retrying', e); out = await doc.save({ updateFieldAppearances: false }); problems.push('(appearances)'); }
 
     const base = S.name.replace(/\.pdf$/i, '');
@@ -768,7 +821,9 @@ async function exportPdf() {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = base + '-filled.pdf';
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-    toast(problems.length ? 'Saved, but some fields could not be written: ' + problems.join(', ') : 'Saved ' + a.download, problems.length ? 6000 : 2400);
+    toast(problems.length ? 'Saved, but some fields could not be written: ' + problems.join(', ')
+      : redraw.length ? 'Saved ' + a.download + ($('#flatten').checked ? ', not flattened' : '') + '. Letters outside Western European are drawn by your PDF viewer, so check how these fields look: ' + redraw.join(', ')
+      : 'Saved ' + a.download, problems.length || redraw.length ? 8000 : 2400);
     window.__lastExport = out;
   } catch (e) {
     console.error(e);

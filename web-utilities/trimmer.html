@@ -27,6 +27,19 @@
     import { useState, useEffect, useMemo } from 'preact/hooks';
     import { html } from 'htm/preact';
 
+    const BLOCK = new Set('address article aside blockquote body br caption center col colgroup dd details dialog div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr legend li link main menu meta nav ol optgroup option p pre script section select style summary table tbody td template tfoot th thead tr ul'.split(' '));
+    // Whitespace the way a browser shows it: one space between inline content, none beside a block's edge
+    function nodeText(node) {
+      const parent = node.parentNode;
+      if (parent.closest('pre, textarea')) return node.textContent;
+      if (parent.localName === 'script' || parent.localName === 'style') return node.textContent.trim();
+      const atEdge = sibling => BLOCK.has((sibling || parent).localName);
+      let text = node.textContent.replace(/[ \t\n\r\f]+/g, ' ');
+      if (atEdge(node.previousSibling)) text = text.replace(/^ /, '');
+      if (atEdge(node.nextSibling)) text = text.replace(/ $/, '');
+      return text;
+    }
+
     // HTML parsing and analysis utilities
     function parseHtmlToTree(htmlString) {
       const parser = new DOMParser();
@@ -34,11 +47,12 @@
       
       function nodeToObject(node, path = '', index = 0) {
         if (node.nodeType === Node.TEXT_NODE) {
-          const text = node.textContent.trim();
+          const text = nodeText(node);
           if (!text) return null;
           return {
             type: 'text',
             content: text,
+            raw: /^(script|style|xmp|iframe|noembed|noframes|plaintext)$/.test(node.parentNode.localName),
             size: text.length,
             path: `${path}/text[${index}]`,
             enabled: true
@@ -119,6 +133,14 @@
       return tables; // Don't sort by size, keep document order
     }
 
+    // The part of a pattern's signature that comes from the elements around it
+    function contextInside(node, parentContext) {
+      return node.tag === 'table' ? 'table' : 
+             node.tag === 'tbody' ? parentContext + '>tbody' :
+             node.tag === 'thead' ? parentContext + '>thead' :
+             parentContext;
+    }
+
     function analyzeRepeatingPatterns(tree) {
       const patterns = new Map();
       
@@ -148,10 +170,7 @@
           }
           
           // Traverse children with updated context
-          const newContext = node.tag === 'table' ? 'table' : 
-                            node.tag === 'tbody' ? parentContext + '>tbody' :
-                            node.tag === 'thead' ? parentContext + '>thead' :
-                            parentContext;
+          const newContext = contextInside(node, parentContext);
           
           node.children?.forEach(child => traverse(child, newContext));
         }
@@ -165,16 +184,19 @@
         .sort((a, b) => b.totalSize - a.totalSize);
     }
 
+    const escapeText = s => s.replace(/&/g, '&amp;').replace(/\u00a0/g, '&nbsp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const escapeAttr = s => s.replace(/&/g, '&amp;').replace(/\u00a0/g, '&nbsp;').replace(/"/g, '&quot;');
+
     function reconstructHtml(tree) {
       if (!tree || !tree.enabled) return '';
       
       if (tree.type === 'text') {
-        return tree.content;
+        return tree.raw ? tree.content : escapeText(tree.content);
       }
       
       if (tree.type === 'element') {
         const attrs = Object.entries(tree.attributes)
-          .map(([key, value]) => `${key}="${value}"`)
+          .map(([key, value]) => `${key}="${escapeAttr(value)}"`)
           .join(' ');
         
         const attrsStr = attrs ? ` ${attrs}` : '';
@@ -254,24 +276,20 @@
     function keepFirstNOfPattern(tree, pattern, keepCount) {
       let foundCount = 0;
       
-      function processNode(node) {
-        if (node.type === 'element') {
-          const classStr = node.attributes.class || '';
-          const idStr = node.attributes.id || '';
-          const nodeSignature = `${pattern.context}>${node.tag}${classStr ? `.${classStr.split(' ')[0]}` : ''}${idStr ? `#${idStr}` : ''}`;
-          
-          if (nodeSignature === pattern.signature) {
-            foundCount++;
-            if (foundCount > keepCount) {
-              return { ...node, enabled: false, children: node.children?.map(processNode) };
-            }
-          }
-        }
+      function processNode(node, context) {
+        if (node.type !== 'element') return node;
         
-        return { ...node, children: node.children?.map(processNode) };
+        const classStr = node.attributes.class || '';
+        const idStr = node.attributes.id || '';
+        const nodeSignature = `${context}>${node.tag}${classStr ? `.${classStr.split(' ')[0]}` : ''}${idStr ? `#${idStr}` : ''}`;
+        let enabled = node.enabled;
+        if (nodeSignature === pattern.signature) enabled = ++foundCount <= keepCount;
+        
+        const inside = contextInside(node, context);
+        return { ...node, enabled, children: node.children.map(child => processNode(child, inside)) };
       }
       
-      return processNode(tree);
+      return processNode(tree, '');
     }
 
     // UI Components
@@ -281,6 +299,7 @@
       const indent = depth * 16;
       
       if (node.type === 'text') {
+        if (!node.content.trim()) return null;
         if (!showPreview && node.content.length > 200) return null;
         
         const preview = node.content.length > 60 
@@ -569,15 +588,16 @@
             }
             
             keptRows++;
-            if (keptRows > keepCount) {
-              return { ...node, enabled: false, children: node.children?.map(trimRows) };
-            }
+            return { ...node, enabled: keptRows <= keepCount, children: node.children?.map(trimRows) };
           }
           
           return { ...node, children: node.children?.map(trimRows) };
         }
         
-        setParsedTree(trimRows(parsedTree));
+        // only the table the button belongs to
+        const trimTable = node => node.path === table.table.path ? trimRows(node)
+          : { ...node, children: node.children?.map(trimTable) };
+        setParsedTree(trimTable(parsedTree));
       };
       
       const copyToClipboard = async () => {
@@ -700,10 +720,13 @@
                 ${activeTab === 'preview' && parsedTree && html`
                   <div class="space-y-4">
                     <div class="text-sm font-medium text-gray-700">Rendered Preview:</div>
-                    <div 
-                      class="border border-gray-200 rounded-lg p-4 max-h-96 overflow-auto bg-white"
-                      dangerouslySetInnerHTML=${{ __html: trimmedHtml }}
-                    ></div>
+                    <!-- sandboxed: the pasted HTML must not run in this site's origin -->
+                    <iframe 
+                      class="w-full h-96 border border-gray-200 rounded-lg bg-white"
+                      title="Rendered preview"
+                      sandbox=""
+                      srcdoc=${trimmedHtml}
+                    ></iframe>
                   </div>
                 `}
                 

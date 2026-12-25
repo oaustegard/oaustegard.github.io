@@ -43,7 +43,8 @@ self.addEventListener('activate', (event) => {
     caches.keys()
       .then((keys) => Promise.all(
         keys
-          .filter((k) => k !== SHELL_CACHE && k !== SHARE_CACHE)
+          // the cache list is shared by every page on the site: only this tool's own old ones go
+          .filter((k) => k.startsWith('pdf2page-') && k !== SHELL_CACHE && k !== SHARE_CACHE)
           .map((k) => caches.delete(k))
       ))
       .then(() => self.clients.claim())

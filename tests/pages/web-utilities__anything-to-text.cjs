@@ -1,0 +1,147 @@
+// The engines are stand-ins, so what is tested is the page around them. The OCR stand-in takes
+// 600 ms and reads every image as its size ("read 300x100"), which shows a mix-up between files;
+// the speech stand-in takes 3 s and hears two segments.
+const fs = require('fs');
+const FAKE_OCR = `window.TESS_OCR_URL = 'data:text/javascript,' + encodeURIComponent('export async function createReader() { return { name: "stand-in", async read(c) { const text = "read " + c.width + "x" + c.height; await new Promise(r => setTimeout(r, 600)); return { items: [{ text, confidence: 0.99, box: { x: 10, y: 10, width: 100, height: 20 } }], meanConf: 0.99 }; } }; }');`;
+const FAKE_ASR = 'data:text/javascript,' + encodeURIComponent(`onmessage = async e => {
+  if (e.data.type === "load") return postMessage({ type: "ready", model: e.data.model });
+  await new Promise(r => setTimeout(r, 3000));
+  postMessage({ type: "complete", text: "", chunks: [{ timestamp: [0, 1.2], text: " Hello there." }, { timestamp: [1.2, 2], text: " Goodbye." }], elapsed: 1 });
+}`);
+const libraries = async ({ mock }) => {
+  await mock('https://esm.sh/ppu-paddle-ocr@**', { contentType: 'text/javascript', body: 'export class PaddleOcrService {}' });
+  await mock('https://esm.sh/pdfjs-dist@**', { contentType: 'text/javascript', body: 'export const GlobalWorkerOptions = {}; export const getDocument = () => ({ promise: Promise.reject(new Error("Invalid PDF structure.")) });' });
+};
+const OCR = { url: '/web-utilities/anything-to-text.html?mode=ocr&ocr=tesseract', init: FAKE_OCR, before: libraries };
+const ASR = { url: '/web-utilities/anything-to-text.html?mode=transcribe&asr=tiny&packworker=' + encodeURIComponent(FAKE_ASR), before: libraries };
+const picture = async (page, name, w, h) => ({ name, mimeType: 'image/png', buffer: Buffer.from(await page.evaluate(async ([w, h]) => {
+  const c = new OffscreenCanvas(w, h), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
+  return [...new Uint8Array(await (await c.convertToBlob()).arrayBuffer())];
+}, [w, h])) });
+// two seconds of a 220 Hz tone, loud enough to pass for speech
+const tone = name => {
+  const n = 32000, b = Buffer.alloc(44 + 2 * n);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + 2 * n, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(16000, 24); b.writeUInt32LE(32000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(2 * n, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(12000 * Math.sin(i * 220 * 2 * Math.PI / 16000)), 44 + 2 * i);
+  return { name, mimeType: 'audio/wav', buffer: b };
+};
+const ready = page => page.waitForFunction(() => /^Ready/.test(document.querySelector('#status').textContent));
+const cards = page => page.$$eval('#pages .page', ds => ds.map(d => [d.querySelector('.pg-name').textContent, d.querySelector('.badge').textContent, d.querySelector('.out').innerText]));
+const save = async (page, button) => {
+  const [d] = await Promise.all([page.waitForEvent('download'), page.click(button)]);
+  return { name: d.suggestedFilename(), text: fs.readFileSync(await d.path(), 'utf8') };
+};
+module.exports = {
+  page: '/web-utilities/anything-to-text.html',
+  checks: [{
+    name: 'an image is read and exported as .txt, .md, .json and .html',
+    ...OCR, phone: true,
+    async run({ page, expect }) {
+      await ready(page);
+      await page.setInputFiles('#file', await picture(page, 'note <b>.png', 300, 100));
+      await expect(page.locator('#status')).toHaveText('Done.', { timeout: 12000 });
+      expect(await cards(page)).toEqual([['note <b>.png', 'done', 'read 300x100']]);
+      expect((await save(page, '#txt')).text).toBe('=== note <b>.png ===\nread 300x100');
+      expect((await save(page, '#md')).text).toContain('read 300x100');
+      const [p] = JSON.parse((await save(page, '#json')).text);
+      expect([p.image, p.text, p.page_px, p.segments[0].bbox]).toEqual(['note <b>.png', 'read 300x100', { w: 300, h: 100 }, [0.03333, 0.1, 0.33333, 0.2]]);
+      expect((await save(page, '#html')).text).toContain('note &lt;b&gt;.png');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    },
+  }, {
+    name: 'files added during a run are read in turn, and Clear waits for the run to end',
+    ...OCR,
+    async run({ page, expect, sleep }) {
+      await ready(page);
+      await page.setInputFiles('#file', [await picture(page, 'a.png', 300, 100), await picture(page, 'b.png', 200, 150)]);
+      await sleep(250);
+      await page.setInputFiles('#file', await picture(page, 'c.png', 120, 90));
+      await expect(page.locator('#pages .page')).toHaveCount(3);
+      expect(await page.evaluate(() => ['#stop', '#clear'].map(q => document.querySelector(q).disabled))).toEqual([false, true]);
+      await expect(page.locator('#status')).toHaveText('Done.', { timeout: 12000 });
+      expect(await cards(page)).toEqual([['a.png', 'done', 'read 300x100'], ['b.png', 'done', 'read 200x150'], ['c.png', 'done', 'read 120x90']]);
+      await page.click('#clear');
+      expect(await cards(page)).toEqual([]);
+    },
+  }, {
+    name: 'a file added while a turned page is read again is read too',
+    ...OCR,
+    async run({ page, expect }) {
+      await ready(page);
+      await page.setInputFiles('#file', await picture(page, 'a.png', 300, 100));
+      await expect(page.locator('#status')).toHaveText('Done.', { timeout: 12000 });
+      await page.click('.rot[data-deg="90"]');
+      await expect(page.locator('#stop')).toBeEnabled();
+      await page.setInputFiles('#file', await picture(page, 'b.png', 200, 150));
+      await expect.poll(() => cards(page), { timeout: 9000 }).toEqual([['a.png', 'done', 'read 100x300'], ['b.png', 'done', 'read 200x150']]);
+    },
+  }, {
+    name: 'a PDF gives its text, and Clear takes its pages away again',
+    ...OCR, before: undefined, live: true,   // the real pdf.js: Clear broke when version 6 dropped a method
+    async run({ page, expect }) {
+      await ready(page);
+      const words = 'The quick brown fox jumps over the lazy dog 0123456789', draw = `BT /F1 10 Tf 20 50 Td (${words}) Tj ET`;
+      const pdf = `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 100]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length ${draw.length}>>stream\n${draw}\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n`;
+      await page.setInputFiles('#file', { name: 'fox.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf) });
+      await expect(page.locator('#status')).toHaveText('Done.', { timeout: 12000 });
+      expect(await cards(page)).toEqual([['fox.pdf p.1', 'done', words]]);
+      await page.click('#clear');
+      expect(await cards(page)).toEqual([]);
+      await expect(page.locator('#clear')).toBeDisabled();
+    },
+  }, {
+    name: 'a PDF that cannot be opened says so on its own card while the other file is read',
+    ...OCR,
+    async run({ page, expect }) {
+      await ready(page);
+      await page.setInputFiles('#file', [{ name: 'broken.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7 nothing') }, await picture(page, 'a.png', 300, 100)]);
+      await expect(page.locator('#status')).toHaveText('Done.', { timeout: 12000 });
+      expect(await cards(page)).toEqual([['broken.pdf', 'error', 'Invalid PDF structure.'], ['a.png', 'done', 'read 300x100']]);
+    },
+  }, {
+    name: 'a recording dropped during a transcription does not end it, and downloads keep the name of the file they came from',
+    ...ASR,
+    async run({ page, expect }) {
+      await page.setInputFiles('#file', tone('first.wav'));
+      await page.click('#tr-run');
+      await expect(page.locator('#tr-status')).toContainText('Transcribing', { timeout: 9000 });
+      await page.setInputFiles('#file', tone('second.wav'));
+      await expect(page.locator('#tr-status')).toContainText('Done in', { timeout: 9000 });
+      expect(await save(page, '#dl-txt')).toEqual({ name: 'first.txt', text: 'Hello there. Goodbye.' });
+      const srt = await save(page, '#dl-srt');
+      expect(srt.name).toBe('first.srt');
+      expect(srt.text).toContain('1\n00:00:00,000 --> 00:00:01,200\nHello there.\n\n2\n00:00:01,200 --> ');
+    },
+  }, {
+    name: 'a recording that cannot be decoded leaves its error up while the model is still downloading',
+    ...ASR,
+    url: '/web-utilities/anything-to-text.html?mode=transcribe&asr=tiny&packworker=' + encodeURIComponent('data:text/javascript,' + encodeURIComponent(`onmessage = () => {
+      let n = 0; setInterval(() => postMessage({ type: "download", payload: { status: "progress", file: "model.bin", loaded: ++n * 1e6, total: 1e9 } }), 100);
+    }`)),
+    async before({ mock }) { await libraries({ mock }); await mock('https://cdn.jsdelivr.net/npm/@ffmpeg/**', { status: 404 }); },
+    async run({ page, expect, sleep }) {
+      await page.setInputFiles('#file', { name: 'noise.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('not audio') });
+      await page.click('#tr-run');
+      await expect(page.locator('#tr-status .err')).toContainText('Audio extraction failed', { timeout: 9000 });
+      await sleep(600);
+      await expect(page.locator('#tr-status')).toContainText('Audio extraction failed');
+    },
+  }, {
+    name: 'a file name with markup is shown as text, and an edited .txt keeps its lines',
+    ...ASR,
+    async run({ page, expect, sleep }) {
+      const evil = '<img src=x onerror="window.__xss=1">';
+      await page.setInputFiles('#file', tone(evil + '.wav'));
+      await expect(page.locator('#filemeta')).toContainText(evil);
+      await page.click('#tab-edit');
+      await page.setInputFiles('#edit-audio', tone(evil + '.wav'));
+      await page.setInputFiles('#edit-transcript', { name: evil + '.txt', mimeType: 'text/plain', buffer: Buffer.from('First line\nSecond line æøå\n') });
+      await sleep(300);
+      expect(await page.evaluate(() => window.__xss)).toBeUndefined();
+      await page.click('#edit-load');
+      await expect(page.locator('#edit-status')).toContainText('Loaded 2 segment', { timeout: 9000 });
+      expect((await save(page, '#dl-txt')).text).toBe('First line\nSecond line æøå');
+    },
+  }],
+};

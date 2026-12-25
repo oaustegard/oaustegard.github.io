@@ -457,8 +457,13 @@ const App = {
         // Fallback for older browsers
         const du = URL.createObjectURL(blob);
         const img = new Image();
-        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = du; });
+        const ok = await new Promise(res => { img.onload = () => res(true); img.onerror = () => res(false); img.src = du; });
         URL.revokeObjectURL(du);
+        if (!ok) {
+          this._returnToCapture();
+          alert('This browser cannot open that file as a photo. Try a JPEG or PNG.');
+          return;
+        }
         this._srcCanvas = null;
         this.img = img;
         console.log(`Loaded (fallback): ${img.naturalWidth}×${img.naturalHeight}`);

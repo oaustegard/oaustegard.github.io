@@ -109,6 +109,31 @@
             margin-bottom: 0.3rem;
         }
         
+        .panels { display: flex; height: 100vh; }
+
+        /* On a phone the two panels sit under each other; side by side the text ended up off screen */
+        @media (max-width: 767px) {
+            .panels { flex-direction: column; height: auto; }
+            .panels > * { width: 100%; min-width: 0; }
+            .pdf-container { height: 45vh; max-height: none; overflow: auto; }
+            .text-container { max-height: 70vh; }
+        }
+
+        .touch-highlight {
+            position: fixed;
+            left: 50%;
+            bottom: 20px;
+            transform: translateX(-50%);
+            z-index: 60;
+            padding: 12px 20px;
+            border-radius: 999px;
+            color: white;
+            font-weight: 600;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+            -webkit-user-select: none;
+            user-select: none;
+        }
+
         .scroll-sync-indicator {
             position: absolute;
             right: 10px;
@@ -139,7 +164,7 @@
             const [totalPages, setTotalPages] = useState(0);
             const [loading, setLoading] = useState(false);
             const [error, setError] = useState('');
-            const [zoomLevel, setZoomLevel] = useState(100);
+            const [zoomLevel, setZoomLevel] = useState(window.innerWidth < 768 ? 50 : 100);
             const [allText, setAllText] = useState([]);
             const [highlights, setHighlights] = useState({ green: [], red: [] });
             const [currentTool, setCurrentTool] = useState('green');
@@ -147,11 +172,13 @@
             const [activeComment, setActiveComment] = useState(null);
             const [pendingSelection, setPendingSelection] = useState(null);
             const [hasUnsavedHighlights, setHasUnsavedHighlights] = useState(false);
+            const [touchSelection, setTouchSelection] = useState(null);
             
             const pdfContainerRef = useRef();
             const textContainerRef = useRef();
             const renderedPagesRef = useRef(new Set());
             const scrollSyncRef = useRef({ isScrolling: false, lastSync: 0 });
+            const touchRef = useRef(false);
 
             const confirmDiscardHighlights = () => {
                 if (!hasUnsavedHighlights) return true;
@@ -171,6 +198,7 @@
                     setHighlights({ green: [], red: [] });
                     setHasUnsavedHighlights(false);
                     setPendingSelection(null);
+                    setTouchSelection(null);
                     setActiveComment(null);
                     renderedPagesRef.current.clear();
                     
@@ -484,30 +512,53 @@
                 };
             };
 
-            const handleTextSelection = () => {
+            /* Where the current selection sits: one piece per paragraph, as character offsets */
+            const readSelection = () => {
                 const selection = window.getSelection();
-                const selectedText = selection.toString().trim();
-                
-                if (selectedText.length === 0) return;
-
-                console.log('Text selected:', selectedText);
-
-                /* Find which page this selection is on */
+                const text = selection.toString().trim();
+                const container = textContainerRef.current;
+                if (!text || !selection.rangeCount || !container) return null;
                 const range = selection.getRangeAt(0);
-                const pageElement = range.startContainer.parentElement?.closest('[data-page-num]') || 
-                                  range.startContainer.parentElement?.closest('[data-page]');
-                const pageNum = pageElement ? 
-                    (pageElement.dataset.pageNum || pageElement.dataset.page) : 
-                    null;
+
+                const lengthUpTo = (paragraph, node, offset) => {
+                    const r = document.createRange();
+                    r.selectNodeContents(paragraph);
+                    r.setEnd(node, offset);
+                    const part = r.cloneContents();
+                    part.querySelectorAll('.comment-popup').forEach(popup => popup.remove());
+                    return part.textContent.length;
+                };
+
+                const ranges = [];
+                container.querySelectorAll('.text-paragraph').forEach(paragraph => {
+                    if (!range.intersectsNode(paragraph)) return;
+                    const full = lengthUpTo(paragraph, paragraph, paragraph.childNodes.length);
+                    const start = paragraph.contains(range.startContainer) ? lengthUpTo(paragraph, range.startContainer, range.startOffset) : 0;
+                    const end = paragraph.contains(range.endContainer) ? lengthUpTo(paragraph, range.endContainer, range.endOffset) : full;
+                    if (end > start) {
+                        ranges.push({
+                            pageNum: parseInt(paragraph.closest('[data-page-num]').dataset.pageNum),
+                            paragraph: parseInt(paragraph.dataset.paragraph),
+                            start,
+                            end
+                        });
+                    }
+                });
+                return ranges.length ? { text, ranges } : null;
+            };
+
+            const addHighlight = (selected) => {
+                console.log('Text selected:', selected.text);
 
                 /* Create highlight with current tool color */
                 const highlight = {
                     id: Date.now() + Math.random(),
-                    text: selectedText,
+                    text: selected.text,
                     color: currentTool,
                     comment: '',
                     timestamp: new Date().toLocaleString(),
-                    pageNum: pageNum ? parseInt(pageNum) : null
+                    pageNum: selected.ranges[0].pageNum,
+                    ranges: selected.ranges
                 };
 
                 /* Store as pending selection to apply after re-render */
@@ -523,8 +574,32 @@
                 console.log('Added highlight:', highlight);
                 
                 /* Clear selection */
-                selection.removeAllRanges();
+                setTouchSelection(null);
+                window.getSelection().removeAllRanges();
             };
+
+            const handleTextSelection = (e) => {
+                if (e.target.closest('.comment-popup')) return; /* selecting words in a comment */
+                if (touchRef.current) return; /* touch: the Highlight button takes the selection */
+                const selected = readSelection();
+                if (selected) addHighlight(selected);
+            };
+
+            /* Dragging the selection handles on a phone sends no mouse events, so offer a button instead */
+            useEffect(() => {
+                const onPointerDown = (e) => { touchRef.current = e.pointerType === 'touch'; };
+                const onSelectionChange = () => {
+                    if (!touchRef.current) return;
+                    const selected = readSelection();
+                    if (selected) setTouchSelection(selected);
+                };
+                document.addEventListener('pointerdown', onPointerDown, true);
+                document.addEventListener('selectionchange', onSelectionChange);
+                return () => {
+                    document.removeEventListener('pointerdown', onPointerDown, true);
+                    document.removeEventListener('selectionchange', onSelectionChange);
+                };
+            }, []);
 
             const updateHighlightComment = (color, id, comment) => {
                 setHighlights(prev => ({
@@ -668,7 +743,7 @@
                     return html`
                         <div data-page-num=${pageNum}>
                             ${paragraphs.map((paragraph, i) => html`
-                                <div key=${i} class="text-paragraph">${paragraph}</div>
+                                <div key=${i} class="text-paragraph" data-paragraph=${i}>${paragraph}</div>
                             `)}
                         </div>
                     `;
@@ -681,52 +756,45 @@
                             const highlightPositions = [];
                             
                             allHighlights.forEach(highlight => {
-                                const escapedText = highlight.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                                const regex = new RegExp(escapedText, 'gi');
-                                let match;
-                                let matchCount = 0;
-                                
-                                while ((match = regex.exec(paragraph)) !== null && matchCount < 2) {
-                                    highlightPositions.push({
-                                        start: match.index,
-                                        end: match.index + match[0].length,
-                                        highlight: highlight,
-                                        text: match[0]
-                                    });
-                                    matchCount++;
-                                    
-                                    if (match.index === regex.lastIndex) {
-                                        regex.lastIndex++;
-                                    }
-                                }
+                                highlight.ranges.forEach(range => {
+                                    if (range.pageNum !== pageNum || range.paragraph !== pIndex) return;
+                                    highlightPositions.push({ start: range.start, end: range.end, highlight });
+                                });
                             });
 
                             highlightPositions.sort((a, b) => a.start - b.start);
 
                             if (highlightPositions.length === 0) {
                                 return html`
-                                    <div key=${pIndex} class="text-paragraph">${paragraph}</div>
+                                    <div key=${pIndex} class="text-paragraph" data-paragraph=${pIndex}>${paragraph}</div>
                                 `;
                             }
 
                             const parts = [];
                             let lastIndex = 0;
 
-                            highlightPositions.forEach(pos => {
-                                if (pos.start > lastIndex) {
+                            /* Where highlights overlap, the newest one shows */
+                            const cuts = [...new Set(highlightPositions.flatMap(pos => [pos.start, pos.end]))].sort((a, b) => a - b);
+                            cuts.slice(0, -1).forEach((start, i) => {
+                                const end = cuts[i + 1];
+                                const top = highlightPositions
+                                    .filter(pos => pos.start <= start && pos.end >= end)
+                                    .reduce((a, b) => (a && a.highlight.id > b.highlight.id ? a : b), null);
+                                if (!top) return;
+                                if (start > lastIndex) {
                                     parts.push({
                                         type: 'text',
-                                        content: paragraph.slice(lastIndex, pos.start)
+                                        content: paragraph.slice(lastIndex, start)
                                     });
                                 }
                                 
                                 parts.push({
                                     type: 'highlight',
-                                    content: pos.text,
-                                    highlight: pos.highlight
+                                    content: paragraph.slice(start, end),
+                                    highlight: top.highlight
                                 });
                                 
-                                lastIndex = pos.end;
+                                lastIndex = end;
                             });
 
                             if (lastIndex < paragraph.length) {
@@ -737,7 +805,7 @@
                             }
 
                             return html`
-                                <div key=${pIndex} class="text-paragraph">
+                                <div key=${pIndex} class="text-paragraph" data-paragraph=${pIndex}>
                                     ${parts.map((part, index) => {
                                         if (part.type === 'highlight') {
                                             const bgColor = part.highlight.color === 'green' 
@@ -747,6 +815,9 @@
                                                 ? 'rgba(34, 197, 94, 0.4)'
                                                 : 'rgba(239, 68, 68, 0.4)';
                                             
+                                            /* a highlight can have several pieces: open its comment only at the one clicked */
+                                            const pieceId = `${part.highlight.id}:${pageNum}:${pIndex}:${index}`;
+
                                             return html`
                                                 <span 
                                                     key=${index}
@@ -755,9 +826,9 @@
                                                     onClick=${(e) => {
                                                         e.stopPropagation();
                                                         setActiveComment(
-                                                            activeComment === part.highlight.id 
+                                                            activeComment === pieceId 
                                                                 ? null 
-                                                                : part.highlight.id
+                                                                : pieceId
                                                         );
                                                     }}
                                                     onMouseEnter=${(e) => {
@@ -768,7 +839,7 @@
                                                     }}
                                                 >
                                                     ${part.content}
-                                                    ${activeComment === part.highlight.id && html`
+                                                    ${activeComment === pieceId && html`
                                                         <div class="comment-popup">
                                                             <div class="text-sm font-medium mb-2 ${part.highlight.color === 'green' ? 'text-green-700' : 'text-red-700'}">
                                                                 ${part.highlight.color === 'green' ? '✓ Positive' : '✗ Negative'} Highlight
@@ -812,7 +883,7 @@
             };
 
             return html`
-                <div class="flex h-screen bg-white">
+                <div class="panels bg-white">
                     <!-- PDF Viewer -->
                     <div class="flex-1 flex flex-col border-r border-gray-200">
                         <!-- Toolbar -->
@@ -960,7 +1031,7 @@
                                 <div 
                                     ref=${textContainerRef}
                                     class="text-container p-6"
-                                    onClick=${() => setActiveComment(null)}
+                                    onClick=${() => { setActiveComment(null); setTouchSelection(null); }}
                                     onMouseUp=${handleTextSelection}
                                 >
                                     <div class="selectable-text">
@@ -973,6 +1044,12 @@
                                             </div>
                                         `)}
                                     </div>
+                                    ${touchSelection && html`
+                                        <button
+                                            class="${'touch-highlight ' + (currentTool === 'green' ? 'bg-green-600' : 'bg-red-600')}"
+                                            onClick=${(e) => { e.stopPropagation(); addHighlight(touchSelection); }}
+                                        >Highlight selection</button>
+                                    `}
                                 </div>
                             ` : html`
                                 <div class="flex-1 flex items-center justify-center text-gray-500">

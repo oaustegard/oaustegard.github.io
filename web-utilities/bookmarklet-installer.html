@@ -766,7 +766,7 @@
         html += `
           <div class="metadata-row">
             <div class="metadata-label">File</div>
-            <div class="metadata-value"><code>${bookmarklet.filename}</code></div>
+            <div class="metadata-value"><code>${escapeHTML(bookmarklet.filename)}</code></div>
           </div>
         `;
 
@@ -774,7 +774,7 @@
           html += `
             <div class="metadata-row">
               <div class="metadata-label">Title</div>
-              <div class="metadata-value">${metadata.title}</div>
+              <div class="metadata-value">${escapeHTML(metadata.title)}</div>
             </div>
           `;
         }
@@ -783,7 +783,7 @@
           html += `
             <div class="metadata-row">
               <div class="metadata-label">Description</div>
-              <div class="metadata-value">${metadata.description}</div>
+              <div class="metadata-value">${escapeHTML(metadata.description)}</div>
             </div>
           `;
         }
@@ -794,7 +794,7 @@
               <div class="metadata-label">Works on these domains</div>
               <div class="domain-tags">
                 ${metadata.domainList.map(domain =>
-                  `<span class="domain-tag" data-domain="${domain}">🌐 ${domain}</span>`
+                  `<span class="domain-tag" data-domain="${escapeHTML(domain)}">🌐 ${escapeHTML(domain)}</span>`
                 ).join('')}
               </div>
             </div>
@@ -965,11 +965,17 @@
 
       async function createBookmarkletUrl(code) {
         try {
+          // One copied from a bookmark is already URL-encoded, which is not JavaScript yet
+          if (/^javascript:\S+$/.test(code)) {
+            try { code = decodeURIComponent(code); } catch { /* a plain % sign: not encoded */ }
+          }
           const minifyResult = await Terser.minify(code);
           if (minifyResult.error) {
             throw minifyResult.error;
           }
-          const encoded = encodeURIComponent(minifyResult.code).replace(/'/g, "%27");
+          // The minifier drops a closing void(0) and unwraps small functions. A bookmarklet that then
+          // ends in a string (location.href = "...") makes the browser replace the page with that text.
+          const encoded = encodeURIComponent(minifyResult.code.replace(/;$/, '') + ';void 0').replace(/'/g, "%27");
           return `javascript:${encoded}`;
         } catch (error) {
           throw new Error(`Minification failed: ${error.message}`);
@@ -1004,7 +1010,7 @@
 
         try {
           const bookmarkletUrl = await createBookmarkletUrl(code);
-          elements.link.innerHTML = `${LINK_HEADING}<a href="${bookmarkletUrl}">${title}</a>`;
+          elements.link.innerHTML = `${LINK_HEADING}<a href="${bookmarkletUrl}">${escapeHTML(title)}</a>`;
           setStepState(true, true);
           hideError();
           showSuccess('Bookmarklet created successfully!');
@@ -1087,7 +1093,9 @@
         } else {
           url.searchParams.delete('domain');
         }
-        history.pushState({}, '', url);
+        // Back and shared links arrive at the right address already. Adding an entry then would
+        // send every press of Back to the same page.
+        if (url.href !== window.location.href) history.pushState({}, '', url);
       }
 
       function getBookmarkletFromURL() {
@@ -1110,6 +1118,10 @@
           .replace(/_/g, ' ')
           .replace(/^\w/, c => c.toUpperCase())
           .trim();
+      }
+
+      function escapeHTML(text) {
+        return String(text).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
       }
 
       function showError(message) {

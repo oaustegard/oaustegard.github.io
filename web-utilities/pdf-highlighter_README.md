@@ -25,7 +25,7 @@ This tool is designed for in-depth document analysis. It presents a PDF in a two
 2.  Use the **Upload PDF** button or the **URL input** to load your document.
 3.  The tool will render the PDF on the left and extract its text to the right panel.
 4.  Use the highlighter tool buttons (or `G`/`R` keys) to select a color.
-5.  In the right-hand text panel, select any piece of text to apply the highlight.
+5.  In the text panel (right-hand side, or below the PDF on a phone), select any piece of text to apply the highlight. By touch, select the text and tap **Highlight selection**.
 6.  Click on a highlight to add or edit a comment.
 7.  When finished, click the **Export** button to save a JSON file of your work.
 

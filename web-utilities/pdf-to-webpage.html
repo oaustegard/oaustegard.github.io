@@ -335,13 +335,16 @@ footer a { color: var(--accent); }
 
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/pdf.min.mjs';
 
-try {
-  const workerBlob = await fetch('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/pdf.worker.min.mjs').then((r) => r.blob());
-  pdfjsLib.GlobalWorkerOptions.workerPort =
-    new Worker(URL.createObjectURL(workerBlob), { type: 'module' });
-} catch {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/pdf.worker.min.mjs';
-}
+// Not awaited here: until the worker had downloaded, the page ignored a file that was picked or dropped.
+const workerReady = (async () => {
+  try {
+    const workerBlob = await fetch('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/pdf.worker.min.mjs').then((r) => r.blob());
+    pdfjsLib.GlobalWorkerOptions.workerPort =
+      new Worker(URL.createObjectURL(workerBlob), { type: 'module' });
+  } catch {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/pdf.worker.min.mjs';
+  }
+})();
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -415,6 +418,8 @@ function isUnmappableChar(code) {
 
 function charStats(str) {
   let math = 0, unmappable = 0, total = 0;
+  // a run of three or more Greek letters is a Greek word, not a formula
+  str = str.replace(/[\u0370-\u03ff\u1f00-\u1fff]{3,}/g, (w) => 'a'.repeat(w.length));
   for (const ch of str) {
     const code = ch.codePointAt(0);
     if (ch.trim() === '') continue;
@@ -428,11 +433,11 @@ function charStats(str) {
 /* -------------------------------------------------------------- text lines */
 
 // Cluster text items into visual lines by baseline proximity.
-function buildLines(textContent, fontMap) {
+function buildLines(textContent, fontMap, toPage) {
   const items = [];
   for (const it of textContent.items) {
     if (!it.str || !it.str.trim()) continue;
-    const t = it.transform;
+    const t = matMul(toPage, it.transform);
     const size = Math.hypot(t[2], t[3]) || Math.abs(t[3]) || 1;
     const angle = Math.atan2(t[1], t[0]) * (180 / Math.PI);
     if (Math.abs(angle) > 20 && Math.abs(Math.abs(angle) - 180) > 20) continue; // rotated decorations/watermarks
@@ -455,7 +460,7 @@ function buildLines(textContent, fontMap) {
 
   items.sort((a, b) => b.y - a.y || a.x - b.x);
 
-  const lines = [];
+  let lines = [];
   for (const item of items) {
     let target = null;
     for (let i = lines.length - 1; i >= 0 && i >= lines.length - 6; i--) {
@@ -472,6 +477,7 @@ function buildLines(textContent, fontMap) {
     if (item.size > target.mainSize) { target.mainSize = item.size; target.y = item.y; }
   }
 
+  lines = splitAtGutter(lines);
   for (const line of lines) {
     line.items.sort((a, b) => a.x - b.x);
     line.x0 = Math.min(...line.items.map((i) => i.x));
@@ -496,6 +502,37 @@ function buildLines(textContent, fontMap) {
   }
   lines.sort((a, b) => b.y - a.y || a.x0 - b.x0);
   return lines;
+}
+
+// Two columns set on the same baselines end up in one cluster per row: cut those
+// rows at the gutter. Rows with little text on a side are table rows and stay whole.
+function splitAtGutter(lines) {
+  const all = lines.flatMap((l) => l.items);
+  const x0 = Math.min(...all.map((i) => i.x)), x1 = Math.max(...all.map((i) => i.x + i.w));
+  let best = null;
+  for (let t = 0.4; t <= 0.6; t += 0.01) {
+    const gx = x0 + (x1 - x0) * t;
+    const rows = new Map();
+    let crossing = 0;
+    for (const line of lines) {
+      const left = line.items.filter((i) => i.x + i.w / 2 < gx), right = line.items.filter((i) => i.x + i.w / 2 >= gx);
+      const a = Math.max(...left.map((i) => i.x + i.w)), b = Math.min(...right.map((i) => i.x));
+      if (a > gx || b < gx) crossing++;
+      else if (left.length && right.length && b - a >= 8) rows.set(line, [left, right]);
+    }
+    if (!best || rows.size - crossing > best.rows.size - best.crossing) best = { rows, crossing };
+  }
+  if (!best || best.rows.size < 6 || best.crossing > best.rows.size * 0.5) return lines;
+  const chars = (side) => median([...best.rows.values()].map((r) => r[side].reduce((n, i) => n + i.str.length, 0)));
+  if (chars(0) < 20 || chars(1) < 20) return lines;
+  // cells of a table start with a capital or a digit; running text in a column mostly does not
+  const runsOn = (side) => {
+    const starts = [...best.rows.values()].map((r) => r[side].reduce((a, b) => (b.x < a.x ? b : a)).str.trim());
+    return starts.filter((t) => !/^[\p{Lu}\p{N}]/u.test(t)).length >= starts.length * 0.3;
+  };
+  if (!runsOn(0) && !runsOn(1)) return lines;
+  return lines.flatMap((line) => (best.rows.get(line) || [line.items])
+    .map((items) => ({ ...line, items, mainSize: Math.max(...items.map((i) => i.size)) })));
 }
 
 function joinItems(items, mainSize) {
@@ -531,12 +568,29 @@ function isFormulaLine(line) {
 
 /* ------------------------------------------------------------------ images */
 
-const IDENTITY = [1, 0, 0, 1, 0, 0];
+// Everything below works in the page as displayed: origin bottom left, y up, after
+// the page's /Rotate and crop box. This maps PDF user space to it.
+function displayMatrix(viewport) {
+  return matMul([1, 0, 0, -1, 0, viewport.height], viewport.transform);
+}
+// The page's own /Rotate, corrected by the quarter turn most of its text runs in, so a sideways page still reads.
+function readingRotation(page, textContent) {
+  const { rotation, transform } = page.getViewport({ scale: 1 });
+  const turns = [0, 0, 0, 0];
+  for (const it of textContent.items) {
+    if (!it.str || !it.str.trim()) continue;
+    const [a, b] = matMul(transform, it.transform);
+    turns[(Math.round(Math.atan2(b, a) / (Math.PI / 2)) + 4) % 4] += it.str.length;
+  }
+  return (rotation - turns.indexOf(Math.max(...turns)) * 90 + 360) % 360;
+}
+// A turned or mirrored image has to be cut from the page render; its raw pixels are not what the page shows.
+const isUpright = ([a, b, c, d]) => a > 0 && d > 0 && Math.abs(b) < 0.02 * a && Math.abs(c) < 0.02 * d;
 
-function collectImagePlacements(opList) {
+function collectImagePlacements(opList, toPage) {
   const OPS = pdfjsLib.OPS;
   const placements = [];
-  let ctm = IDENTITY.slice();
+  let ctm = toPage.slice();
   const stack = [];
   for (let i = 0; i < opList.fnArray.length; i++) {
     const fn = opList.fnArray[i];
@@ -546,16 +600,16 @@ function collectImagePlacements(opList) {
         stack.push(ctm.slice());
         break;
       case OPS.restore:
-        ctm = stack.pop() || IDENTITY.slice();
+        ctm = stack.pop() || toPage.slice();
         break;
       case OPS.transform:
         ctm = matMul(ctm, args);
         break;
       case OPS.paintImageXObject:
-        placements.push({ objId: args[0], rect: unitSquareBBox(ctm) });
+        placements.push({ objId: args[0], rect: unitSquareBBox(ctm), upright: isUpright(ctm) });
         break;
       case OPS.paintInlineImageXObject:
-        placements.push({ imgData: args[0], rect: unitSquareBBox(ctm) });
+        placements.push({ imgData: args[0], rect: unitSquareBBox(ctm), upright: isUpright(ctm) });
         break;
       default:
         break;
@@ -619,13 +673,13 @@ function rawImageToCanvas(img) {
 
 // Lazily render the full page once; crops (formulas, unmappable regions) are
 // cut from this cached canvas.
-function makePageRaster(page) {
+function makePageRaster(page, rotation) {
   let cached = null;
   return async function raster() {
     if (cached) return cached;
-    const base = page.getViewport({ scale: 1 });
+    const base = page.getViewport({ scale: 1, rotation });
     const scale = Math.min(3, Math.max(2, 1600 / base.width));
-    const viewport = page.getViewport({ scale });
+    const viewport = page.getViewport({ scale, rotation });
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(viewport.width);
     canvas.height = Math.ceil(viewport.height);
@@ -639,9 +693,9 @@ function makePageRaster(page) {
 }
 
 async function cropRegion(rasterFn, x0, y0, x1, y1, pad = 3) {
-  const { canvas, viewport } = await rasterFn();
-  const [cx0, cy0] = viewport.convertToViewportPoint(x0 - pad, y1 + pad);
-  const [cx1, cy1] = viewport.convertToViewportPoint(x1 + pad, y0 - pad);
+  const { canvas, viewport, scale } = await rasterFn();
+  const [cx0, cy0] = [(x0 - pad) * scale, viewport.height - (y1 + pad) * scale];
+  const [cx1, cy1] = [(x1 + pad) * scale, viewport.height - (y0 - pad) * scale];
   const sx = Math.max(0, Math.floor(Math.min(cx0, cx1)));
   const sy = Math.max(0, Math.floor(Math.min(cy0, cy1)));
   const sw = Math.min(canvas.width - sx, Math.ceil(Math.abs(cx1 - cx0)));
@@ -742,11 +796,13 @@ async function convertPage(page, pageIndex, onStatus) {
   const opList = await page.getOperatorList();
   const textContent = await page.getTextContent();
   const fontMap = await buildFontMap(page, textContent);
-  const viewport = page.getViewport({ scale: 1 });
-  const raster = makePageRaster(page);
+  const rotation = readingRotation(page, textContent);
+  const viewport = page.getViewport({ scale: 1, rotation });
+  const raster = makePageRaster(page, rotation);
 
-  const lines = buildLines(textContent, fontMap);
-  const placements = collectImagePlacements(opList);
+  const toPage = displayMatrix(viewport);
+  const lines = buildLines(textContent, fontMap, toPage);
+  const placements = collectImagePlacements(opList, toPage);
   const blocks = [];
 
   // ---- images
@@ -756,13 +812,18 @@ async function convertPage(page, pageIndex, onStatus) {
     const { rect } = p;
     if (rect.w < 18 || rect.h < 18) continue; // decorations, bullets
     const area = rect.w * rect.h;
-    const img = p.imgData || (p.objId ? await resolvePageObject(page, p.objId) : null);
-    if (!img) continue;
-    const canvas = rawImageToCanvas(img);
-    if (!canvas) continue;
+    let dataUrl;
+    if (p.upright) {
+      const img = p.imgData || (p.objId ? await resolvePageObject(page, p.objId) : null);
+      if (!img) continue;
+      dataUrl = rawImageToCanvas(img)?.toDataURL('image/png');
+    } else {
+      dataUrl = (await cropRegion(raster, rect.x, rect.y, rect.x + rect.w, rect.y + rect.h, 0))?.dataUrl;
+    }
+    if (!dataUrl) continue;
     const block = {
       type: 'image',
-      dataUrl: canvas.toDataURL('image/png'),
+      dataUrl,
       cssWidth: Math.round(rect.w),
       rect: { x0: rect.x, x1: rect.x + rect.w, yTop: rect.y + rect.h, yBottom: rect.y },
       page: pageIndex,
@@ -781,7 +842,7 @@ async function convertPage(page, pageIndex, onStatus) {
         return [{ type: 'pageimage', dataUrl: crop.dataUrl, page: pageIndex, alt: `Page ${pageIndex + 1}` }];
       }
     }
-    return [];
+    if (!totalChars) return []; // a page with just "Part II" on it still counts
   }
   if (fullPageImage) blocks.push(fullPageImage); // text over a big image: keep both
 
@@ -1408,9 +1469,11 @@ async function convertPdf(data, sourceName) {
   const output = $('#output');
   const say = (msg) => { status.textContent = msg; };
 
+  await workerReady;
   let doc;
   try {
-    doc = await pdfjsLib.getDocument({ data, isEvalSupported: false }).promise;
+    // pdf.js takes the bytes it is given away with it: keep ours for the password retry
+    doc = await pdfjsLib.getDocument({ data: data.slice(), isEvalSupported: false }).promise;
   } catch (err) {
     if (err?.name === 'PasswordException') {
       const pw = prompt('This PDF is password-protected. Password:');
@@ -1428,7 +1491,8 @@ async function convertPdf(data, sourceName) {
     progress.value = i - 1;
     progress.max = doc.numPages;
     const page = await doc.getPage(i);
-    pageHeights.push(page.getViewport({ scale: 1 }).height);
+    const rotation = readingRotation(page, await page.getTextContent());
+    pageHeights.push(page.getViewport({ scale: 1, rotation }).height);
     try {
       pages.push(await convertPage(page, i - 1, null));
     } catch (err) {
@@ -1553,7 +1617,7 @@ function downloadStandalone(title) {
     const blob = new Blob([html], { type: 'text/html' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = (title || 'converted').replace(/[^\w\d-]+/g, '-').slice(0, 60) + '.html';
+    a.download = (title || 'converted').replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 60) + '.html';
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   });

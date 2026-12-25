@@ -202,7 +202,8 @@
       file.arrayBuffer().then(a => {
         buf = a;
         compressBtn.disabled = false;
-        fileInfo.innerHTML = `<strong>Current file:</strong> ${file.name} (${format(file.size)})`;
+        fileInfo.innerHTML = '<strong>Current file:</strong> ';
+        fileInfo.append(`${file.name} (${format(file.size)})`);
         prog.textContent = `File loaded and ready to process`;
         dl.style.display = 'none';
       });
@@ -220,16 +221,26 @@
         try {
           // Write into the WASM FS
           gs.FS.writeFile('in.pdf', new Uint8Array(buf));
+          for (const old of ['out.pdf', 'log.txt']) try { gs.FS.unlink(old); } catch {}
 
           // Run Ghostscript for compression
-          await gs.callMain([
+          const code = await gs.callMain([
             '-sDEVICE=pdfwrite',
             '-dCompatibilityLevel=1.4',
             `-dPDFSETTINGS=${prof.value}`,
-            '-dNOPAUSE', '-dQUIET', '-dBATCH',
+            '-dAutoRotatePages=/None',
+            '-sstdout=log.txt',
+            '-dNOPAUSE', '-dBATCH',
             '-sOutputFile=out.pdf',
             'in.pdf'
           ]);
+          // Ghostscript writes a blank page and reports success when it cannot read the input: count the pages it did
+          const log = new TextDecoder('latin1').decode(gs.FS.readFile('log.txt'));
+          const done = (log.match(/^Page \d+\s*$/gm) || []).length;
+          const total = +(log.match(/^Processing pages 1 through (\d+)/m) || [])[1] || 0;
+          if (code || !done) throw new Error('This file could not be read. It may be password-protected, damaged or not a PDF.');
+          const missing = done < total || /\*{4} Error/.test(log)
+            ? `<br><span class="warning">⚠️ The original is damaged: ${done < total ? `only ${done} of its ${total} pages` : 'not everything in it'} could be read. Check the result before you use it.</span>` : '';
 
           // Read back the compressed PDF
           const out = gs.FS.readFile('out.pdf');
@@ -244,11 +255,11 @@
             prog.innerHTML = `<span class="warning">⚠️ Unable to compress further!</span><br>
               Current setting couldn't reduce the file size.<br>
               Original: ${format(originalSize)}, Compressed: ${format(compressedSize)} (${Math.round(compressedSize/originalSize*100)}%)<br>
-              Try a lower quality setting or this file may already be optimized.`;
+              Try a lower quality setting or this file may already be optimized.${missing}`;
           } else {
             const saving = Math.round((1 - compressedSize/originalSize) * 100);
             prog.innerHTML = `✅ Success! File size reduced by ${saving}%<br>
-              Original: ${format(originalSize)}, Compressed: ${format(compressedSize)}`;
+              Original: ${format(originalSize)}, Compressed: ${format(compressedSize)}${missing}`;
           }
 
           // Show download link
