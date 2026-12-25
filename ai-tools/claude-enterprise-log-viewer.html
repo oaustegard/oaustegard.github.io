@@ -62,6 +62,13 @@
       }
     }
 
+    // Local calendar day as YYYY-MM-DD, the form a date input uses
+    function dayKey(date) {
+      const d = new Date(date);
+      if (isNaN(d)) return '';
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
     // Categorize events based on prefix patterns
     function categorizeEvent(eventName) {
       if (!eventName) return 'Other';
@@ -91,22 +98,10 @@
       // Filter by date range
       if (dateRangeStart.value || dateRangeEnd.value) {
         result = result.filter(log => {
-          if (!log.created_date) return false;
-          const logDate = new Date(log.created_date);
-          logDate.setHours(0, 0, 0, 0); // Normalize to start of day
-          
-          if (dateRangeStart.value) {
-            const startDate = new Date(dateRangeStart.value);
-            startDate.setHours(0, 0, 0, 0);
-            if (logDate < startDate) return false;
-          }
-          
-          if (dateRangeEnd.value) {
-            const endDate = new Date(dateRangeEnd.value);
-            endDate.setHours(23, 59, 59, 999); // End of day
-            if (logDate > endDate) return false;
-          }
-          
+          const day = log.created_date && dayKey(log.created_date);
+          if (!day) return false;
+          if (dateRangeStart.value && day < dateRangeStart.value) return false;
+          if (dateRangeEnd.value && day > dateRangeEnd.value) return false;
           return true;
         });
       }
@@ -193,12 +188,14 @@
         return JSON.parse(field);
       } catch {
         try {
-          // Convert Python dict syntax to JSON (single quotes to double quotes)
-          const jsonString = field
-            .replace(/'/g, '"')  // Replace single quotes with double quotes
-            .replace(/None/g, 'null')  // Replace Python None with JSON null
-            .replace(/True/g, 'true')  // Replace Python True with JSON true
-            .replace(/False/g, 'false');  // Replace Python False with JSON false
+          // Convert Python dict syntax to JSON. Strings are matched whole, so an apostrophe
+          // or the word None inside a name stays as it is.
+          const words = { None: 'null', True: 'true', False: 'false' };
+          const escapes = { n: '\n', r: '\r', t: '\t' };
+          const jsonString = field.replace(/'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|\b(?:None|True|False)\b/gs, (match, single, double) =>
+            words[match] ?? JSON.stringify((single ?? double).replace(/\\(?:x([0-9a-f]{2})|u([0-9a-f]{4})|U([0-9a-f]{8})|(.))/gs, (m, x, u, U, c) =>
+              c ? escapes[c] ?? c : String.fromCodePoint(parseInt(x || u || U, 16))))
+          );
           return JSON.parse(jsonString);
         } catch {
           return field;  // Return as-is if parsing fails
@@ -252,6 +249,10 @@
           entity_parsed: parseJsonField(row.entity_info),
           created_date: row.created_at ? new Date(row.created_at) : null
         }));
+
+        if (processed.length === 0) {
+          throw new Error('The audit log in this zip file has no records');
+        }
 
         logs.value = processed;
         selectedLog.value = null;
@@ -419,8 +420,8 @@
         const start = new Date();
         start.setDate(start.getDate() - days);
         
-        dateRangeStart.value = start.toISOString().split('T')[0];
-        dateRangeEnd.value = end.toISOString().split('T')[0];
+        dateRangeStart.value = dayKey(start);
+        dateRangeEnd.value = dayKey(end);
       };
 
       const clearDateRange = () => {
@@ -617,15 +618,15 @@
         });
 
         // Categorize events for admin insights
-        const adminEvents = ['org_user_invite_accepted', 'org_user_added', 'org_user_removed', 'org_settings_changed'];
+        const isAdminEvent = (log) => categorizeEvent(log.event) === 'Organization';
         const contentEvents = ['conversation_created', 'conversation_deleted', 'conversation_renamed'];
         const securityEvents = ['login', 'logout', 'password_changed', 'mfa_enabled'];
 
         const eventCategories = {
-          admin: data.filter(log => adminEvents.includes(log.event)).length,
+          admin: data.filter(isAdminEvent).length,
           content: data.filter(log => contentEvents.includes(log.event)).length,
           security: data.filter(log => securityEvents.includes(log.event)).length,
-          other: data.filter(log => !adminEvents.includes(log.event) && 
+          other: data.filter(log => !isAdminEvent(log) && 
                                     !contentEvents.includes(log.event) && 
                                     !securityEvents.includes(log.event)).length
         };
@@ -634,7 +635,6 @@
         const multiIPUsers = Object.values(userProfiles)
           .filter(user => user.ips.size > 1)
           .sort((a, b) => b.ips.size - a.ips.size)
-          .slice(0, 5)
           .map(user => ({
             ...user,
             ips: Array.from(user.ips)
@@ -692,18 +692,18 @@
         const projectsByDay = {};
         
         conversationEvents.forEach(log => {
-          const dateKey = new Date(log.created_date).toLocaleDateString();
+          const dateKey = dayKey(log.created_date);
           conversationsByDay[dateKey] = (conversationsByDay[dateKey] || 0) + 1;
         });
         
         projectEvents.forEach(log => {
-          const dateKey = new Date(log.created_date).toLocaleDateString();
+          const dateKey = dayKey(log.created_date);
           projectsByDay[dateKey] = (projectsByDay[dateKey] || 0) + 1;
         });
 
         // Get all unique dates and sort
         const allDates = new Set([...Object.keys(conversationsByDay), ...Object.keys(projectsByDay)]);
-        const sortedDates = Array.from(allDates).sort((a, b) => new Date(a) - new Date(b));
+        const sortedDates = Array.from(allDates).filter(Boolean).sort();
         
         // Create daily activity data with both series
         const dailyActivity = sortedDates.map(date => ({
@@ -865,7 +865,7 @@
                     <p class="text-sm text-gray-500 italic">No users with multiple IPs detected</p>
                   ` : html`
                     <div class="space-y-3">
-                      ${stats.value.multiIPUsers.map(user => html`
+                      ${stats.value.multiIPUsers.slice(0, 5).map(user => html`
                         <div class="p-2 rounded-lg bg-amber-50 border border-amber-200">
                           <p class="text-sm font-medium text-gray-900 truncate">${user.name}</p>
                           <p class="text-xs text-gray-600 mt-1">${user.ips.length} different IPs:</p>
@@ -1006,9 +1006,9 @@
                       const barWidth = plotWidth / data.length * 0.35; // Each series gets 35% of space
 
                       // Format date for display
-                      const formatDate = (dateStr) => {
-                        const d = new Date(dateStr);
-                        return `${d.getMonth() + 1}/${d.getDate()}`;
+                      const formatDate = (day) => {
+                        const [, month, date] = day.split('-').map(Number);
+                        return `${month}/${date}`;
                       };
 
                       return html`
@@ -1113,7 +1113,7 @@
                               </div>
                               <div>
                                 <p class="text-xs text-gray-500">Peak Day</p>
-                                <p class="text-lg font-bold text-gray-900">${maxConv}</p>
+                                <p class="text-lg font-bold text-gray-900">${Math.max(...data.map(d => d.conversations))}</p>
                               </div>
                               <div>
                                 <p class="text-xs text-gray-500">Avg/Day</p>
@@ -1131,7 +1131,7 @@
                               </div>
                               <div>
                                 <p class="text-xs text-gray-500">Peak Day</p>
-                                <p class="text-lg font-bold text-gray-900">${maxProj}</p>
+                                <p class="text-lg font-bold text-gray-900">${Math.max(...data.map(d => d.projects))}</p>
                               </div>
                               <div>
                                 <p class="text-xs text-gray-500">Avg/Day</p>

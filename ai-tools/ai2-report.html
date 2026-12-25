@@ -373,6 +373,9 @@
             try {
               const jsonString = event.target.result;
               const data = JSON.parse(jsonString);
+              if (!Array.isArray(data?.sections)) {
+                throw new Error('it has no "sections" list, so it is not a research report');
+              }
               console.log('JSON parsed successfully', { 
                 reportType: data.type, 
                 sectionCount: data.sections?.length 
@@ -485,7 +488,7 @@
             
             ${report.sections?.map((section, index) => {
               console.log(`Rendering section ${index}`, { sectionTitle: section.title });
-              return html`<${SectionRenderer} section=${section} key=${section.id || index} />`;
+              return html`<${SectionRenderer} section=${section} sectionId=${section.id || index} key=${section.id || index} />`;
             })}
           </div>
         </div>
@@ -493,7 +496,7 @@
     }
     
     // Section renderer with citation handling
-    function SectionRenderer({ section }) {
+    function SectionRenderer({ section, sectionId }) {
       console.log('Rendering section', { 
         sectionId: section.id, 
         sectionTitle: section.title,
@@ -517,7 +520,7 @@
       console.log(`Section text split into ${paragraphs.length} paragraphs`);
       
       return html`
-        <div class="section" id=${`section-${section.id || ''}`}>
+        <div class="section" id=${`section-${sectionId}`}>
           <h3>${section.title}</h3>
           
           ${section.tldr && html`
@@ -529,9 +532,9 @@
           <div class="section-content">
             ${paragraphs.length > 0 
               ? paragraphs.map(paragraph => html`
-                  <p dangerouslySetInnerHTML=${{ __html: processTextWithCitations(paragraph, citationMap, section.id) }}></p>
+                  <p dangerouslySetInnerHTML=${{ __html: processTextWithCitations(paragraph, citationMap, sectionId) }}></p>
                 `)
-              : html`<p dangerouslySetInnerHTML=${{ __html: processTextWithCitations(section.text, citationMap, section.id) }}></p>`
+              : html`<p dangerouslySetInnerHTML=${{ __html: processTextWithCitations(section.text, citationMap, sectionId) }}></p>`
             }
           </div>
           
@@ -539,7 +542,7 @@
             <div class="citations">
               <h4>Citations</h4>
               ${section.citations.map((citation, index) => html`
-                <div class="citation-item" id=${`citation-${section.id}-${citationMap[citation.id]}`}>
+                <div class="citation-item" id=${`citation-${sectionId}-${citationMap[citation.id]}`}>
                   <span class="citation-item-number">${citationMap[citation.id]}.</span>
                   <${CitationDetails} citation=${citation} />
                 </div>
@@ -550,33 +553,37 @@
       `;
     }
     
+    // Reports come from files: their text is shown and never run as HTML
+    const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+    
     // Process text to replace citation references with links
     function processTextWithCitations(text, citationMap, sectionId) {
       console.log('Processing text with citations');
       
       if (!text || !citationMap) {
-        return text || '';
+        return escapeHtml(text);
       }
       
       try {
         // Regular expression to find citation references
         const regex = /<Paper\s+corpusId="(\d+)"\s+paperTitle="([^"]*)"\s+isShortName>\s*<\/Paper>/g;
         
-        // Replace citation tags with HTML links
-        let processedText = text.replace(regex, (match, corpusId, paperTitle) => {
-          const citationId = paperTitle.trim();
+        // <Model> tags mark statements from the language model itself and have nothing to show
+        // Splitting on the regex gives plain text, corpus ID, paper title, plain text, ...
+        return text.replace(/<\/?Model\b[^>]*>/g, '').split(regex).map((part, i) => {
+          if (i % 3 === 0) return escapeHtml(part);
+          if (i % 3 === 1) return '';
           
+          const citationId = part.trim();
           if (citationMap[citationId]) {
-            return `<a class="citation-ref" href="#citation-${sectionId}-${citationMap[citationId]}">${citationId}</a>`;
+            return `<a class="citation-ref" href="#citation-${escapeHtml(sectionId)}-${citationMap[citationId]}">${escapeHtml(citationId)}</a>`;
           }
           
-          return citationId;
-        });
-        
-        return processedText;
+          return escapeHtml(citationId);
+        }).join('');
       } catch (error) {
         console.error('Error processing text with citations', error);
-        return text;
+        return escapeHtml(text);
       }
     }
     
@@ -621,7 +628,7 @@
 <html>
 <head>
   <meta charset="UTF-8">
-  <title>${report.type || 'Research Report'}</title>
+  <title>${escapeHtml(report.type || 'Research Report')}</title>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
@@ -711,7 +718,7 @@
   </style>
 </head>
 <body>
-  <h1>${report.type || 'Research Report'}</h1>`;
+  <h1>${escapeHtml(report.type || 'Research Report')}</h1>`;
       
       // Generate table of contents
       if (report.sections && report.sections.length > 0) {
@@ -723,7 +730,7 @@
         report.sections.forEach((section, index) => {
           html += `
       <li class="toc-item">
-        <a class="toc-link" href="#section-${section.id || index}">${section.title}</a>
+        <a class="toc-link" href="#section-${escapeHtml(section.id || index)}">${escapeHtml(section.title)}</a>
       </li>`;
         });
         
@@ -734,6 +741,7 @@
       
       // Process sections
       report.sections?.forEach((section, index) => {
+        const sectionId = section.id || index;
         // Create citation mapping
         const citationMap = {};
         let citationCount = 0;
@@ -746,13 +754,13 @@
         }
         
         html += `
-  <section id="section-${section.id || index}">
-    <h2>${section.title}</h2>`;
+  <section id="section-${escapeHtml(sectionId)}">
+    <h2>${escapeHtml(section.title)}</h2>`;
         
         if (section.tldr) {
           html += `
     <div class="tldr">
-      <span class="tldr-label">TLDR:</span> ${section.tldr}
+      <span class="tldr-label">TLDR:</span> ${escapeHtml(section.tldr)}
     </div>`;
         }
         
@@ -765,12 +773,12 @@
         
         if (paragraphs.length > 0) {
           paragraphs.forEach(paragraph => {
-            const processedParagraph = processTextWithCitations(paragraph, citationMap, section.id);
+            const processedParagraph = processTextWithCitations(paragraph, citationMap, sectionId);
             html += `
       <p>${processedParagraph}</p>`;
           });
         } else {
-          const processedText = processTextWithCitations(text, citationMap, section.id);
+          const processedText = processTextWithCitations(text, citationMap, sectionId);
           html += `
       <p>${processedText}</p>`;
         }
@@ -789,19 +797,19 @@
             const scholarUrl = corpusId ? `https://api.semanticscholar.org/CorpusId:${corpusId}` : null;
             
             html += `
-      <div class="citation-item" id="citation-${section.id}-${citationMap[citation.id]}">
+      <div class="citation-item" id="citation-${escapeHtml(sectionId)}-${citationMap[citation.id]}">
         <span class="citation-item-number">${citationMap[citation.id]}.</span>
-        <strong>${citation.id}</strong>`;
+        <strong>${escapeHtml(citation.id)}</strong>`;
             
             if (citation.paper) {
-              html += ` - ${citation.paper.title} (${citation.paper.year})`;
+              html += ` - ${escapeHtml(citation.paper.title)} (${escapeHtml(citation.paper.year)})`;
               
               if (citation.paper.authors && citation.paper.authors.length > 0) {
-                html += ` by ${citation.paper.authors.map(author => author.name).join(', ')}`;
+                html += ` by ${escapeHtml(citation.paper.authors.map(author => author.name).join(', '))}`;
               }
               
               if (citation.paper.venue) {
-                html += ` in ${citation.paper.venue}`;
+                html += ` in ${escapeHtml(citation.paper.venue)}`;
               }
               
               if (citation.paper.nCitations > 0) {
@@ -810,7 +818,7 @@
               
               if (scholarUrl) {
                 html += `
-        <a href="${scholarUrl}" target="_blank" rel="noopener" class="external-link">
+        <a href="${escapeHtml(scholarUrl)}" target="_blank" rel="noopener" class="external-link">
           View on Semantic Scholar
         </a>`;
               }
@@ -846,7 +854,7 @@
         md += `## Table of Contents\n\n`;
         
         report.sections.forEach((section, index) => {
-          md += `- [${section.title}](#${section.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')})\n`;
+          md += `- [${section.title}](#${String(section.title).toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-')})\n`;
         });
         
         md += `\n`;

@@ -1236,7 +1236,11 @@ const runtime = {
 
 function setStatus(m, c) { status.className = c || ""; status.textContent = m; }
 function renderFiles() {
-  $("filelist").innerHTML = files.map((f) => `<li>${f.name} · ${f.text.length}c</li>`).join("");
+  $("filelist").replaceChildren(...files.map((f) => {
+    const li = document.createElement("li");
+    li.textContent = `${f.name} · ${f.text.length}c`;
+    return li;
+  }));
   $("build").disabled = files.length === 0;
 }
 function mergeFiles(next) {
@@ -1306,8 +1310,12 @@ async function walkEntry(entry, prefix, out) {
   if (entry.isFile) await new Promise((res) => entry.file((f) => { f._rel = prefix + f.name; out.push(f); res(); }));
   else if (entry.isDirectory) {
     const r = entry.createReader();
-    const ents = await new Promise((res) => r.readEntries(res));
-    for (const e of ents) await walkEntry(e, prefix + entry.name + "/", out);
+    // readEntries hands over at most 100 entries a call, so ask until it returns none
+    for (;;) {
+      const ents = await new Promise((res) => r.readEntries(res));
+      if (!ents.length) break;
+      for (const e of ents) await walkEntry(e, prefix + entry.name + "/", out);
+    }
   }
 }
 drop.addEventListener("drop", async (e) => {
@@ -1330,7 +1338,7 @@ $("build").addEventListener("click", () => {
     const bundle = bundleFiles(chunks, index, $("source").value.trim() || `${name} corpus`, runtime);
     const bytes = zipSkill(bundle, name);
     const nFiles = new Set(chunks.map((c) => c.meta.source_path)).size;
-    setStatus(`Built ${chunks.length} chunks from ${nFiles} file(s) · vocab ${Object.keys(index.df).length} · ${(bytes.length / 1024).toFixed(1)} KB`, "ok");
+    setStatus(`Built ${chunks.length} chunks from ${nFiles} file(s) · vocab ${Object.keys(index.postings).length} · ${(bytes.length / 1024).toFixed(1)} KB`, "ok");
     const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
     dlBox.innerHTML = `<a class="dl" download="${name}.skill" href="${url}">Download ${name}.skill</a>`;
   } catch (err) { setStatus("Error: " + err.message, "warn"); }

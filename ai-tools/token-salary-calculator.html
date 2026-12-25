@@ -65,6 +65,8 @@ const fmt = (n) => {
   return `$${n.toFixed(0)}`;
 };
 const inf = (v) => v === Infinity ? "∞" : v;
+// Round a team size up; the small margin keeps 3.0000000000000004 at 3
+const ceilEng = (n) => Math.ceil(n - 1e-9);
 const infFmt = (v) => v === Infinity ? "—" : fmt(v);
 
 function mdl(salary, tokenMult, hrsOnTasks, hrsPerTask, oversightMin, cpt) {
@@ -106,7 +108,7 @@ const QSP_KEYS = { t:'targetTasks', l:'locIdx', k:'tokPerTask', h:'hrsOnTasks', 
 function readQSP() {
   const u = new URLSearchParams(location.search), o = {};
   for (const [short, full] of Object.entries(QSP_KEYS)) {
-    const v = u.get(short); if (v != null) o[full] = Number(v);
+    const v = u.get(short); if (v && isFinite(v)) o[full] = Number(v);
   }
   return o;
 }
@@ -121,7 +123,7 @@ function writeQSP(state) {
 function App() {
   const qsp = useMemo(() => readQSP(), []);
   const [targetTasks, setTargetTasks] = useState(qsp.targetTasks ?? 200);
-  const [locIdx, setLocIdx] = useState(qsp.locIdx ?? 1);
+  const [locIdx, setLocIdx] = useState(LOCATIONS[qsp.locIdx] ? qsp.locIdx : 1);
   const [tokPerTask, setTokPerTask] = useState(qsp.tokPerTask ?? 350000);
   const [hrsOnTasks, setHrsOnTasks] = useState(qsp.hrsOnTasks ?? 4);
   const [hrsPerTask, setHrsPerTask] = useState(qsp.hrsPerTask ?? 1.5);
@@ -151,11 +153,11 @@ function App() {
   const results = useMemo(() => {
     const run = (sal) => {
       const j = mdl(sal, 0.5, hrsOnTasks, hrsPerTask, oversightMin, cpt);
-      const jEng = j.totalTpd > 0 ? Math.ceil(targetTasks / j.totalTpd) : Infinity;
+      const jEng = j.totalTpd > 0 ? ceilEng(targetTasks / j.totalTpd) : Infinity;
       const s = mdl(sal, 1.0, hrsOnTasks, hrsPerTask, oversightMin, cpt);
-      const sEng = s.totalTpd > 0 ? Math.ceil(targetTasks / s.totalTpd) : Infinity;
+      const sEng = s.totalTpd > 0 ? ceilEng(targetTasks / s.totalTpd) : Infinity;
       const baselineTpd = hrsPerTask > 0 ? MAX_HRS / hrsPerTask : 0;
-      const bEng = baselineTpd > 0 ? Math.ceil(targetTasks / baselineTpd) : Infinity;
+      const bEng = baselineTpd > 0 ? ceilEng(targetTasks / baselineTpd) : Infinity;
       return {
         jensen: { m: j, eng: jEng, bud: jEng * sal * 1.5 },
         steve: { m: s, eng: sEng, bud: sEng * sal * 2 },
@@ -167,7 +169,7 @@ function App() {
     const _hTpd = hrsPerTask > 0 ? hrsOnTasks / hrsPerTask : 0;
     const _aiCap = oversightMin > 0 ? (MAX_HRS - hrsOnTasks) / (oversightMin / 60) : 0;
     const tpe = _hTpd + _aiCap;
-    const mvtEng = tpe > 0 ? Math.ceil(targetTasks / tpe) : Infinity;
+    const mvtEng = tpe > 0 ? ceilEng(targetTasks / tpe) : Infinity;
     const mvtAi = Math.max(0, targetTasks - mvtEng * _hTpd);
     const mvtTok = mvtAi * cpt * DAYS, mvtSal = mvtEng * salary, mvtTot = mvtSal + mvtTok;
     const pureBud = targetTasks * DAYS * cpt;
@@ -341,7 +343,7 @@ function App() {
               <span>
                 <span style=${{color:"#ddd"}}>${inf(row.eng)}</span> eng, <span style=${{color:"#ddd"}}>${row.eng===Infinity?"—":fmt(row.bud)}</span>/yr
                 ${i>0 && row.eng!==Infinity && diff!==0 && html`<span style=${{color:diff>0?"#4ade80":"#ef4444",marginLeft:8}}>
-                  ${diff>0?"saves":"costs"} ${fmt(Math.abs(diff))} (${(diff/b*100).toFixed(0)}%)
+                  ${diff>0?"saves":"costs"} ${fmt(Math.abs(diff))}${b>0 ? ` (${(diff/b*100).toFixed(0)}%)` : ""}
                 </span>`}
               </span>`;
             })}

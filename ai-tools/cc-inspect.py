@@ -16,7 +16,7 @@ Usage:
     cc-inspect --extract-only               # Just extract facets (Haiku), cache them
     cc-inspect --synthesize-only            # Just synthesize from cached facets
     cc-inspect --extract-model claude-haiku-4-5-20251001
-    cc-inspect --synthesis-model claude-sonnet-4-20250514
+    cc-inspect --synthesis-model claude-sonnet-5-6
     cc-inspect --list-sections              # Show available sections
     cc-inspect -o report.md                 # Write to file
     cc-inspect --top 20                     # Top-N for ranked lists
@@ -28,6 +28,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import urllib.request
 import urllib.error
@@ -212,6 +213,9 @@ def extract_session_meta(project_name: str, messages: list[dict], keep_raw: bool
 
     timestamps = []
     user_ts = []
+    # Claude Code logs one API message as a line per content block, and every line
+    # repeats that message's usage. Keep one usage per message ID so it is counted once.
+    usage_by_message = {}
 
     for msg in messages:
         ts_str = msg.get("timestamp", "")
@@ -247,23 +251,27 @@ def extract_session_meta(project_name: str, messages: list[dict], keep_raw: bool
                         meta.first_prompt = str(block.get("text", ""))[:200]
                         break
 
-            if isinstance(content, str) and content.startswith("/"):
-                cmd = content.split()[0] if content.split() else content
+            text = content if isinstance(content, str) else " ".join(
+                str(b.get("text", "")) for b in content if isinstance(b, dict) and b.get("type") == "text"
+            ) if isinstance(content, list) else ""
+            # A slash command is logged as <command-name>/clear</command-name>
+            match = re.search(r"<command-name>\s*(/?[^\s<]+)", text) or re.match(r"(/\S+)", text)
+            if match:
+                cmd = "/" + match.group(1).lstrip("/")
                 meta.slash_commands[cmd] = meta.slash_commands.get(cmd, 0) + 1
+            if "[Request interrupted by user" in text:
+                meta.user_interruptions += 1
 
         elif msg_type == "assistant":
             meta.assistant_messages += 1
             assistant_msg = msg.get("message", {})
             if isinstance(assistant_msg, dict):
+                message_id = assistant_msg.get("id") or f"line-{meta.assistant_messages}"
                 model = assistant_msg.get("model", "")
-                if model:
+                if model and message_id not in usage_by_message:
                     meta.models_used[model] = meta.models_used.get(model, 0) + 1
                 usage = assistant_msg.get("usage", {})
-                if isinstance(usage, dict):
-                    meta.input_tokens += usage.get("input_tokens", 0)
-                    meta.output_tokens += usage.get("output_tokens", 0)
-                    meta.cache_read_tokens += usage.get("cache_read_input_tokens", 0)
-                    meta.cache_creation_tokens += usage.get("cache_creation_input_tokens", 0)
+                usage_by_message[message_id] = usage if isinstance(usage, dict) else {}
 
                 content_blocks = assistant_msg.get("content", [])
                 if isinstance(content_blocks, list):
@@ -327,10 +335,11 @@ def extract_session_meta(project_name: str, messages: list[dict], keep_raw: bool
 
     meta.user_timestamps = [t.isoformat() for t in user_ts]
 
-    for i in range(1, len(user_ts)):
-        delta = (user_ts[i] - user_ts[i - 1]).total_seconds()
-        if delta < 3:
-            meta.user_interruptions += 1
+    for usage in usage_by_message.values():
+        meta.input_tokens += usage.get("input_tokens") or 0
+        meta.output_tokens += usage.get("output_tokens") or 0
+        meta.cache_read_tokens += usage.get("cache_read_input_tokens") or 0
+        meta.cache_creation_tokens += usage.get("cache_creation_input_tokens") or 0
 
     return meta
 
@@ -390,7 +399,7 @@ def detect_multi_clauding(sessions: list[SessionMeta]) -> dict:
 # ============================================================================
 
 DEFAULT_EXTRACT_MODEL = "claude-haiku-4-5-20251001"
-DEFAULT_SYNTHESIS_MODEL = "claude-sonnet-4-20250514"
+DEFAULT_SYNTHESIS_MODEL = "claude-sonnet-5-6"
 API_URL = "https://api.anthropic.com/v1/messages"
 
 
@@ -805,7 +814,7 @@ def run_synthesis_pass(
     )
 
     print(f"  Running synthesis with {model}...", file=sys.stderr)
-    return call_api(prompt, model=model, api_key=api_key, max_tokens=8192, temperature=0.3)
+    return call_api(prompt, model=model, api_key=api_key, max_tokens=16000)
 
 
 # ============================================================================
@@ -1046,7 +1055,7 @@ def section_friction(sessions: list[SessionMeta], top_n: int) -> str:
     lines.append("| Metric | Count |")
     lines.append("|--------|------:|")
     lines.append(f"| Tool errors | {total_errors:,} |")
-    lines.append(f"| User interruptions (<3s gap) | {total_interruptions:,} |")
+    lines.append(f"| User interruptions | {total_interruptions:,} |")
     error_sessions = [(s, s.tool_errors) for s in sessions if s.tool_errors > 2]
     error_sessions.sort(key=lambda x: x[1], reverse=True)
     if error_sessions:

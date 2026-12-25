@@ -3,6 +3,7 @@
 <head>
     <title>Claude Pruner</title>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
         body {
             font-family: system-ui, -apple-system, sans-serif;
@@ -32,6 +33,11 @@
             border: 1px solid #ccc;
             padding: 5px;
             border-radius: 5px;
+        }
+
+        @media (max-width: 600px) {
+            .controls { position: static; }
+            .control-group { flex-wrap: wrap; }
         }
 
         button {
@@ -399,7 +405,7 @@
         const error = message => logger('error', message);
 
         function estimateTokens(text) {
-            const words = text.trim().split(/\s+/).length;
+            const words = text.split(/\s+/).filter(Boolean).length;
             return Math.round(words * 1.35);
         }
 
@@ -425,7 +431,8 @@
                 
                 if (!message.content) {
                     warn('Message has no content, falling back to text property');
-                    return { text: message.text || '', artifacts: [], toolUses: [], thinking: [] };
+                    const text = message.text ? `<div class="text-content">${escHtml(message.text)}</div>` : '';
+                    return { text, artifacts: [], toolUses: [], thinking: [] };
                 }
                 
                 const elements = [];
@@ -441,17 +448,14 @@
                     if (part.type === 'text') {
                         const text = part.text.trim();
                         if (text) {
-                            elements.push(`<div class="text-content">${text}</div>`);
+                            elements.push(`<div class="text-content">${escHtml(text)}</div>`);
                         }
                     }
 
                     // Handle tool use
                     if (part.type === 'tool_use') {
                         info(`Found tool use: ${part.name} (id: ${part.id})`);
-                        const toolInputJson = JSON.stringify(part.input, null, 2)
-                            .replace(/&/g, '&amp;')
-                            .replace(/</g, '&lt;')
-                            .replace(/>/g, '&gt;');
+                        const toolInputJson = JSON.stringify(part.input, null, 2);
 
                         const toolElement = {
                             id: part.id,
@@ -481,23 +485,18 @@
                             resultContent = part.output;
                         }
 
-                        const resultHtml = (resultContent || '')
-                            .replace(/&/g, '&amp;')
-                            .replace(/</g, '&lt;')
-                            .replace(/>/g, '&gt;');
-
                         // Try to merge with matching tool_use
                         const matchIdx = toolUseIdMap[part.tool_use_id];
                         if (matchIdx !== undefined) {
                             info(`Linked tool result to tool use: ${part.tool_use_id}`);
-                            toolUses[matchIdx].result = resultHtml;
+                            toolUses[matchIdx].result = resultContent;
                             toolUses[matchIdx].isError = part.is_error || false;
                         } else {
                             // Orphan result — display standalone
                             warn(`No matching tool_use for tool_result with tool_use_id: ${part.tool_use_id}`);
                             toolUses.push({
                                 name: part.name,
-                                result: resultHtml,
+                                result: resultContent,
                                 timestamp: part.start_timestamp || message.created_at,
                                 isResult: true,
                                 isError: part.is_error || false
@@ -643,7 +642,7 @@
                 const selectedText = Array.from(document.querySelectorAll('.message.selected .text-content, .tool-use.selected, .thinking.selected'))
                     .map(el => el.textContent)
                     .join(' ');
-                const words = selectedText.trim().split(/\s+/).length;
+                const words = selectedText.split(/\s+/).filter(Boolean).length;
                 const tokens = estimateTokens(selectedText);
                 
                 document.querySelector('.stats').textContent = 
@@ -679,7 +678,7 @@
             let html = text;
 
             // Escape HTML
-            html = html.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            html = escHtml(html);
 
             // Fenced code blocks
             html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
@@ -702,7 +701,8 @@
             html = html.replace(/^---+$/gm, '<hr>');
 
             // Links
-            html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank">$1</a>');
+            html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (link, label, url) =>
+                /^(https?:|mailto:)/i.test(url) ? `<a href="${url}" target="_blank">${label}</a>` : link);
 
             // Tables
             html = html.replace(/((?:^\|.+\|$\n?)+)/gm, (block) => {
@@ -1298,7 +1298,7 @@ ${bodyHtml}
 
                             let summaryHtml = '';
                             if (summaries && summaries.length > 0) {
-                                summaryHtml = `<div class="thinking-summary">${summaries[0].summary}</div>`;
+                                summaryHtml = `<div class="thinking-summary">${escHtml(summaries[0].summary)}</div>`;
                             }
 
                             thinkingDiv.innerHTML = `
@@ -1307,7 +1307,7 @@ ${bodyHtml}
                                     <span class="timestamp">${formatTimestamp(thinkingTimestamp)}</span>
                                 </div>
                                 ${summaryHtml}
-                                <pre><code>${content}</code></pre>
+                                <pre><code>${escHtml(content)}</code></pre>
                             `;
                             return thinkingDiv;
                         }
@@ -1331,11 +1331,11 @@ ${bodyHtml}
                                 toolDiv.setAttribute('data-content', `<ToolResult name="${tool.name}">${tool.result}</ToolResult>`);
                                 toolDiv.innerHTML = `
                                     <div class="message-header">
-                                        <div><strong>Tool Result: ${tool.name}</strong> <span class="toggle-collapse">▼</span></div>
+                                        <div><strong>Tool Result: ${escHtml(tool.name)}</strong> <span class="toggle-collapse">▼</span></div>
                                         <span class="timestamp">${formatTimestamp(toolTimestamp)}</span>
                                     </div>
                                     <div class="tool-label">Result:</div>
-                                    <pre class="tool-result"><code>${tool.result}</code></pre>
+                                    <pre class="tool-result"><code>${escHtml(tool.result)}</code></pre>
                                 `;
                             } else if (tool.result !== undefined) {
                                 // Combined tool_use + tool_result
@@ -1345,17 +1345,17 @@ ${bodyHtml}
                                 const errorClass = tool.isError ? ' tool-result-error' : '';
                                 toolDiv.innerHTML = `
                                     <div class="message-header">
-                                        <div><strong>Tool: ${tool.name}</strong> <span class="toggle-collapse">▼</span></div>
+                                        <div><strong>Tool: ${escHtml(tool.name)}</strong> <span class="toggle-collapse">▼</span></div>
                                         <span class="timestamp">${formatTimestamp(toolTimestamp)}</span>
                                     </div>
-                                    <div class="tool-label">Message: ${tool.message}</div>
+                                    <div class="tool-label">Message: ${escHtml(tool.message)}</div>
                                     <div class="tool-section">
                                         <div class="tool-label">Input:</div>
-                                        <pre class="tool-params"><code>${tool.input}</code></pre>
+                                        <pre class="tool-params"><code>${escHtml(tool.input)}</code></pre>
                                     </div>
                                     <div class="tool-section">
                                         <div class="tool-label">Result${tool.isError ? ' (error)' : ''}:</div>
-                                        <pre class="tool-result${errorClass}"><code>${tool.result}</code></pre>
+                                        <pre class="tool-result${errorClass}"><code>${escHtml(tool.result)}</code></pre>
                                     </div>
                                 `;
                             } else {
@@ -1364,12 +1364,12 @@ ${bodyHtml}
                                 toolDiv.setAttribute('data-content', `<ToolUse name="${tool.name}">${tool.input}</ToolUse>`);
                                 toolDiv.innerHTML = `
                                     <div class="message-header">
-                                        <div><strong>Tool Use: ${tool.name}</strong> <span class="toggle-collapse">▼</span></div>
+                                        <div><strong>Tool Use: ${escHtml(tool.name)}</strong> <span class="toggle-collapse">▼</span></div>
                                         <span class="timestamp">${formatTimestamp(toolTimestamp)}</span>
                                     </div>
-                                    <div class="tool-label">Message: ${tool.message}</div>
+                                    <div class="tool-label">Message: ${escHtml(tool.message)}</div>
                                     <div class="tool-label">Input:</div>
-                                    <pre class="tool-params"><code>${tool.input}</code></pre>
+                                    <pre class="tool-params"><code>${escHtml(tool.input)}</code></pre>
                                 `;
                             }
 
@@ -1389,7 +1389,7 @@ ${bodyHtml}
                             messageDiv.setAttribute('data-timestamp', timestamp);
                             messageDiv.innerHTML = `
                                 <div class="message-header">
-                                    <div><strong>${msg.sender}</strong> <span class="toggle-collapse">▼</span></div>
+                                    <div><strong>${escHtml(msg.sender)}</strong> <span class="toggle-collapse">▼</span></div>
                                     <span class="timestamp">${formattedTime}</span>
                                 </div>
                                 <div class="content">${text}</div>
@@ -1419,7 +1419,7 @@ ${bodyHtml}
             try {
                 // Accept messages from multiple potential origins for testing
                 if (event.origin !== "https://claude.ai" && 
-                    !event.origin.includes('austegard.com') &&
+                    !/^https:\/\/([\w-]+\.)*austegard\.com$/.test(event.origin) &&
                     event.origin !== 'http://localhost:8000') {
                     warn(`Rejected message from unauthorized origin: ${event.origin}`);
                     return;

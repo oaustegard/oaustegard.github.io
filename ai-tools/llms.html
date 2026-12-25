@@ -90,7 +90,7 @@
                     <a href="https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json" 
                        class="text-blue-600 hover:underline" target="_blank">BerriAI/litellm GitHub repository</a> | 
                     <a href="https://github.com/BerriAI/litellm/blob/main/LICENSE" class="text-blue-600 hover:underline">License</a> |  
-                    <a href="https://github.com/oaustegard/oaustegard.github.io/blob/main/llms.html" class="text-blue-600 hover:underline">Code</a>
+                    <a href="https://github.com/oaustegard/oaustegard.github.io/blob/main/ai-tools/llms.html" class="text-blue-600 hover:underline">Code</a>
                 </p>
                 <div class="flex flex-wrap items-center gap-2 mb-2">
                     <div class="relative flex-grow">
@@ -250,7 +250,7 @@
             }
             
             /* Update column filters */
-            newUrl.searchParams.forEach((value, key) => {
+            [...newUrl.searchParams.keys()].forEach(key => {
                 if (key.startsWith('filter_')) {
                     newUrl.searchParams.delete(key);
                 }
@@ -271,7 +271,12 @@
     /* Formatting and Display Helpers */
     function formatCost(cost) {
         if (cost === undefined || cost === null) return 'N/A';
-        return '$' + (cost * 1000000).toFixed(2);
+        return '$' + (cost * 1000000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+    }
+
+    /* The data file is maintained by a third party: escape every string before it becomes HTML */
+    function esc(value) {
+        return String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
     function renderFeatureBadge(feature, bgColor, textColor, label) {
@@ -283,7 +288,8 @@
 
     /* Filter and Sort Logic */
     function isWithinRange(value, range) {
-        if (!range || value === undefined || value === null) return true;
+        if (!range) return true;
+        if (value === undefined || value === null) return false; /* shown as N/A: neither cheap nor small */
         
         if (range.startsWith('<')) {
             const threshold = parseFloat(range.substring(1));
@@ -344,12 +350,12 @@
                 } 
                 else if (column === 'max_input_tokens' || column === 'max_output_tokens') {
                     /* Handle token context filters */
-                    const tokenValue = model[column] || model.max_tokens || 0;
+                    const tokenValue = model[column] || model.max_tokens;
                     matchesColumnFilters = matchesColumnFilters && isWithinRange(tokenValue, filterValue);
                 } 
                 else if (column === 'input_cost_per_token' || column === 'output_cost_per_token') {
                     /* Handle cost filters */
-                    const costValue = model[column] || 0;
+                    const costValue = model[column];
                     matchesColumnFilters = matchesColumnFilters && isWithinRange(costValue, filterValue);
                 } 
                 else if (column === 'id') {
@@ -386,6 +392,12 @@
             let aValue = a[sortConfig.key];
             let bValue = b[sortConfig.key];
             
+            if (sortConfig.type === 'number') {
+                if (sortConfig.key.startsWith('max_')) { aValue = aValue || a.max_tokens; bValue = bValue || b.max_tokens; }
+                /* N/A goes last in both directions, not first as if it were zero */
+                const aMissing = !Number.isFinite(aValue), bMissing = !Number.isFinite(bValue);
+                if (aMissing || bMissing) return aMissing - bMissing;
+            }
             if (aValue === undefined || aValue === null) aValue = '';
             if (bValue === undefined || bValue === null) bValue = '';
             
@@ -409,14 +421,14 @@
         
         modelTable.innerHTML = filteredModels.map((model, index) => `
             <tr class="${index % 2 === 0 ? 'bg-white' : 'bg-gray-50'}">
-                <td class="px-4 py-4 border-b font-medium">${model.id}</td>
-                <td class="px-4 py-4 border-b">${model.litellm_provider || 'N/A'}</td>
-                <td class="px-4 py-4 border-b">${model.mode || 'N/A'}</td>
+                <td class="px-4 py-4 border-b font-medium">${esc(model.id)}</td>
+                <td class="px-4 py-4 border-b">${esc(model.litellm_provider || 'N/A')}</td>
+                <td class="px-4 py-4 border-b">${esc(model.mode || 'N/A')}</td>
                 <td class="px-4 py-4 border-b text-right">
-                    ${model.max_input_tokens ? `${model.max_input_tokens.toLocaleString()}` : (model.max_tokens ? `${model.max_tokens.toLocaleString()}` : 'N/A')}
+                    ${esc((model.max_input_tokens || model.max_tokens || 'N/A').toLocaleString())}
                 </td>
                 <td class="px-4 py-4 border-b text-right">
-                    ${model.max_output_tokens ? `${model.max_output_tokens.toLocaleString()}` : (model.max_tokens ? `${model.max_tokens.toLocaleString()}` : 'N/A')}
+                    ${esc((model.max_output_tokens || model.max_tokens || 'N/A').toLocaleString())}
                 </td>
                 <td class="px-4 py-4 border-b text-right">${formatCost(model.input_cost_per_token)}</td>
                 <td class="px-4 py-4 border-b text-right">${formatCost(model.output_cost_per_token)}</td>
@@ -530,7 +542,8 @@
         
         /* Set up sorting */
         document.querySelectorAll('th[data-sort]').forEach(th => {
-            th.addEventListener('click', () => {
+            th.addEventListener('click', event => {
+                if (event.target.closest('.filter-container')) return; /* using a filter is not a sort */
                 const key = th.dataset.sort;
                 const type = th.dataset.type;
                 handleSort(key, type);

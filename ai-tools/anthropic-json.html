@@ -225,12 +225,16 @@
         import { html } from 'htm/preact';
         import { useState, useEffect } from 'preact/hooks';
 
+        // The JSON comes from any URL in ?gist=, so its text is shown and never run as HTML
+        const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+        const safeUrl = (url) => /^https?:\/\//i.test(url) ? url : undefined;
+
         // Simple markdown to HTML converter
         function markdownToHtml(text) {
             if (!text) return '';
             
             // Split into lines for better processing
-            const lines = text.split('\n');
+            const lines = escapeHtml(text).split('\n');
             const result = [];
             let inList = false;
             let currentParagraph = '';
@@ -341,10 +345,10 @@
                 try {
                     let fetchUrl = url;
                     
-                    // Convert GitHub gist URL to raw URL if needed
-                    if (url.includes('github.com') && url.includes('/gist/')) {
-                        const gistId = url.split('/').pop().split('#')[0];
-                        fetchUrl = `https://gist.githubusercontent.com/oaustegard/${gistId}/raw`;
+                    // Convert GitHub gist URL to raw URL (a gist.github.com page can't be read from another site)
+                    const gist = url.match(/^(?:https?:\/\/)?gist\.github\.com\/(?:([^\/?#]+)\/)?([0-9a-f]{20,})/i);
+                    if (gist) {
+                        fetchUrl = `https://gist.githubusercontent.com/${gist[1] || 'raw'}/${gist[2]}/raw`;
                     }
                     
                     const response = await fetch(fetchUrl);
@@ -354,6 +358,9 @@
                     
                     const text = await response.text();
                     const parsed = JSON.parse(text);
+                    if (!Array.isArray(parsed?.content)) {
+                        throw new Error(parsed?.error?.message || 'the JSON has no "content" list, so it is not a Claude API response');
+                    }
                     setData(parsed);
                 } catch (err) {
                     setError(`Error loading gist: ${err.message}`);
@@ -441,13 +448,15 @@
                                                 </div>
                                             `)}
                                             ${group.results.map((result, resultIdx) => {
-                                                const results = result.content?.filter(c => c.type === 'web_search_result') || [];
+                                                // A failed search has an error object here instead of a list
+                                                const failed = result.content?.error_code;
+                                                const results = failed ? [] : result.content?.filter(c => c.type === 'web_search_result') || [];
                                                 return html`
                                                     <div key=${resultIdx}>
-                                                        <div style="margin: 10px 0; font-weight: 500;">📋 Results (${results.length}):</div>
+                                                        <div style="margin: 10px 0; font-weight: 500;">${failed ? `Search failed: ${failed}` : `📋 Results (${results.length}):`}</div>
                                                         ${results.map((res, resIdx) => html`
                                                             <div key=${resIdx} class="search-result">
-                                                                <h4><a href=${res.url} target="_blank">${res.title}</a></h4>
+                                                                <h4><a href=${safeUrl(res.url)} target="_blank">${res.title}</a></h4>
                                                                 <div class="search-url">${res.url}</div>
                                                                 ${res.page_age && html`<div style="font-size: 12px; color: #666;">Page age: ${res.page_age}</div>`}
                                                             </div>
@@ -467,8 +476,12 @@
                         if (item.citations && item.citations.length > 0) {
                             const citationLinks = item.citations.map(citation => {
                                 const citationNum = citationCounter++;
-                                const safeTitle = `${citation.title}: ${citation.cited_text}`.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-                                return `<a href="${citation.url}" class="citation" target="_blank" title="${safeTitle}">${citationNum}</a>`;
+                                const safeTitle = escapeHtml(`${citation.title || citation.document_title || 'Source'}: ${citation.cited_text}`);
+                                const url = safeUrl(citation.url);
+                                // Citations of an uploaded document have no URL
+                                return url
+                                    ? `<a href="${escapeHtml(url)}" class="citation" target="_blank" title="${safeTitle}">${citationNum}</a>`
+                                    : `<span class="citation" title="${safeTitle}">${citationNum}</span>`;
                             });
 
                             let htmlContent = markdownToHtml(item.text);
@@ -476,7 +489,7 @@
                             // Insert citations at the very end of the last closing tag
                             const lastTagRegex = /(<\/(?:p|li|h[1-6])>)(?!.*<\/(?:p|li|h[1-6])>)/;
                             if (lastTagRegex.test(htmlContent)) {
-                                htmlContent = htmlContent.replace(lastTagRegex, citationLinks.join('') + '$1');
+                                htmlContent = htmlContent.replace(lastTagRegex, tag => citationLinks.join('') + tag);
                             } else {
                                 htmlContent = htmlContent + citationLinks.join('');
                             }
@@ -492,8 +505,18 @@
                         }
                     }
 
-                    return null;
-                }).filter(Boolean);
+                    // Tool calls and other blocks: show them as JSON instead of dropping them
+                    return html`
+                        <div key=${index} class="collapsible">
+                            <div class="collapsible-header" onClick=${toggleCollapsible}>
+                                🔧 ${item.type}${item.name ? `: ${item.name}` : ''}
+                            </div>
+                            <div class="collapsible-content">
+                                <div class="thinking-content" style="overflow-wrap: anywhere;">${JSON.stringify(item, null, 2)}</div>
+                            </div>
+                        </div>
+                    `;
+                });
             };
 
             return html`

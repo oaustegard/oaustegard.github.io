@@ -23,6 +23,6 @@ Both Huang's and Yegge's models tie token budgets to salary formulas rather than
 
 ## Pricing
 
-Uses Claude Opus 4.6 at list price ($1.90/1M input, $25/1M output), no caching discount. Output token ratio is adjustable (default 7%).
+Uses Claude Opus 4.6 at OpenRouter rates: $1.90/1M input, which already reflects prompt caching, and $25/1M output. Output token ratio is adjustable (default 7%).
 
 Built with Preact + HTM.

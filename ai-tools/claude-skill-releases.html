@@ -114,6 +114,12 @@
     import { useEffect } from 'preact/hooks';
     import { html } from 'htm/preact';
 
+    // Release notes are Markdown from an API: raw HTML in them is shown as text, and only web links are links
+    marked.use({ renderer: {
+      html: (raw) => raw.replace(/<!--[\s\S]*?-->/g, '').replace(/</g, '&lt;'),
+      link: (href, title, text) => /^(https?:|mailto:|[#/])/i.test(href) ? false : text
+    }});
+
     function parseRelease(release) {
       let skillName = release.name || release.tag_name;
       let version = 'unknown';
@@ -159,8 +165,12 @@
       // Update URL when sort mode changes
       useEffect(() => {
         const newUrl = new URL(window.location);
+        const current = newUrl.searchParams.get('sort');
+        // Back and forward set the sort from the URL, so there is nothing to add
+        if (current === sortMode.value) return;
         newUrl.searchParams.set('sort', sortMode.value);
-        window.history.pushState({}, '', newUrl);
+        // On the first load, change the address in place: a new entry would make Back stay on this page
+        window.history[current === null ? 'replaceState' : 'pushState']({}, '', newUrl);
       }, [sortMode.value]);
 
       // Handle browser back/forward navigation

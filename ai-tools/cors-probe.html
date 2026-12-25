@@ -47,6 +47,7 @@ DEFAULTS.forEach(u => {
   d.innerHTML = '<input type="text" value="' + u.replace(/"/g, "&quot;") + '">';
   urlsDiv.appendChild(d);
 });
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const log = (s) => { document.getElementById("log").textContent += s + "\n"; };
 
 async function probe(url, method, headers) {
@@ -72,8 +73,8 @@ document.getElementById("run").onclick = async () => {
     const h = await probe(u, "HEAD", {});
     const rg = await probe(u, "GET", { Range: "bytes=0-99" });
     const tr = document.createElement("tr");
-    const cell = (p) => '<td class="' + (p.ok ? "ok" : "bad") + '">' + p.text + "</td>";
-    tr.innerHTML = "<td><code>" + u + "</code></td>" + cell(g) + cell(h) + cell(rg) +
+    const cell = (p) => '<td class="' + (p.ok ? "ok" : "bad") + '">' + esc(p.text) + "</td>";
+    tr.innerHTML = "<td><code>" + esc(u) + "</code></td>" + cell(g) + cell(h) + cell(rg) +
       "<td><small>" + (g.exposed || h.exposed || "—") + "</small></td>";
     tbody.appendChild(tr);
     log(u + "\n  GET " + g.text + "\n  HEAD " + h.text + "\n  Range " + rg.text);
