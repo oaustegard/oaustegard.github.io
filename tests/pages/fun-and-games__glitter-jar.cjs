@@ -5,12 +5,12 @@ module.exports = {
   checks: [{
     name: 'glitter falls the way the phone is tilted, and a shake stirs it', phone: true, url: '/fun-and-games/glitter-jar.html?test',
     async run({ page, expect }) {
-      await page.waitForFunction(() => window.__jar);
+      await page.waitForFunction(() => window.__jar && performance.now() > 200);   // jolts in the first 120 ms after loading are ignored
       const tilt = (beta, gamma) => page.evaluate(([b, g]) => { dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha: 0, beta: b, gamma: g })); return [__jar.st.tgx, __jar.st.tgy]; }, [beta, gamma]);
       let [x, y] = await tilt(90, 0); expect(x).toBeCloseTo(0, 5); expect(y).toBeCloseTo(1, 5);        // upright: down the screen
       [x, y] = await tilt(0, 90); expect(x).toBeCloseTo(1, 5); expect(y).toBeCloseTo(0, 5);            // on its right side: toward the right
       const [a, b] = await page.evaluate(() => { const a = __jar.st.agit; dispatchEvent(new DeviceMotionEvent('devicemotion', { acceleration: { x: 20, y: 0, z: 0 } })); return [a, __jar.st.agit]; });
-      expect(b).toBeGreaterThan(a + 0.5);   // a shake this hard adds 1.0
+      expect(b).toBeGreaterThan(a + 1);
       await page.click('#colour'); await expect(page.locator('#colour')).toHaveText('Colour: Gold');
     },
   }, {
