@@ -178,7 +178,16 @@ table.keys td { padding: 2px 8px 2px 0; vertical-align: top; }
 <script type="module">
 const $ = (id) => document.getElementById(id);
 const P = new URLSearchParams(location.search);
-const EXP = (P.get("exp") || "https://austegard.com/experiments/").replace(/\/?$/, "/");
+// ?exp= points the page at another copy of the experiments. The page runs scripts from there, so only a copy
+// on this site or on this computer is accepted: any other address could run its own code here through a link.
+const EXP = (() => {
+  const home = "https://austegard.com/experiments/";
+  try {
+    const u = new URL(P.get("exp") || home, location.href);
+    if (u.origin === location.origin || u.origin === new URL(home).origin || ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)) return u.href.replace(/\/?$/, "/");
+  } catch { /* not a URL */ }
+  return home;
+})();
 const API = "https://public.api.bsky.app/xrpc/";
 const DISCOVER = "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot";
 const BASE = "base31";

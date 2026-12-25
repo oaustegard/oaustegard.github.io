@@ -469,6 +469,8 @@ const logContainer   = $('logContainer');
 const logEl          = $('log');
 
 /* ─── Helpers ─── */
+/* showAlert and logLine take HTML: names, input and error text go through esc() first */
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function showAlert(msg, type = 'info') {
     statusEl.innerHTML = `<div class="alert alert-${type}">${msg}</div>`;
     statusEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -555,12 +557,12 @@ async function classify(raw) {
         }
 
         /* Search: search?q=... */
-        m = path.match(/^search\?q=(.+)/);
-        if (m) return { type: 'search', query: decodeURIComponent(m[1]) };
+        m = path.match(/^search\?q=([^&#]+)/);
+        if (m) return { type: 'search', query: decodeURIComponent(m[1].replace(/\+/g, ' ')) };
 
         /* Hashtag: hashtag/{tag} */
         m = path.match(/^hashtag\/([^/?#]+)/);
-        if (m) return { type: 'hashtag', tag: m[1] };
+        if (m) return { type: 'hashtag', tag: decodeURIComponent(m[1]) };
 
         /* Bare profile: profile/{actor} */
         m = path.match(/^profile\/([^/?#]+)\/?$/);
@@ -590,9 +592,9 @@ async function classify(raw) {
         return { type: 'profile', actor: raw.replace(/^@/, '') };
     }
 
-    /* 7 ─ Multi-line DID/handle list */
-    const lines = raw.split(/[\n,]+/).map(l => l.trim()).filter(Boolean);
-    if (lines.length > 1 && lines.every(l => /^(did:|@?[\w.-]+\.\w+)/.test(l))) {
+    /* 7 ─ Multi-line DID/handle list. The input is one line, so pasted line breaks arrive as spaces */
+    const lines = raw.split(/[\s,]+/).filter(Boolean);
+    if (lines.length > 1 && lines.every(l => /^(did:[a-z]+:\S+|@?[\w-]+(\.[\w-]+)*\.[a-z][\w-]*)$/i.test(l))) {
         return { type: 'did_list', dids: lines.map(l => l.replace(/^@/, '')) };
     }
 
@@ -662,12 +664,10 @@ const API = 'https://public.api.bsky.app/xrpc';
 function apiFetch(endpoint, params) {
     const agent = getAuthAgent();
     const qs = new URLSearchParams(params);
-    /* Use PDS when authed (some endpoints like search need it), public API otherwise */
-    const base = agent?.session?.accessJwt ? 'https://bsky.social/xrpc' : API;
-    const opts = agent?.session?.accessJwt
-        ? { headers: { Authorization: `Bearer ${agent.session.accessJwt}` } }
-        : {};
-    return fetch(`${base}/${endpoint}?${qs}`, opts);
+    /* Use PDS when authed (some endpoints like search need it), public API otherwise.
+       The agent's own fetch renews the access token when it has expired (after about two hours) */
+    if (agent?.session?.accessJwt) return agent.sessionManager.fetchHandler(`/xrpc/${endpoint}?${qs}`, {});
+    return fetch(`${API}/${endpoint}?${qs}`);
 }
 
 async function fetchPaginated(endpoint, params, itemsKey, limit = 0, progressLabel = '') {
@@ -731,13 +731,18 @@ async function resolveSource(sourceDesc) {
             const items = await fetchPaginated('app.bsky.graph.getFollowers', { actor }, 'followers', limit, 'Followers');
             for (const f of items) addAccount(f.did, f.handle, f.displayName);
         } else if (sub === 'mutuals') {
+            /* The limit caps the mutuals, not the accounts read: the first 500 follows and the first 500
+               followers of a big account share only a few. So read every follow, then ask which of them
+               follow back, 30 at a time (a follower list can run to millions) */
             logLine(`Fetching following…`);
-            const fing = await fetchPaginated('app.bsky.graph.getFollows', { actor }, 'follows', limit, 'Following');
-            logLine(`Fetching followers…`);
-            const fers = await fetchPaginated('app.bsky.graph.getFollowers', { actor }, 'followers', limit, 'Followers');
-            const ferDids = new Set(fers.map(f => f.did));
-            for (const f of fing) {
-                if (ferDids.has(f.did)) addAccount(f.did, f.handle, f.displayName);
+            const fing = await fetchPaginated('app.bsky.graph.getFollows', { actor }, 'follows', 0, 'Following');
+            for (let i = 0; i < fing.length && (!limit || accounts.size < limit); i += 30) {
+                const some = fing.slice(i, i + 30);
+                const r = await apiFetch('app.bsky.graph.getRelationships', [['actor', actor], ...some.map(f => ['others', f.did])]);
+                if (!r.ok) throw new Error(`API error ${r.status}: app.bsky.graph.getRelationships`);
+                const back = new Set((await r.json()).relationships.filter(x => x.followedBy).map(x => x.did));
+                for (const f of some) if (back.has(f.did) && (!limit || accounts.size < limit)) addAccount(f.did, f.handle, f.displayName);
+                if (i % 300 === 0) logLine(`<span class="hl">Mutuals</span> checked ${Math.min(i + 30, fing.length)} of ${fing.length}, ${accounts.size} so far…`);
             }
             logLine(`<span class="ok">Found ${accounts.size} mutuals</span>`);
         } else if (sub === 'blocks' || sub === 'mutes') {
@@ -751,9 +756,7 @@ async function resolveSource(sourceDesc) {
             do {
                 const p = { limit: 100 };
                 if (cursor2) p.cursor = cursor2;
-                const r = await fetch(`https://bsky.social/xrpc/${endpoint}?` + new URLSearchParams(p), {
-                    headers: { Authorization: `Bearer ${authAgent.session.accessJwt}` }
-                });
+                const r = await apiFetch(endpoint, p);
                 if (!r.ok) throw new Error(`API error ${r.status}: ${endpoint}`);
                 const data = await r.json();
                 for (const a of (data[key] || [])) addAccount(a.did, a.handle, a.displayName);
@@ -815,7 +818,7 @@ async function resolveSource(sourceDesc) {
 
     case 'search': {
         const limit = parseInt(document.getElementById('postLimit')?.value) || 500;
-        logLine(`Searching "${sourceDesc.query}" for unique authors (up to ${limit} posts)…`);
+        logLine(`Searching "${esc(sourceDesc.query)}" for unique authors (up to ${limit} posts)…`);
         let cursor3 = null;
         let total = 0;
         let page = 0;
@@ -839,7 +842,7 @@ async function resolveSource(sourceDesc) {
     case 'hashtag': {
         const limit = parseInt(document.getElementById('postLimit')?.value) || 500;
         sourceDesc.query = `#${sourceDesc.tag}`;
-        logLine(`Searching #${sourceDesc.tag} for unique authors (up to ${limit} posts)…`);
+        logLine(`Searching #${esc(sourceDesc.tag)} for unique authors (up to ${limit} posts)…`);
         let cursor4 = null;
         let total2 = 0;
         let page2 = 0;
@@ -855,7 +858,7 @@ async function resolveSource(sourceDesc) {
             cursor4 = data.cursor;
             total2 += (data.posts || []).length;
             page2++;
-            logLine(`<span class="hl">#${sourceDesc.tag}</span> page ${page2}, ${total2} posts, ${accounts.size} unique authors…`);
+            logLine(`<span class="hl">#${esc(sourceDesc.tag)}</span> page ${page2}, ${total2} posts, ${accounts.size} unique authors…`);
         } while (cursor4 && total2 < limit);
         break;
     }
@@ -871,7 +874,7 @@ async function resolveSource(sourceDesc) {
                     addAccount(did, id, '');
                 }
             } catch (e) {
-                logLine(`<span class="err">Could not resolve: ${id}</span>`);
+                logLine(`<span class="err">Could not resolve: ${esc(id)}</span>`);
             }
         }
         break;
@@ -894,7 +897,7 @@ async function loadUserLists() {
 
 function renderTargetDropdown() {
     targetMenu.innerHTML = userLists.map((l, i) =>
-        `<div class="dropdown-option" data-idx="${i}">${l.name} <span style="color:var(--text-muted);font-size:0.8rem">(${l.listItemCount || 0})</span></div>`
+        `<div class="dropdown-option" data-idx="${i}">${esc(l.name)} <span style="color:var(--text-muted);font-size:0.8rem">(${l.listItemCount || 0})</span></div>`
     ).join('') + `<div class="dropdown-option create-new" data-idx="-1">＋ Create New List</div>`;
 
     targetMenu.querySelectorAll('.dropdown-option').forEach(opt => {
@@ -932,7 +935,7 @@ $('loginBtn').addEventListener('click', async () => {
         show(sourceCard);
         await loadUserLists();
     } catch (e) {
-        showAlert(e.message, 'error');
+        showAlert(esc(e.message), 'error');
     } finally {
         btn.disabled = false; btn.textContent = 'Sign in to Bluesky';
     }
@@ -1006,8 +1009,8 @@ $('resolveBtn').addEventListener('click', async () => {
                 <div class="account-list">
                     ${resolvedAccounts.slice(0, 200).map(a => `
                         <div class="account-item">
-                            <span class="name">${a.displayName || a.handle || a.did.slice(0,20)}</span>
-                            <span class="handle">${a.handle ? '@' + a.handle : a.did.slice(0,24) + '…'}</span>
+                            <span class="name">${esc(a.displayName || a.handle || a.did.slice(0,20))}</span>
+                            <span class="handle">${esc(a.handle ? '@' + a.handle : a.did.slice(0,24) + '…')}</span>
                         </div>`).join('')}
                     ${resolvedAccounts.length > 200 ? `<div class="account-item" style="color:var(--text-muted)">…and ${resolvedAccounts.length - 200} more</div>` : ''}
                 </div>
@@ -1016,7 +1019,7 @@ $('resolveBtn').addEventListener('click', async () => {
         show(targetCard);
 
     } catch (e) {
-        showAlert(e.message, 'error');
+        showAlert(esc(e.message), 'error');
         console.error(e);
     } finally {
         if (!btn.dataset.desc) {
@@ -1048,15 +1051,22 @@ $('addToListBtn').addEventListener('click', async () => {
     btn.disabled = true; btn.textContent = 'Working…';
     logEl.innerHTML = '';
     show(logContainer);
+    let added = 0, total = 0;
 
     try {
         /* Create new list if needed */
         if (!selectedTargetUri) {
             const name = $('newListName').value.trim();
             if (!name) throw new Error('Enter a name for the new list');
-            logLine(`Creating list "<span class="hl">${name}</span>"…`);
+            logLine(`Creating list "<span class="hl">${esc(name)}</span>"…`);
             const res = await createList(name);
+            /* From here on this is an existing list: show it as the target, so that another run
+               goes on with it, and "Create New List" makes another one when it is picked again */
+            userLists.unshift({ uri: res.data.uri, name, listItemCount: 0 });
+            renderTargetDropdown();
             selectedTargetUri = res.data.uri;
+            targetLabel.textContent = name;
+            hide(newListRow);
             logLine(`<span class="ok">✓ List created</span>`);
         }
 
@@ -1073,9 +1083,11 @@ $('addToListBtn').addEventListener('click', async () => {
         }
 
         logLine(`Adding <span class="hl">${newAccounts.length}</span> new accounts (${existingDids.size} already present, skipped)…`);
+        total = newAccounts.length;
 
         for (let i = 0; i < newAccounts.length; i++) {
             await addMemberToList(selectedTargetUri, newAccounts[i].did);
+            added++;
             if ((i + 1) % 10 === 0 || i === newAccounts.length - 1) {
                 logLine(`<span class="ok">Added ${i + 1} / ${newAccounts.length}</span>`);
             }
@@ -1088,8 +1100,12 @@ $('addToListBtn').addEventListener('click', async () => {
         showAlert(`Added <strong>${newAccounts.length}</strong> accounts to the list. <a href="${listUrl}" target="_blank">View list ↗</a>`, 'success');
 
     } catch (e) {
-        logLine(`<span class="err">Error: ${e.message}</span>`);
-        showAlert(e.message, 'error');
+        logLine(`<span class="err">Error: ${esc(e.message)}</span>`);
+        if (!total) { showAlert(esc(e.message), 'error'); return; }
+        /* Stopped part way: say how many went in, and when a rate limit ends */
+        const reset = e.status === 429 ? Number(e.headers?.['ratelimit-reset']) : 0;
+        const again = reset ? `after ${new Date(reset * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, when Bluesky accepts new records from you again,` : 'again';
+        showAlert(`Stopped after adding ${added} of ${total} accounts: ${esc(e.message)}. Click "Add to List" ${again} to add the rest. Accounts already on the list are skipped.`, 'error');
     } finally {
         btn.disabled = false; btn.textContent = 'Add to List';
     }

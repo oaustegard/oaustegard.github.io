@@ -223,7 +223,8 @@
     function sanitizeHTML(str) {
         const temp = document.createElement('div');
         temp.textContent = str;
-        return temp.innerHTML;
+        // innerHTML leaves quotes alone, and a link in a post can carry one that would end the href attribute
+        return temp.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     // Select DOM elements
@@ -273,7 +274,9 @@
             if (!response.ok) {
                 const errorData = await response.json();
                 console.error('Login failed:', errorData);
-                throw new Error(errorData.message || 'Login failed');
+                const failure = new Error(errorData.message || 'Login failed');
+                failure.status = response.status;
+                throw failure;
             }
 
             const data = await response.json();
@@ -286,7 +289,11 @@
             searchSection.classList.remove('hidden');
         } catch (error) {
             console.error('Login failed:', error);
-            loginError.textContent = 'Login failed. Please check your credentials.';
+            loginError.textContent = error.status === 429
+                ? 'Bluesky is limiting logins right now. Please wait a few minutes and try again.'
+                : error.status === 401 || error.status === 400
+                    ? 'Login failed. Please check your credentials.'
+                    : 'Could not reach Bluesky to log in. Please try again later.';
         }
     });
 
@@ -300,9 +307,8 @@
 
         let query = 'github.com';
         if (keyword) {
-            // Escape special characters in keyword to prevent query injection
-            const escapedKeyword = keyword.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
-            query += ` ${escapedKeyword}`;
+            // As typed: Bluesky reads "phrases", -word and from:handle, and a backslash would change what it looks for
+            query += ` ${keyword}`;
         }
         try {
             console.log(`Searching for: "${query}"`);
@@ -328,7 +334,17 @@
             if (!response.ok) {
                 const errorData = await response.json();
                 console.error('Search failed:', errorData);
-                throw new Error(errorData.message || 'Search failed');
+                if (response.status === 401 || errorData.error === 'ExpiredToken') {
+                    // A login lasts about two hours; go back to the form instead of failing every search
+                    accessToken = null;
+                    searchSection.classList.add('hidden');
+                    loginSection.classList.remove('hidden');
+                    loginError.textContent = 'Your login has expired. Please log in again.';
+                    return;
+                }
+                const failure = new Error(errorData.message || 'Search failed');
+                failure.status = response.status;
+                throw failure;
             }
 
             const data = await response.json();
@@ -346,6 +362,9 @@
                             displayPost(post, githubLinks);
                         }
                     });
+                    if (!feedContainer.children.length) {
+                        feedContainer.innerHTML = '<p>No GitHub links found for the given search criteria.</p>';
+                    }
                     lastFetchTime.textContent = `Last Updated: ${new Date().toLocaleString()}`;
                 }
             } else {
@@ -354,7 +373,9 @@
             }
         } catch (error) {
             console.error('Error during search:', error);
-            searchError.textContent = 'An error occurred while performing the search. Please try again later.';
+            searchError.textContent = error.status === 429
+                ? 'Bluesky is limiting searches right now. Please wait a few minutes and try again.'
+                : 'An error occurred while performing the search. Please try again later.';
         }
     });
 

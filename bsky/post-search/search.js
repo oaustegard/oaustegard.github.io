@@ -17,7 +17,7 @@ import { Timeline } from "./timeline.js";
 import { Topics, denseRows } from "./topics.js";
 import { BskyOAuth } from "/bsky/atproto-oauth.js";
 
-const BUILD = "2026-12-17-2";
+const BUILD = "2026-12-25-1";
 const DID = "did:plc:r2whjvupgfw55mllpksnombn";
 const HANDLE = "austegard.com";
 const DATA = new URLSearchParams(location.search).get("data")
@@ -567,7 +567,7 @@ function entButton(k, n) {
   const e = ents.get(k);
   if (!e) return "";
   const sense = k !== e.nameKey ? ` <small>· ${esc(labelName(e.label))}</small>` : "";   // one of several senses
-  return `<button type="button" class="ent l${e.label}" data-ent="${esc(k)}" title="${esc(labelName(e.label))}${n ? ` · ${n} post${n > 1 ? "s" : ""}` : ""}">${esc(e.name)}${sense}${n ? ` <small>${n}</small>` : ""}</button>`;
+  return `<button type="button" class="ent l${+e.label}" data-ent="${esc(k)}" title="${esc(labelName(e.label))}${n ? ` · ${n} post${n > 1 ? "s" : ""}` : ""}">${esc(e.name)}${sense}${n ? ` <small>${n}</small>` : ""}</button>`;
 }
 
 function renderEntityPanel(docs) {
@@ -576,7 +576,7 @@ function renderEntityPanel(docs) {
   const top = [...count].filter(([, n]) => n > 1 || docs.length < 20).sort((a, b) => b[1] - a[1]).slice(0, 14);
   const kinds = activeKinds(), all = docs.length === idx.kind.filter((m) => m & kinds).length;
   $("ents").innerHTML = top.length ? `<span class="lab">${all ? "Most mentioned" : "Mentioned in these posts"}</span>${top.map(([k, n]) => entButton(k, n)).join("")}` : "";
-  $("efilters").innerHTML = (tfilt >= 0 && topics ? `<button type="button" class="ent on topic" data-untopic="1" style="--c:${(([r, g, b]) => `rgb(${r * 255 | 0},${g * 255 | 0},${b * 255 | 0})`)(topics.colorOf(tfilt))}" title="remove topic filter">topic: ${esc(topics.label(tfilt))} ×</button>` : "") + efilt.map((k) => `<button type="button" class="ent on l${ents.get(k)?.label ?? ents.get(nameSenses.get(k)?.[0])?.label}" data-unent="${esc(k)}" title="remove filter">${esc(entName(k))} ×</button>`).join("");
+  $("efilters").innerHTML = (tfilt >= 0 && topics ? `<button type="button" class="ent on topic" data-untopic="1" style="--c:${(([r, g, b]) => `rgb(${r * 255 | 0},${g * 255 | 0},${b * 255 | 0})`)(topics.colorOf(tfilt))}" title="remove topic filter">topic: ${esc(topics.label(tfilt))} ×</button>` : "") + efilt.map((k) => `<button type="button" class="ent on l${+(ents.get(k)?.label ?? ents.get(nameSenses.get(k)?.[0])?.label)}" data-unent="${esc(k)}" title="remove filter">${esc(entName(k))} ×</button>`).join("");
 }
 
 // ---------- search ----------
@@ -819,6 +819,8 @@ async function search({ typing = false } = {}) {
 const enc = new TextEncoder(), dec = new TextDecoder();
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const postUrl = (row) => row[9] ? `https://bsky.app/profile/${row[9][0]}/post/${rkeyOf(row[0])}` : `https://bsky.app/profile/${HANDLE}/post/${row[0]}`;
+// A link out of a post, which a stranger may have written: only web addresses become links, never javascript: ones.
+const link = (href, html) => /^https?:\/\//i.test(href) ? `<a href="${esc(href)}" rel="noopener">${html}</a>` : html;
 
 function highlight(s, terms) {
   if (!terms?.size) return esc(s);
@@ -844,20 +846,20 @@ function renderText(row, terms) {
     if (s < pos || e > bytes.length) continue;
     html += highlight(dec.decode(bytes.subarray(pos, s)), terms);
     const href = uri.startsWith("at:") ? `https://bsky.app/profile/${uri.slice(3)}` : uri;
-    html += `<a href="${esc(href)}" rel="noopener">${highlight(dec.decode(bytes.subarray(s, e)), terms)}</a>`;
+    html += link(href, highlight(dec.decode(bytes.subarray(s, e)), terms));
     pos = e;
   }
   html += highlight(dec.decode(bytes.subarray(pos)), terms);
-  const replyTo = m?.[2] ? `<div class="pmeta">↩ reply to <a href="${esc(m[2])}" rel="noopener">${esc(m[2].replace(/^https?:\/\//, ""))}</a></div>` : "";
+  const replyTo = m?.[2] ? `<div class="pmeta">↩ reply to ${link(m[2], esc(m[2].replace(/^https?:\/\//, "")))}</div>` : "";
   return replyTo + `<div class="ptext">${html}</div>`;
 }
 
 function embedLine(e) {
   if (!e) return "";
   const parts = [];
-  if (e.img) parts.push(`📷 ${e.img} image${e.img > 1 ? "s" : ""}`);
+  if (e.img) parts.push(`📷 ${+e.img} image${e.img > 1 ? "s" : ""}`);
   if (e.video) parts.push("🎞 video");
-  if (e.link) parts.push(`🔗 <a href="${esc(e.link)}" rel="noopener">${esc(e.title || e.link)}</a>`);
+  if (e.link) parts.push(`🔗 ${link(e.link, esc(e.title || e.link))}`);
   if (e.quote) parts.push(`❝ quotes <a href="https://bsky.app/profile/${esc(e.quote.split("/")[2])}/post/${esc(rkeyOf(e.quote))}" rel="noopener">a post</a>`);
   return `<div class="pmeta">${parts.join(" · ")}</div>`;
 }
@@ -889,8 +891,8 @@ function card(d, info) {
   const who = row[9] ? `<a class="who" href="https://bsky.app/profile/${esc(row[9][0])}" rel="noopener" title="${esc(row[9][2] || row[9][1])}">@${esc(row[9][1] || row[9][0])}</a>` : "";
   const kind = (idx.kind[d] & KIND.likes ? `<span class="badge kind" title="a post you liked">♥ liked</span>` : "")
     + (idx.kind[d] & KIND.saved ? `<span class="badge kind" title="a post you saved">saved</span>` : "");
-  return `<li class="post"><div class="pmeta"><a href="${postUrl(row)}" rel="noopener" class="date">${date}</a>
-    ${who}<span class="badge src-${row[3]}">${SRC[row[3]]}</span>${kind}${reply}${arms}</div>
+  return `<li class="post"><div class="pmeta"><a href="${esc(postUrl(row))}" rel="noopener" class="date">${esc(date)}</a>
+    ${who}<span class="badge src-${esc(row[3])}">${SRC[row[3]]}</span>${kind}${reply}${arms}</div>
     ${renderText(row, info.terms)}${embedLine(row[6])}${chips(d, info)}${entLine(d)}</li>`;
 }
 

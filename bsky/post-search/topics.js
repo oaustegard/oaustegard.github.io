@@ -17,6 +17,8 @@
 
 const D = 128;          // vector length on the GPU (the snapshot's 100 LSA dimensions, zero-padded)
 const ROUNDS = 25, RESTARTS = 4, SAMPLE = 3000;
+// Topic names come from words and names in posts, some of them written by strangers.
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 // ---------- numbers ----------
 
@@ -307,7 +309,7 @@ export class Topics {
       const mark = lift >= 1.5 ? `<span class="up" title="${lift.toFixed(1)}× its usual share">▲ ${lift.toFixed(1)}×</span>`
         : lift <= 0.67 ? `<span class="down" title="${lift.toFixed(1)}× its usual share">▼ ${lift.toFixed(1)}×</span>` : "";
       return `<li data-topic="${c}" class="${c === this.picked ? "on" : ""}"><i style="background:${css(this.colorOf(c))}"></i>
-        <span class="tp-name">${this.label(c)}</span><span class="tp-bar"><b style="width:${(sw * 100).toFixed(1)}%;background:${css(this.colorOf(c), 0.8)}"></b></span>
+        <span class="tp-name">${esc(this.label(c))}</span><span class="tp-bar"><b style="width:${(sw * 100).toFixed(1)}%;background:${css(this.colorOf(c), 0.8)}"></b></span>
         <span class="tp-pct">${(sw * 100).toFixed(1)}%</span>${mark}</li>`;
     }).join("");
   }

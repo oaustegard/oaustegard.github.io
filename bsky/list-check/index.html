@@ -111,7 +111,7 @@
 
 <script>
 'use strict';
-const BUILD = '2026-12-06b';
+const BUILD = '2026-12-25a';
 /* relay.js sends this page's log to the GPU bridge when ?log=1 is on; without it the page runs the same. */
 const relay = window.Relay || { start() {}, log() {}, error() {} };
 relay.start({ page: 'list-check', build: BUILD });
@@ -126,16 +126,17 @@ const SCAN_PAGES = 100;      // AppView pages of 100 members read when checking 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '?');
-const day = (iso) => (iso ? String(iso).slice(0, 10) : '?');
+const day = (iso) => (iso ? esc(String(iso).slice(0, 10)) : '?');
 const xrpc = (base, nsid, params) => `${base}/xrpc/${nsid}?${new URLSearchParams(params)}`;
 const parseUri = (uri) => {
   const m = String(uri).match(/^at:\/\/([^/]+)\/([^/]+)\/([^/?#]+)/);
   return m ? { did: m[1], collection: m[2], rkey: m[3] } : null;
 };
-const pdsls = (uri) => `https://pdsls.dev/${uri}`;
-const listUrl = (uri) => { const p = parseUri(uri); return `https://bsky.app/profile/${p.did}/lists/${p.rkey}`; };
-const packUrl = (uri) => { const p = parseUri(uri); return `https://bsky.app/starter-pack/${p.did}/${p.rkey}`; };
-const profileUrl = (actor) => `https://bsky.app/profile/${actor}`;
+/* These go into href="" as they are, and a record can hold any text (its owner may run the server), so they escape. */
+const pdsls = (uri) => esc(`https://pdsls.dev/${uri}`);
+const listUrl = (uri) => { const p = parseUri(uri); return esc(`https://bsky.app/profile/${p.did}/lists/${p.rkey}`); };
+const packUrl = (uri) => { const p = parseUri(uri); return esc(`https://bsky.app/starter-pack/${p.did}/${p.rkey}`); };
+const profileUrl = (actor) => esc(`https://bsky.app/profile/${actor}`);
 
 /* ---------- requests ---------- */
 
@@ -242,6 +243,9 @@ function makeRun() {
         return info;
       }
       const rec = await readRecord(uri);
+      /* Only a 400 or 404 means the AppView does not have the list; 429, 5xx or no answer says nothing about it. */
+      if (rec.state === 'ok' && r.status !== 400 && r.status !== 404) return { live: false, why: 'busy', name: rec.value.name, purpose: (rec.value.purpose || '').split('#')[1] || '',
+                                       detail: `the AppView ${describeFail(r)}` };
       if (rec.state === 'ok') return { live: false, why: 'hidden', name: rec.value.name, purpose: (rec.value.purpose || '').split('#')[1] || '',
                                        detail: `the AppView ${describeFail(r)}` };
       if (rec.state === 'gone') return { live: false, why: rec.why === 'repo' ? 'repo' : 'deleted', detail: rec.detail };
@@ -383,6 +387,8 @@ const DEAD_WHY = {
   repo: "The owner's repository is gone (account deleted, deactivated or taken down).",
   record: 'The owner deleted this listitem after Constellation indexed it, so the account is no longer on the list.',
   unknown: 'Could not read the record from the owner\'s PDS or from Slingshot, so this one is unconfirmed.',
+  nolist: 'The listitem does not name a list, so it does nothing.',
+  busy: "The list exists, but Bluesky's AppView did not answer for it just now (it limits how fast one address may ask), so this one is unconfirmed. Check again in a few minutes.",
 };
 
 /* Group checked listitems by list, classify, render. */
@@ -422,7 +428,7 @@ function rowHtml(g) {
   const owner = parseUri(g.listUri || g.items[0].uri).did;
   const detail = g.detail || info?.detail;
   return `<li>
-    <div class="title">${g.listUri && why === 'hidden' ? `<a href="${listUrl(g.listUri)}" target="_blank" rel="noopener">${name}</a>` : name}<span class="tag bad">${esc(why === 'record' ? 'listitem deleted' : why === 'repo' ? 'owner gone' : why === 'deleted' ? 'list deleted' : why === 'hidden' ? 'list hidden' : 'unconfirmed')}</span></div>
+    <div class="title">${g.listUri && (why === 'hidden' || why === 'busy') ? `<a href="${listUrl(g.listUri)}" target="_blank" rel="noopener">${name}</a>` : name}<span class="tag bad">${esc(why === 'record' ? 'listitem deleted' : why === 'repo' ? 'owner gone' : why === 'deleted' ? 'list deleted' : why === 'hidden' ? 'list hidden' : why === 'nolist' ? 'no list' : 'unconfirmed')}</span></div>
     <div class="note">${DEAD_WHY[why] || DEAD_WHY.unknown}</div>
     <div class="meta">owner <a href="${pdsls('at://' + owner)}" target="_blank" rel="noopener">${esc(owner)}</a>${latest ? ' · added ' + day(latest) : ''} · ${itemLinks}${detail ? ' · ' + esc(detail) : ''}</div></li>`;
 }
@@ -439,7 +445,7 @@ function renderAll() {
   const groups = [...view.groups.values(), ...view.orphans];
   const by = Object.fromEntries(KINDS.map(([k]) => [k, []]));
   for (const g of groups) if (g.ready) by[kindOf(g)].push(g);
-  const newest = (g) => g.items.map((i) => i.createdAt || '').sort().pop() || '';
+  const newest = (g) => g.items.map((i) => String(i.createdAt || '')).sort().pop() || '';
   for (const k in by) by[k].sort((a, b) => newest(b).localeCompare(newest(a)));
   const live = by.pack.length + by.curate.length + by.mod.length + by.reference.length;
 
@@ -481,6 +487,11 @@ async function checkItem(r, lr) {
     return;
   }
   const listUri = rec.value.list;
+  if (!parseUri(listUri)) {   // anyone can write a listitem, with anything where the list should be
+    view.orphans.push({ ready: true, why: 'nolist', items: [{ uri, createdAt: rec.value.createdAt }] });
+    view.dead++;
+    return;
+  }
   let g = view.groups.get(listUri);
   if (!g) { g = { listUri, items: [], info: null, ready: false, optedOut: view.optOuts?.has(listUri) || false }; view.groups.set(listUri, g); }
   if (!g.items.some((i) => i.uri === uri)) g.items.push({ uri, createdAt: rec.value.createdAt, source: rec.source });
@@ -606,7 +617,7 @@ async function checkOne(r, did, who, targetText) {
   relay.log('one-list verdict', { found: !!found, via: found?.via, live: info.live, why: info.why, scanned, complete, optedOut });
 
   if (found && !info.live) {
-    show('no', `<h2>On the record, but not in effect</h2><p>A listitem in the owner's repository names ${name}, but ${DEAD_WHY[info.why] || DEAD_WHY.unknown}</p>
+    show(info.why === 'busy' ? 'maybe' : 'no', `<h2>On the record, but ${info.why === 'busy' ? 'not confirmed' : 'not in effect'}</h2><p>A listitem in the owner's repository names ${name}, but ${DEAD_WHY[info.why] || DEAD_WHY.unknown}</p>
       <p class="meta"><a href="${pdsls(found.uri)}" target="_blank" rel="noopener">listitem record</a> · added ${day(found.createdAt)}</p>`);
   } else if (found) {
     const conf = found.recState && found.recState !== 'ok'
@@ -615,7 +626,7 @@ async function checkOne(r, did, who, targetText) {
     show(optedOut ? 'maybe' : 'yes', `<h2>Yes, ${name} is on ${where}${by}</h2><p>${conf}</p>${optNote}
       <p class="meta"><a href="${pdsls(found.uri)}" target="_blank" rel="noopener">listitem record</a> · added ${day(found.createdAt)} · ${num(info.count)} members</p>`);
   } else if (!info.live) {
-    show('maybe', `<h2>${info.why === 'deleted' ? 'That list does not exist' : `${listName(info)} is not in effect`}</h2><p>${info.why === 'deleted' ? 'There is no such list record; it was deleted, or the link is wrong.' : DEAD_WHY[info.why] || DEAD_WHY.unknown}${info.detail ? ' <span class="dim small">(' + esc(info.detail) + ')</span>' : ''}</p>`);
+    show('maybe', `<h2>${info.why === 'deleted' ? 'That list does not exist' : info.why === 'busy' ? `Could not check ${listName(info)}` : `${listName(info)} is not in effect`}</h2><p>${info.why === 'deleted' ? 'There is no such list record; it was deleted, or the link is wrong.' : DEAD_WHY[info.why] || DEAD_WHY.unknown}${info.detail ? ' <span class="dim small">(' + esc(info.detail) + ')</span>' : ''}</p>`);
   } else if (complete) {
     show('no', `<h2>No, ${name} is not on ${where}${by}</h2>
       <p>Constellation has no listitem naming the account in the owner's repository, and none of the list's ${num(scanned)} members the AppView serves is this account.${deleted.length ? ` The owner did once add it: ${deleted.length === 1 ? 'that listitem was' : deleted.length + ' listitems were'} deleted.` : ''}</p>${optNote}`);

@@ -763,10 +763,11 @@ link and hands it to you; Bluesky does the searching when you follow it.</p>
         var exact = state.exactPhrase.trim();
         if (exact) parts.push(exact.indexOf('"') !== -1 ? exact : '"' + exact + '"');
 
-        state.negatedWords.trim().split(WS).forEach(function (word) {
-            if (!word) return;
+        /* tokenize() keeps a "quoted phrase" whole, so it is excluded as one:
+           split on its spaces it would come out as a phrase to include. */
+        tokenize(state.negatedWords).forEach(function (word) {
             var bare = word.replace(/^-+/, '');
-            parts.push(isSimpleWord(bare) ? '-' + bare : word);
+            if (bare) parts.push('-' + bare);
         });
 
         var filters = {};
@@ -965,7 +966,7 @@ link and hands it to you; Bluesky does the searching when you follow it.</p>
             }
             if (token.charAt(0) === '-' && token.length > 1 && token.indexOf(':') === -1) {
                 var word = token.slice(1);
-                if (isSimpleWord(word)) { negated.push(word); return; }
+                if (isSimpleWord(word) || /^"[^"]+"$/.test(word)) { negated.push(word); return; }
             }
             queryParts.push(token);
         });

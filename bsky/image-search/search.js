@@ -246,7 +246,9 @@ function render(idx, score) {
     const tile = document.createElement("div");
     tile.className = "tile";
     const a = Object.assign(document.createElement("a"), { className: "img", href: post, target: "_blank", rel: "noopener" });
-    a.append(Object.assign(document.createElement("img"), { src: r.thumb, loading: "lazy", alt: `Image ${j + 1} for this search, posted by @${r.handle}` }));
+    const img = Object.assign(document.createElement("img"), { src: r.thumb, loading: "lazy", alt: `Image ${j + 1} for this search, posted by @${r.handle}` });
+    img.onerror = () => { tile.remove(); fullRows(); };   // the post was deleted since the index was built
+    a.append(img);
     const meta = document.createElement("div");
     meta.className = "meta";
     meta.append(Object.assign(document.createElement("a"), { href: post, target: "_blank", rel: "noopener", textContent: "@" + r.handle }),

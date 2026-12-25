@@ -255,6 +255,22 @@
             listCreationMode = false;
         }
 
+        // One menu entry per list. Names are set as text: they can hold quotes or HTML
+        function menuItem(list) {
+            const item = document.createElement('div');
+            item.className = 'dropdown-item';
+            item.textContent = list.name;
+            item.addEventListener('click', () => selectList(list.uri, list.name));
+            return item;
+        }
+
+        // What to say when adding stops part way: how many went in, and when a rate limit ends
+        function stoppedMessage(error, added, total) {
+            const reset = error.status === 429 ? Number(error.headers?.['ratelimit-reset']) : 0;
+            const again = reset ? `after ${new Date(reset * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, when Bluesky accepts new records from you again,` : 'again';
+            return `Stopped after adding ${added} of ${total} members: ${error.message}. Click the button ${again} to add the rest. Members already on the list are skipped.`;
+        }
+
         window.showNewListInput = function() {
             document.getElementById('selectedList').textContent = 'Create New List';
             document.getElementById('newListInput').classList.add('show');
@@ -295,15 +311,12 @@
                 // Load user's lists
                 const listsData = await getLists(getAuthAgent().session.did);
                 const dropdownMenu = document.getElementById('dropdownMenu');
-                dropdownMenu.innerHTML = listsData.data.lists.map(list => `
-                    <div class="dropdown-item" onclick="selectList('${list.uri}', '${list.name}')">
-                        ${list.name}
-                    </div>
-                `).join('') + `
+                dropdownMenu.innerHTML = `
                     <div class="dropdown-item create-new" onclick="showNewListInput()">
                         + Create New List
                     </div>
                 `;
+                dropdownMenu.prepend(...listsData.data.lists.map(menuItem));
 
                 showSection('packSection');
             } catch (error) {
@@ -320,6 +333,7 @@
             const btn = e.target;
             btn.disabled = true;
             btn.textContent = 'Converting...';
+            let added = 0, total = 0;
 
             try {
                 const packUrl = document.getElementById('packurl').value.trim();
@@ -334,14 +348,17 @@
                 const packData = await getStarterPack(packUri);
                 const members = await getListMembers(packData.list.uri);
 
-                let targetListUri;
+                let targetListUri, justMade = false;
                 let listUrl;
                 if (listCreationMode) {
                     const newListName = document.getElementById('newListName').value.trim();
                     if (!newListName) throw new Error('Please enter a list name');
                     updateProgress('Creating new list...');
-                    const newList = await createList(newListName);
+                    const newList = await createList(newListName); justMade = true;
                     targetListUri = newList.data.uri;
+                    // A second click must go on with this list, not make another one
+                    document.getElementById('dropdownMenu').prepend(menuItem({ uri: targetListUri, name: newListName }));
+                    selectList(targetListUri, newListName);
                     // Extract rkey from URI for URL construction
                     const rkey = newList.data.uri.split('/').pop();
                     listUrl = `https://bsky.app/profile/${agent.session.did}/lists/${rkey}`;
@@ -352,22 +369,30 @@
                     listUrl = `https://bsky.app/profile/${agent.session.did}/lists/${rkey}`;
                 }
 
-                updateProgress(`Adding ${members.length} members to list...`);
-                for (let i = 0; i < members.length; i++) {
-                    await addMemberToList(targetListUri, members[i].subject.did);
-                    updateProgress(`Added ${i + 1} of ${members.length} members...`);
+                // Leave out everyone who is on the list already
+                const onList = new Set((justMade ? [] : await getListMembers(targetListUri)).map(m => m.subject.did));
+                const newMembers = members.filter(m => !onList.has(m.subject.did) && onList.add(m.subject.did));
+                const skipped = members.length - newMembers.length;
+
+                total = newMembers.length;
+                updateProgress(`Adding ${newMembers.length} members to list...`);
+                for (let i = 0; i < newMembers.length; i++) {
+                    await addMemberToList(targetListUri, newMembers[i].subject.did);
+                    added++;
+                    updateProgress(`Added ${i + 1} of ${newMembers.length} members...`);
                 }
 
                 // Clear any previous status messages
                 const statusDiv = document.getElementById('status');
+                statusDiv.className = '';
                 statusDiv.innerHTML = `
                     <div class="alert alert-success">
-                        Conversion complete! View your list <a href="${listUrl}" target="_blank">here</a>
+                        Conversion complete! ${skipped ? `${skipped} of the pack's ${members.length} members were on the list already. ` : ''}View your list <a href="${listUrl}" target="_blank">here</a>
                     </div>
                 `;
 
             } catch (error) {
-                showStatus(error.message, true);
+                showStatus(total ? stoppedMessage(error, added, total) : error.message, true);
             } finally {
                 btn.disabled = false;
                 btn.textContent = 'Convert Pack to List';

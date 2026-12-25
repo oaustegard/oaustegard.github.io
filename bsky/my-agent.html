@@ -341,7 +341,7 @@ async function fillLive() {
   if (!days.length) { $('fill-note').textContent = ''; return; }
   $('fill-note').textContent = `Fetching ${days.length} day${days.length > 1 ? 's' : ''} after the snapshot…`;
   await embedReady; // count with the same model as the snapshot
-  let done = 0;
+  let done = 0, failed = 0;
   const work = days.slice();
   async function worker() {
     while (work.length) {
@@ -360,12 +360,13 @@ async function fillLive() {
         for (const r of await classifyMany(keep)) c[CLASSES.indexOf(r.cls)]++;
         dayMap.set(iso(d), c);
         liveDays.add(iso(d));
-      } catch (e) { /* leave the day out; the chart shows the gap */ }
-      done++;
+        done++;
+      } catch (e) { failed++; /* leave the day out; the chart shows the gap */ }
     }
   }
   await Promise.all([worker(), worker(), worker()]);
-  $('fill-note').textContent = done === 1 ? `The day after ${DATA.generated} was fetched and classified live in this browser.` : `${done} days after ${DATA.generated} were fetched and classified live in this browser.`;
+  $('fill-note').textContent = (!done ? '' : done === 1 ? `${failed ? 'One day' : 'The day'} after ${DATA.generated} was fetched and classified live in this browser.` : `${done} days after ${DATA.generated} were fetched and classified live in this browser.`) +
+    (failed ? ` Bluesky’s search did not answer for ${failed} day${failed > 1 ? 's' : ''}, so ${failed > 1 ? 'they are' : 'it is'} missing here.` : '');
 }
 
 /* ---------- aggregation ---------- */

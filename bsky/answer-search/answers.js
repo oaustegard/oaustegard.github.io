@@ -144,14 +144,14 @@ function ensureRetrieval() {
       const t2 = now();
       const posts = Array.from(top.idx, (i, j) => {
         const [a, rkey, t] = corpus.posts[i];
-        return { i, rank: j + 1, score: top.score[j], text: corpus.texts[i], handle: corpus.authors[a][0], rkey, t };
+        return { i, rank: j + 1, score: top.score[j], text: corpus.texts[i], handle: corpus.authors[a][0], did: corpus.authors[a][1], rkey, t };
       });
       return { posts, qv, embedMs: t1 - t0, scanMs: t2 - t1 };
     };
 
     // Posts written since `newest`: page the list feed back to an hour before it, skipping known posts.
     const fetchNew = async () => {
-      const out = [];
+      const out = [], got = new Set();
       let cursor = null;
       for (let page = 0; page < 300; page++) {
         const q = new URLSearchParams({ list: LIST, limit: '100' });
@@ -165,14 +165,15 @@ function ensureRetrieval() {
           const p = it.post, t = Math.round(Date.parse(p.indexedAt) / 1000);
           oldest = Math.min(oldest, t);
           const text = p.record?.text || '', did = p.author.did, rkey = p.uri.split('/').pop();
-          if (known.has(did + '/' + rkey)) continue;
+          if (known.has(did + '/' + rkey) || got.has(did + '/' + rkey)) continue;
           if (text.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length < 3) continue;
-          known.add(did + '/' + rkey);
+          got.add(did + '/' + rkey);
           out.push({ did, handle: p.author.handle, rkey, t, text });
         }
         cursor = d.cursor;
         if (!cursor || oldest < newest - OVERLAP_S) break;
       }
+      got.forEach((id) => known.add(id));   // only now: a page that failed above must not hide the ones before it from the next try
       return out.sort((a, b) => a.t - b.t);
     };
     // Embed new posts on the GPU, encode them as remex does and add them to the index after the last row.
@@ -196,7 +197,7 @@ function ensureRetrieval() {
       retrieval.live += posts.length;
       return posts.length;
     };
-    const post = (i) => { const [a, rkey, t] = corpus.posts[i]; return { text: corpus.texts[i], handle: corpus.authors[a][0], rkey, t }; };
+    const post = (i) => { const [a, rkey, t] = corpus.posts[i]; return { text: corpus.texts[i], handle: corpus.authors[a][0], did: corpus.authors[a][1], rkey, t }; };
     retrieval = { search, embedMany, addNew, post, d: idx.d, live: 0, snapshot: idx,
       get n() { return corpus.posts.length; }, get newest() { return newest; } };
     return retrieval;
@@ -264,16 +265,19 @@ const ago = (t) => {
   const s = Date.now() / 1000 - t;
   return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
 };
-function liveStatus() {
+function liveStatus(note = '') {
   const r = retrieval;
   const span = Math.round((r.newest - r.snapshot.oldest_t) / 86400);
   status(`${r.n.toLocaleString()} posts from the last ${span} days, newest ${ago(r.newest)}; ` +
-    `${r.live.toLocaleString()} added live since the ${r.snapshot.built.slice(0, 10)} snapshot.`, 1);
+    `${r.live.toLocaleString()} added live since the ${r.snapshot.built.slice(0, 10)} snapshot.${note}`, 1);
 }
 
 let polling = null;
 async function catchUp() {
-  try { await retrieval.addNew(); liveStatus(); } catch (e) { console.warn('live update failed', e); }
+  try { await retrieval.addNew(); liveStatus(); } catch (e) {
+    console.warn('live update failed', e);
+    liveStatus(' Newer posts could not be fetched from Bluesky; trying again every minute.');
+  }
 }
 function startPolling() {
   if (polling) return;
@@ -360,7 +364,7 @@ function tidDate(rkey) {   // a Bluesky record key is a TID: microseconds since 
   for (const ch of rkey) v = v * 32n + BigInt(B32.indexOf(ch));
   return new Date(Number((v >> 10n) / 1000n)).toISOString().slice(0, 10);
 }
-const postUrl = (p) => `https://bsky.app/profile/${p.handle}/post/${p.rkey}`;
+const postUrl = (p) => `https://bsky.app/profile/${p.did ?? p.handle}/post/${p.rkey}`;   // a handle can change, the did cannot
 
 const dateOf = (p) => p.t ? new Date(p.t * 1000).toISOString().slice(0, 10) : tidDate(p.rkey);
 function renderPicks(el, picks) {

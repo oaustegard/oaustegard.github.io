@@ -13,7 +13,7 @@ This tool allows you to take a BlueSky starter pack and add all of its members t
 - **Starter Pack Conversion**: Converts a starter pack into a user list.
 - **New or Existing List**: Option to create a new list or add to an existing one.
 - **Authentication**: Securely logs into your BlueSky account to manage your lists.
-- **Duplicate Prevention**: When adding to an existing list, it avoids adding duplicate members (although the current implementation adds all members).
+- **Duplicate Prevention**: Members who are already on the list are skipped, so it is safe to run again after an interruption.
 
 ## Usage
 

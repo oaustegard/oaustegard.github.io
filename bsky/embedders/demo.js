@@ -281,13 +281,13 @@ function renderCol(m) {
   ol.textContent = "";
   s.last.idx.forEach((i, j) => {
     const [a, rkey] = corpus.posts[i];
-    const [handle] = corpus.authors[a];
+    const [handle, did] = corpus.authors[a];
     const li = document.createElement("li");
     li.dataset.idx = i;
     const meta = document.createElement("div");
     meta.className = "meta";
     const who = document.createElement("a");
-    who.href = `https://bsky.app/profile/${handle}/post/${rkey}`;
+    who.href = `https://bsky.app/profile/${did ?? handle}/post/${rkey}`;   // a handle can change, the did cannot
     who.target = "_blank";
     who.rel = "noopener";
     who.textContent = "@" + handle;

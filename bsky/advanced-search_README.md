@@ -26,7 +26,7 @@ alongside it. The form writes both.
 |---|---|
 | All of these words | free text, verbatim |
 | This exact phrase | `"phrase"` |
-| None of these words | `-word` per term |
+| None of these words | `-word` per term, `-"phrase"` for a quoted one |
 
 Quoted phrases and `(a OR b)` groups typed into the first field pass through
 untouched — the tokenizer keeps them intact rather than splitting on their

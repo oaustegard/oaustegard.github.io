@@ -382,6 +382,7 @@ async function makeList() {
   const agent = getAuthAgent(), did = agent.session.did;
   const picked = candidates.filter((c) => c.checked);
   $('make').disabled = true;
+  let added = 0, total = 0;
   try {
     let listUri = $('target').value;
     if (listUri === 'new') {
@@ -390,12 +391,17 @@ async function makeList() {
         $type: 'app.bsky.graph.list', purpose: 'app.bsky.graph.defs#curatelist', name: name.slice(0, 64),
         description: $('listDesc').value.trim().slice(0, 300), createdAt: new Date().toISOString() } });
       listUri = r.data.uri;
+      // it is an existing list from here on: a click after a failure goes on with it instead of making another
+      $('target').insertAdjacentHTML('beforeend', `<option value="${esc(listUri)}">${esc(name)}</option>`);
+      $('target').value = listUri; $('newList').hidden = true;
     }
     const already = await listMembers(listUri);
     const todo = picked.filter((c) => !already.has(c.did));
+    total = todo.length;
     for (const [i, c] of todo.entries()) {
       await agent.com.atproto.repo.createRecord({ repo: did, collection: 'app.bsky.graph.listitem', record: {
         $type: 'app.bsky.graph.listitem', subject: c.did, list: listUri, createdAt: new Date().toISOString() } });
+      added++;
       $('made').textContent = `adding ${i + 1} / ${todo.length}…`;
     }
     const url = `https://bsky.app/profile/${agent.session.handle}/lists/${listUri.split('/').pop()}`;
@@ -403,7 +409,10 @@ async function makeList() {
       (picked.length > todo.length ? ` (${picked.length - todo.length} were already on it)` : '') + `. <a href="${url}" target="_blank" rel="noopener">Open the list ↗</a>`;
     await loadLists();
   } catch (e) {
-    $('made').innerHTML = `<span class="bad">${esc(e.message || e)}</span>`;
+    const reset = e.status === 429 ? Number(e.headers?.['ratelimit-reset']) : 0;
+    const again = reset ? `after ${new Date(reset * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, when Bluesky accepts new records from you again,` : 'again';
+    $('made').innerHTML = `<span class="bad">${total ? `Stopped after adding ${added} of ${total}: ` : ''}${esc(e.message || e)}` +
+      `${total ? `. Click “Add to list” ${again} to add the rest; accounts already on the list are skipped.` : ''}</span>`;
   } finally { $('make').disabled = false; }
 }
 $('make').onclick = makeList;

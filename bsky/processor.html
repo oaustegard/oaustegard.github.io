@@ -351,6 +351,12 @@
                         <input type="url" id="url-input" placeholder="Enter Bluesky post URL" required />
                     </div>
 
+                    <div class="input-group" style="gap: 0.5rem;">
+                        <button type="submit" id="process-replies">Process Replies</button>
+                        <button type="submit" id="process-quotes">Process Quotes</button>
+                        <button type="submit" id="process-reverse">Trace to Root</button>
+                    </div>
+
                     <!-- Reply filter options -->
                     <fieldset id="reply-filters" class="filter-group" style="display: none;">
                         <legend>Reply Filters</legend>
@@ -399,12 +405,6 @@
                             </div>
                         </div>
                     </fieldset>
-
-                    <div class="input-group" style="gap: 0.5rem;">
-                        <button type="submit" id="process-replies">Process Replies</button>
-                        <button type="submit" id="process-quotes">Process Quotes</button>
-                        <button type="submit" id="process-reverse">Trace to Root</button>
-                    </div>
                 </form>
             </div>
 
@@ -509,15 +509,30 @@
     <script src="bsky-search.js" type="module"></script>
     <script type="module">
         /* Main application initialization */
-        import { initializeBskyCore } from './bsky-core.js';
+        import { initializeBskyCore, getPublicAgent, getAuthAgent } from './bsky-core.js';
         import { initializeThreadProcessing, autoProcessThread } from './bsky-thread.js';
         import { initializeSearchProcessing } from './bsky-search.js';
+
+        /* The Bluesky library refuses a whole answer when one post in it breaks a limit it knows, such as an
+           alt text over 1000 characters, so a single quote by a stranger hid all of them. Use the answer anyway. */
+        function acceptOddPosts(agent) {
+          if (!agent || agent.acceptsOddPosts) return;
+          agent.acceptsOddPosts = true;
+          const call = agent.call.bind(agent);
+          agent.call = (...args) => call(...args).catch((err) => {
+            if (err?.responseBody) return { success: true, headers: err.headers, data: err.responseBody };
+            throw err;
+          });
+        }
 
         window.addEventListener('DOMContentLoaded', async () => {
           try {
             const coreInitialized = await initializeBskyCore();
 
             if (coreInitialized) {
+              acceptOddPosts(getPublicAgent());
+              document.getElementById('search-form').addEventListener('submit', () => acceptOddPosts(getAuthAgent()), true);
+
               /* Then initialize the specific processing modules */
               try {
                 initializeThreadProcessing();
@@ -542,27 +557,35 @@
               const processQuotesBtn = document.getElementById('process-quotes');
               const processReverseBtn = document.getElementById('process-reverse');
 
-              /* Show appropriate filter group when hovering over buttons */
-              processRepliesBtn.addEventListener('mouseenter', () => {
+              if (window.matchMedia('(hover: none)').matches) {
+                /* A touch screen has no hover, so both groups are open from the start */
                 replyFilters.style.display = 'block';
-                quoteFilters.style.display = 'none';
-              });
-
-              processQuotesBtn.addEventListener('mouseenter', () => {
-                replyFilters.style.display = 'none';
                 quoteFilters.style.display = 'block';
-              });
+              } else {
+                /* Show appropriate filter group when hovering over buttons */
+                processRepliesBtn.addEventListener('mouseenter', () => {
+                  replyFilters.style.display = 'block';
+                  quoteFilters.style.display = 'none';
+                });
 
-              processReverseBtn.addEventListener('mouseenter', () => {
-                replyFilters.style.display = 'none';
-                quoteFilters.style.display = 'none';
-              });
+                processQuotesBtn.addEventListener('mouseenter', () => {
+                  replyFilters.style.display = 'none';
+                  quoteFilters.style.display = 'block';
+                });
+
+                processReverseBtn.addEventListener('mouseenter', () => {
+                  replyFilters.style.display = 'none';
+                  quoteFilters.style.display = 'none';
+                });
+              }
 
               /* Show UI regardless of partial initialization */
               document.getElementById('app').style.display = 'block';
 
               /* Auto-process thread if URL parameters are set */
               autoProcessThread();
+            } else {
+              document.getElementById('module-error').textContent = "Could not load the Bluesky library from esm.sh. Please check your connection and reload the page.";
             }
           } catch (e) {
             console.error("Core initialization failed:", e);

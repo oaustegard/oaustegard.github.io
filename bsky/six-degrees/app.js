@@ -7,7 +7,7 @@ import { createApi, createCache } from './api.js';
 import { findPath } from './path.js';
 import { TIERS } from './metrics.js';
 
-const BUILD = '2026-12-02b';
+const BUILD = '2026-12-25a';
 const OAUTH_LIB = 'https://cdn.jsdelivr.net/npm/@atproto/oauth-client-browser@0.5.11/+esm';
 // One OAuth client for every /bsky page: the browser keeps one session per origin, so each page asks for
 // the same union of permissions (atproto-oauth.js) and a sign-in on any page works on the others.
@@ -184,6 +184,7 @@ function renderSet(title, rows, context = '') {
     <div class="tablewrap"><table><thead><tr><th>account</th><th class="n">followers</th><th class="n">follows</th><th class="n">posts</th><th class="n">joined</th>${extra.map((c) => `<th class="n">${esc(c)}</th>`).join('')}</tr></thead>
     <tbody>${body(shown)}</tbody></table></div>${rows.length > shown ? `<button data-a="all">show all ${nf(rows.length)}</button>` : ''}`;
   const name = slug(`${context} ${title}`) || 'accounts';
+  const made = { uri: null, done: 0 };   // the list this table is on, so a click after a failure goes on with it
   el.addEventListener('click', async (ev) => {
     const a = ev.target?.dataset?.a; if (!a) return;
     if (a === 'csv') download(`${name}.csv`, csv(rows), 'text/csv');
@@ -196,8 +197,11 @@ function renderSet(title, rows, context = '') {
     if (a === 'create') {
       const st = el.querySelector('.st'), btn = ev.target;
       btn.disabled = true;
-      try { const url = await makeList(el.querySelector('.mk input').value.trim() || title, rows, (m) => { st.textContent = m; }); st.innerHTML = `made: <a href="${esc(url)}" target="_blank" rel="noopener">open the list</a>`; }
-      catch (e) { st.textContent = `failed: ${e.message || e}`; st.classList.add('bad'); btn.disabled = false; }
+      try { const url = await makeList(el.querySelector('.mk input').value.trim() || title, rows, (m) => { st.classList.remove('bad'); st.textContent = m; }, made); st.innerHTML = `made: <a href="${esc(url)}" target="_blank" rel="noopener">open the list</a>`; }
+      catch (e) {
+        st.textContent = made.uri ? `stopped with ${nf(made.done)} accounts on the list: ${e.message || e}. Click again to add the rest to the same list.` : `failed: ${e.message || e}`;
+        st.classList.add('bad'); btn.disabled = false;
+      }
     }
   });
   return el;
@@ -278,21 +282,24 @@ async function pdsCall(nsid, body) {
   if (!res.ok) throw new Error(`${nsid}: ${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}`);
   return res.json();
 }
-async function makeList(name, rows, say) {
+async function makeList(name, rows, say, made) {
   const did = oauth.session.did;
   const subjects = [...new Set(rows.map((r) => r.did).filter((d) => d?.startsWith('did:')))];
   const now = new Date().toISOString();
-  say('creating the list…');
-  const list = await pdsCall('com.atproto.repo.createRecord', { repo: did, collection: 'app.bsky.graph.list',
-    record: { $type: 'app.bsky.graph.list', purpose: 'app.bsky.graph.defs#curatelist', name: name.slice(0, 64), description: `Made with austegard.com/bsky/six-degrees on ${now.slice(0, 10)}`, createdAt: now } });
-  for (let i = 0; i < subjects.length; i += 200) {
+  if (!made.uri) {
+    say('creating the list…');
+    made.uri = (await pdsCall('com.atproto.repo.createRecord', { repo: did, collection: 'app.bsky.graph.list',
+      record: { $type: 'app.bsky.graph.list', purpose: 'app.bsky.graph.defs#curatelist', name: name.slice(0, 64), description: `Made with austegard.com/bsky/six-degrees on ${now.slice(0, 10)}`, createdAt: now } })).uri;
+  }
+  for (let i = made.done; i < subjects.length; i += 200) {
     say(`adding ${Math.min(i + 200, subjects.length)}/${subjects.length}…`);
     await pdsCall('com.atproto.repo.applyWrites', { repo: did, writes: subjects.slice(i, i + 200).map((s) => ({
       $type: 'com.atproto.repo.applyWrites#create', collection: 'app.bsky.graph.listitem',
-      value: { $type: 'app.bsky.graph.listitem', subject: s, list: list.uri, createdAt: new Date().toISOString() } })) });
+      value: { $type: 'app.bsky.graph.listitem', subject: s, list: made.uri, createdAt: new Date().toISOString() } })) });
+    made.done = Math.min(i + 200, subjects.length);
   }
   log(`list “${name}” made with ${subjects.length} accounts`);
-  return `https://bsky.app/profile/${did}/lists/${list.uri.split('/').pop()}`;
+  return `https://bsky.app/profile/${did}/lists/${made.uri.split('/').pop()}`;
 }
 
 // ---------------------------------------------------------------- path

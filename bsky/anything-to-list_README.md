@@ -50,7 +50,7 @@ result that looked like a working one.
 - **Universal Input**: Paste any Bluesky URL, handle, DID, hashtag, or free-text search query.
 - **Auto-Detection**: Classifies the input and shows relevant options (e.g., which engagement types for a post, max accounts for a profile).
 - **Configurable Limits**: Set max accounts to fetch for large sources like following lists or search results.
-- **Mutuals Calculation**: Computes the intersection of following and followers for any account.
+- **Mutuals Calculation**: Reads every account someone follows and asks which of them follow back; the maximum caps the mutuals, not the accounts read.
 - **Duplicate Prevention**: Checks existing list members before adding; only adds new accounts.
 - **Progress Log**: Terminal-style log shows pagination progress in real time.
 - **New or Existing List**: Add to any of your existing lists, or create a new one on the fly.

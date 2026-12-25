@@ -256,6 +256,24 @@
             selectedTargetListUri = uri;
         }
 
+        // One menu entry per list. Names are set as text: they can hold quotes or HTML
+        function fillMenu(menu, lists, onPick) {
+            menu.replaceChildren(...lists.map(list => {
+                const item = document.createElement('div');
+                item.className = 'dropdown-item';
+                item.textContent = list.name;
+                item.addEventListener('click', () => onPick(list.uri, list.name));
+                return item;
+            }));
+        }
+
+        // What to say when adding stops part way: how many went in, and when a rate limit ends
+        function stoppedMessage(error, added, total) {
+            const reset = error.status === 429 ? Number(error.headers?.['ratelimit-reset']) : 0;
+            const again = reset ? `after ${new Date(reset * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, when Bluesky accepts new records from you again,` : 'again';
+            return `Stopped after adding ${added} of ${total} members: ${error.message}. Click the button ${again} to add the rest. Members already on the list are skipped.`;
+        }
+
         function parseListUrl(url) {
             // Parse Bluesky list URL
             // Format: https://bsky.app/profile/{did or handle}/lists/{rkey}
@@ -383,7 +401,9 @@
                 const memberCount = listData.list?.listItemCount || 0;
                 const creator = listData.list?.creator?.handle || 'Unknown';
 
-                infoDiv.innerHTML = `<strong>${listName}</strong> by @${creator} (${memberCount} members)`;
+                const strong = document.createElement('strong');
+                strong.textContent = listName;
+                infoDiv.replaceChildren(strong, ` by @${creator} (${memberCount} members)`);
                 infoDiv.style.color = '#16a34a';
 
                 showStatus(`Successfully loaded list: ${listName}`, false);
@@ -420,19 +440,8 @@
                 const lists = listsData.data.lists;
 
                 // Populate both dropdowns
-                const sourceDropdown = document.getElementById('sourceDropdownMenu');
-                const targetDropdown = document.getElementById('targetDropdownMenu');
-                
-                const listItems = lists.map(list => `
-                    <div class="dropdown-item" onclick="selectSourceList('${list.uri}', '${list.name}')">${list.name}</div>
-                `).join('');
-                
-                const targetListItems = lists.map(list => `
-                    <div class="dropdown-item" onclick="selectTargetList('${list.uri}', '${list.name}')">${list.name}</div>
-                `).join('');
-
-                sourceDropdown.innerHTML = listItems;
-                targetDropdown.innerHTML = targetListItems;
+                fillMenu(document.getElementById('sourceDropdownMenu'), lists, selectSourceList);
+                fillMenu(document.getElementById('targetDropdownMenu'), lists, selectTargetList);
 
                 showSection('listSection');
             } catch (error) {
@@ -449,6 +458,7 @@
             const btn = e.target;
             btn.disabled = true;
             btn.textContent = 'Merging...';
+            let added = 0, total = 0;
 
             try {
                 if (!selectedSourceListUri) throw new Error('Please select a source list');
@@ -467,7 +477,7 @@
 
                 // Find members that are in source but not in target
                 const targetMemberDids = new Set(targetMembers.map(m => m.subject.did));
-                const newMembers = sourceMembers.filter(m => !targetMemberDids.has(m.subject.did));
+                const newMembers = sourceMembers.filter(m => !targetMemberDids.has(m.subject.did) && targetMemberDids.add(m.subject.did));
 
                 if (newMembers.length === 0) {
                     showStatus('No new members to add - all members from source list are already in the target list.', false);
@@ -476,9 +486,11 @@
                     return;
                 }
 
+                total = newMembers.length;
                 updateProgress(`Adding ${newMembers.length} new members to target list...`);
                 for (let i = 0; i < newMembers.length; i++) {
                     await addMemberToList(selectedTargetListUri, newMembers[i].subject.did);
+                    added++;
                     updateProgress(`Added ${i + 1} of ${newMembers.length} members...`);
                 }
 
@@ -487,6 +499,7 @@
 
                 // Clear any previous status messages
                 const statusDiv = document.getElementById('status');
+                statusDiv.className = '';
                 statusDiv.innerHTML = `
                     <div class="alert alert-success">
                         Successfully merged ${newMembers.length} new members into the target list. View your list <a href="${listUrl}" target="_blank">here</a>
@@ -494,7 +507,7 @@
                 `;
 
             } catch (error) {
-                showStatus(error.message, true);
+                showStatus(total ? stoppedMessage(error, added, total) : error.message, true);
             } finally {
                 btn.disabled = false;
                 btn.textContent = 'Merge Lists';

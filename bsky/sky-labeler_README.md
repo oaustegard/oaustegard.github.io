@@ -61,7 +61,8 @@ WebGPU engine scores posts and swaps spikes with one buffer write. Training
 uses the in-browser WGSL trainer from
 [decider-lora-creator](https://github.com/oaustegard/experiments/tree/main/decider-lora-creator);
 on the Mac a 300-example run took 97 s. The page loads these modules from
-`austegard.com/experiments/`; `?exp=URL` points it at another copy.
+`austegard.com/experiments/`; `?exp=URL` points it at another copy, on austegard.com or on
+localhost only, since the page runs scripts from it.
 
 A post becomes text for the model: its text, image and video alt text, a
 link card's title and description, and a quoted post's text, cut to 1,500
