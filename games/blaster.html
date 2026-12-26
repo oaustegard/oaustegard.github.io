@@ -27,9 +27,11 @@
     overflow: hidden;
   }
   .wrap {
-    height: 100%;
+    height: 100vh;
+    height: 100dvh;
     display: grid;
-    grid-template-rows: auto 1fr auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
   }
   header {
     padding: 10px 16px;
@@ -92,9 +94,10 @@
     position: relative;
   }
   canvas {
-    display: block;
+    position: absolute;
+    inset: 0;
     width: 100%;
-    height: calc(100vh - 140px);
+    height: 100%;
     background: repeating-radial-gradient(circle at 50% 70%, transparent 0 8px, #09203b 8px 9px);
     image-rendering: pixelated;
     touch-action: none;
@@ -124,7 +127,8 @@
     border:1px solid #124a7e;
     box-shadow: 0 10px 40px #0008, inset 0 0 30px #0aaee822;
     text-align:center;
-    max-width: 520px;
+    box-sizing: border-box;
+    max-width: min(520px, calc(100% - 24px));
   }
   .title {
     font-size: 28px; margin:0 0 8px; color: var(--hud);
@@ -140,6 +144,24 @@
   }
   .start-btn { font-size:16px; padding:10px 14px; }
   .hidden { display:none; }
+
+  /* phones: upright, the counters get a row of their own; either way up, the bars leave the room to the game */
+  @media (max-width: 560px), (max-height: 480px) {
+    .btn { white-space: nowrap; }
+    footer { padding: 8px 12px; }
+    .legend { gap: 6px; }
+    .tip { display: none; }
+  }
+  @media (max-width: 560px) {
+    header { flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; padding: 8px 12px; }
+    .hud { margin-left: 0; width: 100%; justify-content: space-between; gap: 8px; }
+  }
+  @media (max-height: 480px) {
+    header { padding: 6px 16px; }
+    .center-card { padding: 12px 20px; max-width: min(640px, calc(100% - 24px)); }
+    .title { font-size: 22px; margin-bottom: 4px; }
+    .subtitle, .keys { margin-bottom: 10px; }
+  }
 </style>
 
 <!-- Importmap (example - not actually importing external assets, reserved for future expansions) -->
@@ -184,7 +206,7 @@
       <div class="pill">💥 Explosion: Gold</div>
       <div class="pill">🧑‍🚀 Player: Lime</div>
     </div>
-    <div class="pill">Tip: Toggle sound if your browser blocks autoplay.</div>
+    <div class="pill tip">Tip: Toggle sound if your browser blocks autoplay.</div>
   </footer>
 </div>
 
@@ -200,7 +222,8 @@ function resize() {
   canvas.height = Math.floor(h * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
-window.addEventListener('resize', resize);
+// Follows the canvas's own box: after a phone turns, the window's resize event can come before the new layout.
+new ResizeObserver(resize).observe(canvas);
 
 /* Input */
 const keys = new Set();

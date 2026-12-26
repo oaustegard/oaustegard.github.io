@@ -27,7 +27,8 @@ const tone = name => {
   return { name, mimeType: 'audio/wav', buffer: b };
 };
 const ready = page => page.waitForFunction(() => /^Ready/.test(document.querySelector('#status').textContent));
-const cards = page => page.$$eval('#pages .page', ds => ds.map(d => [d.querySelector('.pg-name').textContent, d.querySelector('.badge').textContent, d.querySelector('.out').innerText]));
+// textContent, because innerText is empty for a card below the screen (content-visibility: auto skips it)
+const cards = page => page.$$eval('#pages .page', ds => ds.map(d => [d.querySelector('.pg-name').textContent, d.querySelector('.badge').textContent, d.querySelector('.out').textContent]));
 const save = async (page, button) => {
   const [d] = await Promise.all([page.waitForEvent('download'), page.click(button)]);
   return { name: d.suggestedFilename(), text: fs.readFileSync(await d.path(), 'utf8') };
