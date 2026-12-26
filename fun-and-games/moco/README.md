@@ -3,15 +3,18 @@
 This page shows southern Montgomery County, Maryland, from Bethesda west to Poolesville and White's Ferry and north to Sugarloaf Mountain, together with Northwest Washington, D.C., in 3D, to walk, fly or cycle
 through. Live at https://austegard.com/fun-and-games/moco/
 
-It needs a browser with WebGL 2. W, A, S and D move, E and Q go up and down, dragging looks around, and F switches between walking and flying. A touch screen gets an on-screen stick for the right thumb, or for the left one if that is chosen in the Speed or Ride menu. The Map button, or M, finds an address or a place. The Places menu
+It needs a browser with WebGL 2. W, A, S and D move, E and Q go up and down, dragging looks around, and F switches between walking and flying. On a touch screen, dragging looks around, the stick at the bottom right moves you, and in the air two buttons at the bottom left take you up and down. To swap the sides, tick “Steer with the left thumb” in the Ride menu or in the speed menu (the button that shows the speed, such as 1×). The Map button, or M, opens a map to find an address or a place. The Places menu
 jumps to landmarks. The Light menu sets the hour, season and weather. The Ride menu, or G, starts a road bike from where you are.
 
 ## Finding a place
 
-The Map button opens a map with a search box. It finds house addresses ("7400 Wisconsin Ave"), streets, crossings ("Connecticut & Knowles"), neighborhoods, places such as schools, parks and shops, and pasted coordinates or Google Maps links that contain them. A tap on the map picks a spot too. From there you can fly to it, stand on the street in front of it, or start a bike ride.
-A label marks the place in the scene until it is closed.
+The Map button opens a map with a search box. It finds house addresses ("7400 Wisconsin Ave"), streets, intersections ("Connecticut & Knowles"), neighbourhoods, and places such as schools, parks and shops. It also takes coordinates, or a Google Maps link that contains them. A tap on the map picks a spot too.
 
-The search runs in the browser on `data/find.bin.gz` (1.1 MB, fetched the first time the map opens), so nothing that is typed is sent anywhere. `js/find.js` does the search, `js/map.js` draws the map, and `js/finder.js` is the dialog. `python3 find.py` in the experiments repository's `moco/pipeline/` makes the file from the National Address Database and Overture Maps.
+Three buttons then take you there: Fly here, Walk, which puts you on the street in front of the place, and Ride, which starts a bike ride there. Outside the detailed blocks there is only Fly here, because the land has no houses or streets. A label with the name floats over the place until you press the ✕ on it.
+
+If a house number is not in the list, the closest numbers on that street come up instead, or the whole street. Misspelled street names are not corrected.
+
+The search runs in the browser, so nothing that is typed is sent anywhere.
 
 ## Rides
 
@@ -39,7 +42,7 @@ In the code, the function `kit` in `js/cellwork.js` places doors, porches and ch
 ## Files
 
 `data/index.json` lists the blocks of 1 km² with the hash (a code computed from the contents) in each file name. The blocks themselves are in a public bucket, at the address in the `base` field of `index.json`, and load as the camera comes near.
-`data/wide.bin.gz` and `data/sat.webp` are the coarse land outside the blocks, `data/homes.bin.gz` the houses seen from far away, `data/roads.bin.gz` the routes of the moving cars, and `data/streets.bin.gz` the names and middle lines of the streets, fetched with the first ride or the first look at the map. `data/find.bin.gz` holds the addresses and named places. `data/bodies/` holds the riders' body, which `js/body.js` draws; it is made in [`rider-bodies`](https://github.com/oaustegard/experiments/tree/main/rider-bodies). Sources and licences are in [`data/LICENSE.md`](data/LICENSE.md).
+`data/wide.bin.gz` and `data/sat.webp` are the coarse land outside the blocks, `data/homes.bin.gz` the houses seen from far away, `data/roads.bin.gz` the routes of the moving cars, and `data/streets.bin.gz` the names and middle lines of the streets, fetched with the first ride or the first look at the map. `data/find.bin.gz` (1.1 MB) holds the addresses and named places that the map searches, and is fetched the first time the map opens; the street names in the search come from `streets.bin.gz`. `js/find.js` does the search, `js/map.js` draws the map, and `js/finder.js` puts the two together with the search box and the buttons. `data/bodies/` holds the riders' body, which `js/body.js` draws; it is made in [`rider-bodies`](https://github.com/oaustegard/experiments/tree/main/rider-bodies). Sources and licences are in [`data/LICENSE.md`](data/LICENSE.md).
 The scripts that build all of it, and the write-up, are in the [experiments repository](https://github.com/oaustegard/experiments/tree/main/moco).
 
 To run the page locally, serve the root of this repository (`python3 -m http.server 8000`) and open `/fun-and-games/moco/`. Use port 8000: the bucket refuses most others, and then no blocks load.

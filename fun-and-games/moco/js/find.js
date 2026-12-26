@@ -4,7 +4,8 @@ import { project } from "./rides.js";
 import { PLACES } from "./places.js";
 // Words that maps and people shorten. Names are kept in the short form, and a typed word matches in either.
 const SHORT = { street: "st", saint: "st", avenue: "ave", av: "ave", road: "rd", drive: "dr", lane: "ln", court: "ct", place: "pl", boulevard: "blvd", parkway: "pkwy", terrace: "ter", terr: "ter", circle: "cir", highway: "hwy", square: "sq", trail: "trl", turnpike: "tpke", alley: "aly", mount: "mt", heights: "hts", center: "ctr", centre: "ctr", north: "n", south: "s", east: "e", west: "w", northwest: "nw", northeast: "ne", southwest: "sw", southeast: "se" }, LONG = Object.keys(SHORT);
-const words = (s) => s.normalize("NFD").replace(/[\u0300-\u036f'’.]/g, "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean), key = (s) => ` ${words(s).map((w) => SHORT[w] || w).join(" ")} `;
+// The address list writes "Mc Auliffe", "Mac Arthur" and "De Russey" where people write one word, so such a beginning is joined to the word after it. "O Street" is left alone.
+const words = (s) => s.normalize("NFD").replace(/[\u0300-\u036f'’.]/g, "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim().replace(/^(\d+[a-z]? )?(mc|mac|de|o(?! s| n[ew]\b)) (?=[a-z])/, "$1$2").split(" ").filter(Boolean), key = (s) => ` ${words(s).map((w) => SHORT[w] || w).join(" ")} `;
 // What a typed word may look like in a key: the start of a word, or the short form of a word it begins.
 const forms = (w) => SHORT[w] ? [` ${SHORT[w]} `] : [" " + w, ...(w.length > 2 ? [...new Set(LONG.filter((l) => l.startsWith(w)).map((l) => ` ${SHORT[l]} `))] : [])];
 const hit = (k, F) => F.every((f) => f.some((v) => k.includes(v))), clamp = (x, a, b) => Math.max(a, Math.min(b, x)), TAIL = new Set(["md", "maryland", "dc", "usa", "us"]);
@@ -47,7 +48,8 @@ export class Lookup {
   }
   // [answer, score] for a house number and a street, with or without the town. Where the number is not on the map, the closest ones on that street.
   address(W, from) {
-    if (!/^\d+[a-z]?$/.test(W[0]) || W.length < 2) return []; const n = parseInt(W[0]), R = W.slice(1); while (R.length > 1 && (TAIL.has(R.at(-1)) || /^\d{5}$/.test(R.at(-1)))) R.pop();
+    if (!/^\d+[a-z]?$/.test(W[0]) || W.length < 2) return []; const n = parseInt(W[0]), R = W.slice(1); if (R[0] === "rear") R.shift(); if (R[0] === "1" && R[1] === "2" && R[2] && !/^st/.test(R[2])) R.splice(0, 2);     // "1744 1/2 Swann Street" is at 1744; 9 1/2 Street is a street
+    while (R.length > 1 && (TAIL.has(R.at(-1)) || /^\d{5}$/.test(R.at(-1)))) R.pop();
     let G = []; for (let c = R.length; c && !G.length; c--) { const F = R.slice(0, c).map(forms), k = ` ${R.slice(0, c).map((w) => SHORT[w] || w).join(" ")}`; G = this.groups.filter((g) => hit(g.kt, F) && F[0].some((v) => g.k.includes(v))).map((g) => [g, k]); }
     const at = (i, g) => ({ name: `${this.num[i]} ${g.s}`, sub: g.t, kind: "Address", street: g.k, x: this.X[i], y: this.Y[i], k: `${this.num[i]}${g.kt}` }), far = (i) => Math.hypot(this.X[i] - from[0], this.Y[i] - from[1]) / 1000, exact = [], close = [];
     for (const [g, k] of G) { let a = g.a, b = g.b; while (a < b) { const m = a + b >> 1; this.num[m] < n ? a = m + 1 : b = m; } const s = (g.kt.startsWith(k) ? 20 : 0) - g.kt.length * .2; if (a < g.b && this.num[a] === n) exact.push([at(a, g), 100 + s - Math.min(14, far(a) * .7)]); else for (const i of [a - 1, a]) if (i >= g.a && i < g.b && Math.abs(this.num[i] - n) <= 60) close.push([{ ...at(i, g), sub: `${g.t}. ${n} is not on the map; this is close to it` }, 60 + s - Math.abs(this.num[i] - n) * .3]); }
