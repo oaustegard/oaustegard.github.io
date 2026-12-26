@@ -13,6 +13,7 @@ import { PLACES } from "./places.js";
 import { Rider } from "./ride.js";
 import { fromLink, Route } from "./rides.js";
 import { Streets } from "./streets.js";
+import { Lookup } from "./find.js";
 import { mountUI, state, say, fail, refresh, addRide } from "./ui.js";
 import { Q, readSettings, readView, sync } from "./share.js";
 const log = (m, a) => globalThis.Relay?.log?.(m, a), canvas = document.querySelector("canvas"), touch = matchMedia("(pointer: coarse)").matches, DATA = "data/";
@@ -52,17 +53,23 @@ async function start() {
   const mount = async (name, p, go) => { if (nav.ride) nav.leave(true); const n = nav.asked = (nav.asked || 0) + 1; if (!region.has(p) || Math.hypot(p[0] - cam.position.x, p[1] - cam.position.y) > 900) { state.toast.value = "Fetching the start…"; await region.settle({ x: p[0], y: p[1], z: 100 }, 450); state.toast.value = ""; } if (n !== nav.asked) return; go(); nav.board({ id: "bike", name, run: bike }); log("ride", { route: !!bike.route }); };
   // What only rides need, fetched with the first one: the streets with their names, and the satellite picture for the map of the whole ride.
   let maps = null; const fetchMaps = () => { if (maps) return maps; const bad = (e) => { maps = null; log("maps failed", { e: String(e).slice(0, 200) }); }; bitmap(`${DATA}sat.webp?${index.tag}`, undefined, small ? 1600 : 0).then((b) => { state.sat.value = b; }, bad); return maps = unpack(`${DATA}streets.bin.gz?${index.tag}`).then((d) => { state.streets.value = new Streets(d); }, bad); };
+  // The map for looking things up needs those two and the list of addresses and places.
+  let list = null; state.seek = () => { state.lost.value = false; const m = fetchMaps(); list ||= unpack(`${DATA}find.bin.gz?${index.find}`).catch((e) => { list = null; log("find failed", { e: String(e).slice(0, 200) }); }); Promise.all([m, list]).then(([, d]) => { if (d && state.streets.value) state.look.value ||= new Lookup(d, state.streets.value, index.places, (x, y) => region.name(x, y)); else state.lost.value = true; }); };
+  // Go to a place that was picked on the map: from the air, on foot, or on the bike.
+  state.visit = (q, how) => { log("map", { how, kind: q.kind || "spot" }); state.mark.value = q; const a = state.look.value?.kerb(q.x, q.y, q.street); if (how === "ride") state.free(a?.road || q); else if (how === "fly" && q.id) nav.place(q.id); else nav.visit({ ...q, stand: a, view: q.kind === "Town" || q.lines ? [340, 210] : q.kind === "Neighborhood" ? [240, 170] : null }, how); };
   // A ride begins on the bike at its start, with the map of the whole ride open. The bike waits until that is closed. First the line of the ride is put on the roads.
   state.follow = async (r) => {
     const plan = { name: r.name, route: r.route, fresh: true, ready: false }; if (nav.ride) nav.leave(true); state.plan.value = plan; if (!state.streets.value) await fetchMaps(); if (state.plan.value !== plan) return; state.streets.value?.fit(r.route);
     await mount(r.name, [r.route.X[0], r.route.Y[0]], () => bike.start({ route: r.route })); if (state.plan.value === plan) state.plan.value = bike.on && bike.route === r.route ? { ...plan, ready: true } : null;
   };
   // From where you stand, on the nearest road and along it.
-  state.free = async () => { fetchMaps(); const { x, y, z } = nav.p, a = Math.PI / 2 - nav.yaw; await mount("Free ride", [x, y], () => { const w = ground.way(x, y, 0, 0, 120, 4.7) || ground.way(x, y, 0, 0, 120), s = nav.spot(x, y, z) || [x, y, ground.at(x, y)]; let from = [s[0], s[1], a, s[2]]; if (w) { const h = Math.cos(w.a - a) < 0 && !w.one ? w.a + Math.PI : w.a, e = w.w > 4.6 ? w.w / 2 - 1.2 : w.w / 4; from = [w.x + Math.sin(h) * e, w.y - Math.cos(h) * e, h, ground.top(w.x, w.y, Math.min(z, ground.at(w.x, w.y) + 3))]; } bike.start({ from }); }); };
+  state.free = async (to) => { fetchMaps(); const { x, y } = to || nav.p, a = Math.PI / 2 - (to?.yaw ?? nav.yaw); await mount("Free ride", [x, y], () => { const z = to ? ground.at(x, y) + 3 : nav.p.z, w = ground.way(x, y, 0, 0, 120, 4.7) || ground.way(x, y, 0, 0, 120), s = nav.spot(x, y, z) || [x, y, ground.at(x, y)]; let from = [s[0], s[1], a, s[2]]; if (w) { const h = Math.cos(w.a - a) < 0 && !w.one ? w.a + Math.PI : w.a, e = w.w > 4.6 ? w.w / 2 - 1.2 : w.w / 4; from = [w.x + Math.sin(h) * e, w.y - Math.cos(h) * e, h, ground.top(w.x, w.y, Math.min(z, ground.at(w.x, w.y) + 3))]; } bike.start({ from }); }); };
 
   // ---- detail follows the frame rate ----
   const tiers = [{ dpr: .75, tree: .6 }, { dpr: 1, tree: .8 }, { dpr: 1.25, tree: 1 }, { dpr: 2, tree: 1.3 }], set = Q.get("detail"); let tier = set === "low" ? 0 : set === "high" ? 3 : touch ? 1 : 2, auto = !set, size = "";
   const resize = () => { const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight, d = Math.min(devicePixelRatio || 1, tiers[tier].dpr), k = w + "x" + h + "@" + d; if (k === size) return; size = k; R.setPixelRatio(d); R.setSize(w, h, false); cam.aspect = w / h; cam.fov = nav.fov = w < h ? 74 : 62; cam.updateProjectionMatrix(); };
+  // Where a spot on the ground is on the screen, a little above its roof; null when it is behind you or far away.
+  const see = (x, y) => { q.set(x, y, ground.at(x, y) + 11); if (q.distanceTo(cam.position) > 6000) return null; q.project(cam); return q.z < 1 && Math.abs(q.x) < 1.1 && Math.abs(q.y) < 1.1 ? [(q.x + 1) / 2 * canvas.clientWidth, (1 - q.y) / 2 * canvas.clientHeight] : null; };
   let last = 0, frames = 0, acc = 0, slowN = 0, fastN = 0, uiT = 0, live = 0; const pf = { n: 0 };
   function frame(now, dtFix) {
     const dt = dtFix ?? Math.min(.1, (now - last) / 1000 || .016); last = now; if (!state.paused.value) simT += dt; U.uTime.value = simT; resize(); if (region.traffic) region.traffic.riders = nav.ride ? bike.riders : null; nav.update(dt);
@@ -72,7 +79,7 @@ async function start() {
       const e = cam.matrixWorld.elements, fx = -e[8], fy = -e[9], gz = ground.at(p.x, p.y); if (clr < 160) shade(SM[0], p.x + fx * 55, p.y + fy * 55, gz + 6); else if (frames < 2 || SM[0].u.value.elements[15] !== 0) SM[0].u.value.set(0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0);
       if (frames % 3 === 0 || dtFix) { const w = Math.min(800, 260 + clr), gx = p.x + fx * w * .9, gy = p.y + fy * w * .9; shade(SM[1], gx, gy, ground.at(gx, gy)); } const k = [Math.round(p.x / 400), Math.round(p.y / 400)]; if (!sm2 || sm2[0] !== k[0] || sm2[1] !== k[1]) { sm2 = k; const x = k[0] * 400 + fx * 600, y = k[1] * 400 + fy * 600; shade(SM[2], x, y, ground.at(x, y)); }
     }
-    R.setRenderTarget(null); R.clear(); R.render(scene, cam); frames++; pf.tris = R.info.render.triangles; pf.calls = R.info.render.calls;
+    state.onframe?.(see); R.setRenderTarget(null); R.clear(); R.render(scene, cam); frames++; pf.tris = R.info.render.triangles; pf.calls = R.info.render.calls;
     if (dtFix === undefined) { acc += dt; if (frames % 40 === 0) { const ms = acc / 40 * 1000; acc = 0; pf.ms = ms; if (auto && frames > 80 && document.visibilityState === "visible") { slowN = ms > 27 ? slowN + 1 : 0; fastN = ms < 17.6 ? fastN + 1 : 0; if (slowN > 1 && tier > 0) { tier--; slowN = 0; fastN = -8; log("detail down", { tier, ms: +ms.toFixed(1) }); } else if (fastN > 5 && tier < (touch ? 2 : 3)) { tier++; fastN = -6; log("detail up", { tier, ms: +ms.toFixed(1) }); } } if (frames % 400 === 0) log("frame", { ms: +ms.toFixed(1), tier, calls: pf.calls, mtris: +(pf.tris / 1e6).toFixed(2), blocks: region.all.size }); } }
     if (now - uiT > 200 || dtFix) { uiT = now; state.heading.value = Math.round(nav.heading); state.height.value = Math.round(p.z); state.region.value = region.name(p.x, p.y) || ""; sync(now); } if (state.live.value && now - live > 30000) { live = now; relight(); } if (state.real.value && now - asked > 18e5) observe();
   }
