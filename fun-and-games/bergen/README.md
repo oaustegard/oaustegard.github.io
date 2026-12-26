@@ -24,8 +24,4 @@ To run the page locally, serve the root of this repository (`python3 -m http.ser
 Every published change needs a new build id, such as `2026-12-23-b`, in `build.json` and in the two places in `index.html` that hold the old one. A cached copy of the page reloads itself when its build id
 differs from the one in `build.json`.
 
-## Road edges and moving cars
-
-`../shared/` holds what this page and the page of Montgomery County (`../moco/`) both use. `ways.js` fetches the middle lines and widths of roads and footpaths from OpenStreetMap in tiles of 4 km (`data/region/ways/`). `kerbs.js` draws the edges of the ones near the camera into a small map,
-and the ground shader takes the road's edge from it, at most 1.1 m from where the ground picture has it. `?plain` in the address switches this off. `fleet.js` drives every car: it keeps its lane and distance, gives way to cyclists, and drives on into the next road.
-A car is added or taken away only where the last picture did not show it, or at the edge of the area with traffic, where it has shrunk to nothing. `cars.js` draws them.
+The sharp road edges near the camera and the moving cars are drawn by code that both 3D maps use, described in [`../shared/README.md`](../shared/README.md).

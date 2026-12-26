@@ -4,7 +4,7 @@
 |---|---|---|
 | [GNM Body v4.0](https://github.com/google/GNM) by Google, a statistical model of the human body | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) | the riders, hikers and skaters in `bodies/`; `bodies/NOTICE` lists the changes |
 | © [Kartverket](https://hoydedata.no), terrain and surface models | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | `terrain.bin.gz` (ground mesh), `height.bin.gz` (ground heights for walking), `trees.bin.gz`; roof shapes in `buildings.bin.gz`; parked cars, moored boats and heights in `scene.json`; in `flatoy/`, `relief.webp` (slopes and bare rock), `rough.webp` (undergrowth) and `pond.bin.gz` (the ground around a pond) |
-| © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) | [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/) | `groundA.webp`, `groundB.webp` and `flatoy/hill.webp` (roads, paving, lawns, footpaths); footprints and some colours in `buildings.bin.gz`; tracks, roads, piers, lakes and lamps in `scene.json` |
+| © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) | [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/) | `groundA.webp`, `groundB.webp` and `flatoy/hill.webp` (roads, paving, lawns, footpaths); footprints and some colours in `buildings.bin.gz`; tracks, roads, piers, lakes and lamps in `scene.json`; `region/ways/` (middle lines, widths and types of roads and footpaths) |
 | [Entur](https://developer.entur.org), national journey planner | Norwegian Licence for Open Government Data (NLOD) | bus routes in `scene.json`; the bus trips in `region/trips.bin.gz` |
 | Contains modified Copernicus Sentinel data 2019–2025 | [Copernicus Sentinel terms](https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice): free use with this credit | `mid.jpg` and `region/sat.webp` (ground colours around the centre and out to the horizon); ground colours and tree types in the files of `region/`; tree types in `trees.bin.gz` and `flatoy/trees.bin.gz` |
 | ["Brygge Norway 2005-08-18"](https://commons.wikimedia.org/wiki/File:Brygge_Norway_2005-08-18.jpg) by Gerd A.T. Mueller, cropped and straightened | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) | `bryggen.webp`, which is shared under the same licence |
@@ -33,7 +33,7 @@ The boats, ferries, steps and boathouses at Flatøy, the white farmhouse, the ba
 
 The folder `region/` has the rest of the land on the page, as far north as Mongstad, cut into squares of 2 km. A file such as `-7_14.bin.gz` holds one
 square, named by its column and row counted from the centre of Bergen: ground, roofs, trees, lakes, bridges, street lamps and boats. `wide.bin.gz` has the hills beyond them, `homes.bin.gz` the houses
-as seen from far away, `roads.bin.gz` the main roads, and `index.json` the list of squares and the place names.
+as seen from far away, `roads.bin.gz` the main roads, `ways/` the lines of all roads and footpaths in squares of 4 km, and `index.json` the list of squares and the place names.
 `rail.bin.gz` has the railway and light rail tracks from OpenStreetMap, with the wagons, containers and coaches that the survey shows on them.
 `trips.bin.gz` has the roads and stops of four bus trips from Entur, laid on the roads of OpenStreetMap at the heights of the survey.
 `runs.json` has the routes of the two ski runs and of the path down Håøy, worked out from the survey and from the buildings, water, paths and railway of OpenStreetMap.
@@ -44,5 +44,3 @@ near the centre of Bergen were sampled from "View of Bergen from Fløyen", and t
 
 The page fetches the weather from [MET Norway](https://www.met.no), which publishes its forecasts under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-
-`region/ways/` has the middle lines, widths and kinds of the roads and footpaths of OpenStreetMap, under the ODbL.
