@@ -2,7 +2,9 @@
 import * as T from "../vendor/three-lite.js";
 import { U, mat, depthMat } from "./glsl.js";
 import { scene, shadowScene, cast, plainDepth, groundDepth, texture, groundMat, WVS, WFS, RVS, RFS } from "./world.js";
-import { kit, TFS, structures, moored, instanced, place, bound, fine, prop, carGeo, CARS, rng, dodge } from "./props.js";
+import { kit, TFS, structures, moored, instanced, place, bound, fine, prop, carGeo, CARS, rng, dodge, road } from "./props.js";
+import { Cars } from "../../shared/cars.js";
+import { mainRoads } from "../../shared/roads.js";
 import { Builder, M } from "./build.js";
 import { busGeo } from "./movers.js";
 import { free, bitmap, inside, join16, join32, planks, CARRIES } from "./data.js";
@@ -125,24 +127,6 @@ function homes(D) {
   return out;
 }
 
-// ---- moving cars on the main roads ----------------------------------------------------------------------------------
-class Traffic {
-  constructor(D, small) {
-    const P = join32(D.p), n = P.length / 3; this.r = []; let o = 0; for (let k = 0; k < D.n.length; k++) { const m = D.n[k], mid = D.o?.subarray(o, o + m), p = new Float32Array(m * 3), s = new Float32Array(m), b = [1e9, 1e9, -1e9, -1e9]; let x = 0, y = 0, z = 0; for (let i = 0; i < m; i++, o++) { p[i * 3] = (x += P[o]) / 4; p[i * 3 + 1] = (y += P[o + n]) / 4; p[i * 3 + 2] = (z += P[o + 2 * n]) / 32; b[0] = Math.min(b[0], x / 4); b[1] = Math.min(b[1], y / 4); b[2] = Math.max(b[2], x / 4); b[3] = Math.max(b[3], y / 4); if (i) s[i] = s[i - 1] + Math.hypot(p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2]); } if (s[m - 1] > 150) this.r.push({ p, s, mid, b, L: s[m - 1], south: b[0] > -1660 && b[1] > 13690 && b[2] < -1370 && b[3] < 13900, fast: D.k[k] & 1, one: D.k[k] >> 1, w: D.w[k] / 10, k }); }
-    this.reach = small ? 600 : 1000; this.N = small ? 90 : 220; const rr = rng(5); this.cars = instanced(carGeo(), this.N, () => [...CARS[Math.floor(rr() * 10)], rr()]); this.bus = instanced(busGeo(12.2).geo(), 16, (i) => [1, 1, 1, i / 16]); this.near = []; this.last = -9;
-  }
-  // `side` is metres to the right of the line. Where a line passes from a carriageway to one lane of a two-way road, the two lanes of the carriageway close up (mid, 255 to 0).
-  pose(r, s, back, side) { let lo = 0, hi = r.s.length - 1; const e = back ? r.L - s : s; while (hi - lo > 1) { const m = (lo + hi) >> 1; r.s[m] <= e ? lo = m : hi = m; } const p = r.p, a = lo * 3, b = hi * 3, f = (e - r.s[lo]) / (r.s[hi] - r.s[lo] || 1); if (r.one && r.mid) side *= (r.mid[lo] + (r.mid[hi] - r.mid[lo]) * f) / 255; const d = back ? -1 : 1, dx = (p[b] - p[a]) * d, dy = (p[b + 1] - p[a + 1]) * d, dz = (p[b + 2] - p[a + 2]) * d, l = Math.hypot(dx, dy) || 1; return [p[a] + (p[b] - p[a]) * f + dy / l * side, p[a + 1] + (p[b + 1] - p[a + 1]) * f - dx / l * side, p[a + 2] + (p[b + 2] - p[a + 2]) * f + .04, Math.atan2(dy, dx), Math.atan2(dz, l)]; }
-  update(t, eye) { dodge.on = dodge.want; this.drive(t, eye); dodge.on = false; }
-  drive(t, eye) {
-    if (eye.z > 900 || this.off) { this.cars.visible = this.bus.visible = false; return; } this.cars.visible = this.bus.visible = true; const R = this.reach;
-    if (Math.hypot(eye.x - (this.x ?? 1e9), eye.y - (this.y ?? 1e9)) > 60) { this.x = eye.x; this.y = eye.y; this.near = []; for (const r of this.r) { if (Math.max(r.b[0] - eye.x, eye.x - r.b[2], r.b[1] - eye.y, eye.y - r.b[3]) > R) continue; let a = null, z = 0; for (let i = 0; i < r.s.length; i++) if (Math.hypot(r.p[i * 3] - eye.x, r.p[i * 3 + 1] - eye.y) < R + 130) { a ??= r.s[Math.max(0, i - 1)]; z = r.s[Math.min(r.s.length - 1, i + 1)]; } if (a !== null) this.near.push([r, a, z]); } this.near.sort((a, b) => b[0].fast - a[0].fast); }
-    let i = 0, j = 0; for (const [r, a, z] of this.near) for (const back of r.south && this.whole ? [] : r.one ? [0] : [0, 1]) {     // Flatøy's own cars drive up to the bridge from the south
-      const v = r.fast ? r.one ? 22 : 18 : 11, G = r.fast ? 95 : 170, n = Math.max(1, Math.floor(r.L / G)), W = r.L / n, lo = back ? r.L - z : a, hi = back ? r.L - a : z, off = (r.k * 37.7 + back * 61 + t * v) % r.L; for (let q = Math.ceil((lo - off) / W); q * W + off < hi; q++) { const id = ((q % n) + n) % n, turn = Math.floor((q * W + off) / r.L), s = q * W + off - turn * r.L, jit = ((id * .618 + r.k * .37) % 1 - .5) * W * .7, u = Math.max(0, Math.min(r.L, s + jit)), big = r.fast && id % 9 === 4, end = Math.min(1, u / 8, (r.L - u) / 8); if (end <= 0) continue; const [x, y, h, ang, pit] = this.pose(r, u, back, r.one ? (id % 3 ? 1 : -1) * Math.min(1.75, r.w / 4) : Math.max(1.3, r.w / 4)); if (Math.hypot(x - eye.x, y - eye.y) > R) continue; if (big) { if (j < 16) place(this.bus, j++, x, y, h, ang, end, pit); } else if (i < this.N) place(this.cars, i++, x, y, h, ang, end, pit); } }
-    for (const [m, n] of [[this.cars, i], [this.bus, j]]) { m.count = m.twin.count = n; m.instanceMatrix.needsUpdate = true; }
-  }
-}
-
 // ---- everything together --------------------------------------------------------------------------------------------
 export class Region {
   constructor({ index, crew, sat, small, core, inner, gone, log, base = "data/region/" }) {
@@ -162,7 +146,14 @@ export class Region {
   }
   mend() { for (const q of this.patch) { let n = 0; for (const p of q.parts) if (p.on) { const I = q.g.index.array, { ix, o } = p; for (let v = 0; v < ix.length; v++) I[n++] = ix[v] + o; } q.g.index.needsUpdate = true; q.g.setDrawRange(0, n); q.mesh.visible = q.mesh.twin.visible = n > 0; } this.patch.clear(); }
   setHomes(D) { this.homes = homes(D); for (const [k, c] of this.all) if (c.shown) this.cover(k, true); }
-  setRoads(D) { this.traffic = new Traffic(D, this.small); this.traffic.off = !!this.era?.old; }
+  setRoads(D) { this.roads = mainRoads(D).map((r) => { let s = true; for (let i = 0; s && i < r.p.length; i += 3) s = r.p[i] > -1660 && r.p[i] < -1370 && r.p[i + 1] > 13690 && r.p[i + 1] < 13900; return s ? { ...r, south: true } : r; }); }
+  // Cars everywhere: on the main roads of the region, and on the streets of the town and of Flatøy while those are there (`town` and `north` are what movers.js and areas.js say about theirs). Where a main road ends they go on along `ways`.
+  drive(t, eye, { town, north, past, ground, trip }) {
+    if (!this.traffic) { const n = this.small ? 90 : 220, r = rng(5); this.traffic = new Cars({ place, small: this.small, cars: instanced(carGeo(), n, () => [...CARS[Math.floor(r() * 10)], r()]), buses: instanced(busGeo(12.2).geo(), 8, (i) => [1, 1, 1, i / 8]), streets: (x, y, q) => this.cell(x, y) || this.area(x, y, true) ? this.ways.near(x, y, q) : [], height: (x, y, z) => ground.top(x, y, z) + .04 }); road.adopt = (q) => this.traffic.fleet.adopt(q); }
+    const old = !!this.era?.old, T = this.traffic, F = T.fleet, own = this.whole && north ? north.roads : null; if (this.was !== past) { this.was = past; F.t = null; } T.roads({ region: old ? null : this.roads, town: old ? null : town, flatoy: own }, old ? north?.max : undefined, past && own ? north.body : undefined);
+    if (F.closed !== dodge.closed) { F.closed = dodge.closed; F.stale = true; } if (this.cut !== !!own + F.keys) { this.cut = !!own + F.keys; for (const r of F.roads) if (r.south) r.off = !!own; F.stale = true; }     // Flatøy's own roads reach up to the bridge from the south
+    dodge.on = trip && dodge.want; T.update(t, eye, road.riders, road.blocks); dodge.on = false; road.blocks.length = 0;
+  }
   cover(k, v) { const w = this.wide.get(k), m = this.homes?.get(k); if (w && w.on === v) { w.on = !v; this.patch.add(w.q); } if (m) { const far = !v && !(this.era?.old && k in this.era.codes); m.visible = far; if (m.twin) m.twin.visible = far; } }
   hill(x, y) { const h = this.hills; if (!h) return 0; const u = Math.max(0, Math.min(h.w - 1.001, (x - h.box[0]) / 100 - .5)), v = Math.max(0, Math.min(h.h - 1.001, (y - h.box[1]) / 100 - .5)), c = u | 0, r = v | 0, f = u - c, g = v - r, a = h.a, i = r * h.w + c; return Math.max(0, ((a[i] * (1 - f) + a[i + 1] * f) * (1 - g) + (a[i + h.w] * (1 - f) + a[i + h.w + 1] * f) * g) / 4); }
   cell(x, y) { const c = this.all.get(Math.floor(x / C) + "_" + Math.floor(y / C)); return c?.ground ? c : null; }
@@ -181,7 +172,7 @@ export class Region {
   attach() { const q = this.ready.shift(); if (!q) { for (const c of this.all.values()) if (c.late) { c.late(); return true; } return false; } const [c, D, old] = q; if (c.era !== this.era || this.route && !this.goal && this.far && !this.far.has(c.id) || old && this.all.get(c.id) !== old) { D.ga.close?.(); D.mid.close?.(); if (this.all.get(c.id) === c) this.all.delete(c.id); return true; } if (old) { const v = old.shown; old.drop(); this.all.set(c.id, c); c.show(v); } scene.add(c.g); shadowScene.add(c.s); c.build(D, this.sat, null); this.fresh = true; return true; }
   // The houses around Flatøy follow the year it is shown in: `codes` has a digit for every house of a cell, and those above `max` were built later.
   // The cells concerned are built again and take the place of the present ones as they come in.
-  dated(era) { if (this.era === era) return; this.era = era; const L = Object.keys(this.codes ||= era.codes); if (this.traffic) this.traffic.off = !!era?.old; for (const k of L) { const c = this.all.get(k); if (c?.D) this.load(k, c); if (this.homes) this.cover(k, !!c?.shown); } }
+  dated(era) { if (this.era === era) return; this.era = era; const L = Object.keys(this.codes ||= era.codes); for (const k of L) { const c = this.all.get(k); if (c?.D) this.load(k, c); if (this.homes) this.cover(k, !!c?.shown); } }
   // Load everything a first view needs. Resolves when it is in the scene.
   async settle(p, R, onStep) { this.goal = { ...p, until: performance.now() + 15000 }; const L = this.want(p, R).map((o) => o[1]), jobs = L.filter((k) => !this.all.has(k)).map((k) => this.load(k).then(() => onStep?.(L.filter((q) => this.all.get(q)?.D || this.ready.some((r) => r[0].id === q)).length / L.length))); await Promise.all(jobs); while (this.attach()); this.reveal(); }
   reveal() {
@@ -192,7 +183,7 @@ export class Region {
     this.eye.copy(cam); const p = cam;
     if (now - (this.tick || 0) > 200) { this.tick = now; const L = this.route ? this.along(this.route) : this.want(p); if (this.goal) { if (now > this.goal.until) this.goal = null; else L.push(...this.want(this.goal, Math.min(this.R, 1700))); } const keep = new Set(L.map((o) => o[1])); for (const [, q] of L) { if (this.busy >= (this.small ? 2 : 4)) break; const f = this.failed.get(q); if (!this.all.has(q) && !(f && now - f.t < 4000 * 2 ** f.n)) this.load(q); }
       const far = this.far = new Set((this.route ? this.along(this.route, 250) : this.want(p, this.R + (this.small ? 700 : 1300))).map((o) => o[1]).concat(...keep)); for (const [q, c] of this.all) if (c.D && !far.has(q)) { this.cover(q, false); c.drop(); this.all.delete(q); this.fresh = true; } }
-    this.attach(); this.reveal(); const C2 = [...this.all.values()]; for (const c of C2) { if (!c.shown) continue; c.thin(p, k * tu.uThin.value / 900); const d = gap(c.x0, c.y0, p.x, p.y); if (c.boats && d < 500) c.boats.update(t); if (this.small && !this.route?.fast && (d < FULL ? c.px < 1024 : d > FULL + 250 && c.px > 512)) c.sharpen(d < FULL ? 1024 : 512); } const changed = this.fresh; this.grove.fill(C2, p.x, p.y, this.fresh, Math.min(1, k)); this.fresh = false; if (this.traffic) { this.traffic.whole = this.whole; this.traffic.update(t, p); } return changed;
+    this.attach(); this.reveal(); const C2 = [...this.all.values()]; for (const c of C2) { if (!c.shown) continue; c.thin(p, k * tu.uThin.value / 900); const d = gap(c.x0, c.y0, p.x, p.y); if (c.boats && d < 500) c.boats.update(t); if (this.small && !this.route?.fast && (d < FULL ? c.px < 1024 : d > FULL + 250 && c.px > 512)) c.sharpen(d < FULL ? 1024 : 512); } const changed = this.fresh; this.grove.fill(C2, p.x, p.y, this.fresh, Math.min(1, k)); this.fresh = false; return changed;
   }
   // Which detailed square the camera is in, if any.
   area(x, y, north) { const b = this.town.box, c = this.inner.box; return x > b[0] && x < b[2] && y > b[1] && y < b[3] ? "town" : north && this.whole && x > c[0] && x < c[2] && y > c[1] && y < c[3] ? "flatoy" : null; }

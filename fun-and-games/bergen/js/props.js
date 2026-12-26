@@ -7,8 +7,10 @@ import { join16, track } from "./data.js";
 import { smallBoat } from "./ships.js";
 export const rng = (s) => () => (s = (s * 16807) % 2147483647) / 2147483647;
 const mtx = new T.Matrix4(), eul = new T.Euler(), one = new T.Vector3(1, 1, 1), pos = new T.Vector3(), quat = new T.Quaternion(), scl = new T.Vector3();
-// While someone rides a bus trip, moving traffic makes way: what comes too close to that bus is not drawn. During a race the buses in the centre stay away altogether (`closed`).
+// While someone rides a bus trip or a run, what comes too close is not drawn; cars and buses keep clear of cyclists by themselves. During a race the roads are closed to them (`closed`).
 export const dodge = { want: false, on: false, closed: false, x: 0, y: 0 };
+// What the vehicles in all areas know of each other: `riders` are the people on the road, `blocks` the buses that keep a timetable, and `adopt` hands a bus at the end of its line to the cars.
+export const road = { riders: null, blocks: [], adopt: null };
 export function place(im, i, x, y, z, rz = 0, s = 1, pitch = 0) { if (dodge.on && Math.abs(x - dodge.x) < 12 && Math.abs(y - dodge.y) < 12) s = 1e-4; eul.set(0, -pitch, rz, "ZYX"); quat.setFromEuler(eul); scl.setScalar(s); mtx.compose(pos.set(x, y, z), quat, scl); im.setMatrixAt(i, mtx); }
 // Instanced prop with a per-instance tint; `tints` gives [r,g,b,id] in linear light.
 export function instanced(geo, n, tints, { free = false } = {}) { const g = geo.clone(), a = new Float32Array(n * 4); for (let i = 0; i < n; i++) a.set(tints ? tints(i) : [1, 1, 1, i * .37 % 1], i * 4); g.setAttribute("tint", new T.InstancedBufferAttribute(a, 4)); const m = new T.InstancedMesh(g, free ? freeMat : instMat, n); m.frustumCulled = false; m.boundingSphere = new T.Sphere(new T.Vector3(), 1e5); cast(m, free ? freeDepth : instDepth); scene.add(m); return m; }

@@ -23,3 +23,5 @@ A block combines several sources. Anyone reusing one should credit every source 
 The page fetches the weather from [MET Norway](https://www.met.no), which publishes its forecasts under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 `bodies/`: the riders' body, derived from [GNM Body v4.0](https://github.com/google/GNM) by Google, Apache License 2.0. The licence is in [`bodies/LICENSE`](bodies/LICENSE) and the changes in [`bodies/NOTICE`](bodies/NOTICE).
+
+`ways/` has the middle lines, widths and kinds of the roads and footpaths of OpenStreetMap, taken from the Layercake extracts of OpenStreetMap US, under the ODbL.

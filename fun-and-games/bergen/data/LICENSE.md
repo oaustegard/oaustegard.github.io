@@ -44,3 +44,5 @@ near the centre of Bergen were sampled from "View of Bergen from Fløyen", and t
 
 The page fetches the weather from [MET Norway](https://www.met.no), which publishes its forecasts under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+`region/ways/` has the middle lines, widths and kinds of the roads and footpaths of OpenStreetMap, under the ODbL.

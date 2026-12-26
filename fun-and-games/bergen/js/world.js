@@ -1,6 +1,7 @@
 // Static scene: ground, quays, water, buildings, the photographed Bryggen gables.
 import * as T from "../vendor/three-lite.js";
 import { U, mat, depthMat } from "./glsl.js";
+import { KERBS } from "../../shared/kerbs.js";
 import { join16, join32, cumsum } from "./data.js";
 
 export const scene = new T.Scene(), shadowScene = new T.Scene(); scene.matrixWorldAutoUpdate = true; shadowScene.matrixWorldAutoUpdate = false;
@@ -14,7 +15,7 @@ export function shed(t) { t.onUpdate = () => { const i = t.image; if (i?.close) 
 
 // ---- ground ---------------------------------------------------------------------------------------------------------
 const GVS = /* glsl */`in vec3 position; in vec2 nrm; out vec3 vR; out vec3 vN; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vR = w.xyz - cameraPosition; vN = vec3(nrm, sqrt(max(1. - dot(nrm, nrm), .02))); gl_Position = project(vR); }`;
-const GFS = /* glsl */`
+const GFS = KERBS + /* glsl */`
 in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uWild, uGravel; uniform vec4 uPort[6], uMidB, uHole, uHill, uFarB; uniform float uPortW[6], uMouths; uniform vec4 uMouth[4]; uniform sampler2D uGP, uShore, uRelief, uRough; uniform float uShoreOn, uCrag, uRoughOn;
 vec3 img(sampler2D t, vec2 u){ vec3 c = texture(t, u).rgb; return c * c * .25; }
 // Ground that nobody mows: patches of grass, moss, heather and last year's straw, a few metres across, with bare peat between them. Under trees there are bilberry, moss and dead leaves.
@@ -57,8 +58,9 @@ void main(){
   vec2 ce = min(cu, 1. - cu); float core = step(-.0005, min(ce.x, ce.y));
   if (core > 0.) {
     vec3 a = (texture(uGA, cu).rgb - .50196) * 10.625, b = texture(uGB, cu).rgb; float wide = max(fwidth(w.x) + fwidth(w.y), .02), px = min(wide, 4.);   // the maps only know the first five metres from an edge
+    float curb = roadEdge(w.xy, a.r, a.g, a.b);
     #define M(v) smoothstep(-px - .12, px + .12, v)
-    float road = M(a.r), paved = M(a.g), green = M(a.b), sett = smoothstep(.35, .65, b.r), forest = smoothstep(.35, .65, b.g); ao = b.b * b.b * .15 + b.b * .85;
+    float road = smoothstep(-px * .5 - .02, px * .5 + .02, a.r), paved = M(a.g), green = M(a.b), sett = smoothstep(.35, .65, b.r), forest = smoothstep(.35, .65, b.g); ao = b.b * b.b * .15 + b.b * .85;
     float near = exp(-d / 90.), grav = uGravel > .75 ? 1. : uGravel > .25 ? sett : uGravel > .1 ? smoothstep(.1, .17, b.r) * (1. - smoothstep(.3, .38, b.r)) : 0.; if (uGravel > .25) sett = 0.;     // before there was asphalt; in 1984 and 1996 the third channel says where, and at Flatøy today a quarter in it does
     vec3 grit = vec3(.165, .16, .15) * (.72 + .5 * g2 + .25 * g1 * near);
     vec3 c = mix(grit, alb * 1.05, mix(.35, 1., uWild));
@@ -69,9 +71,17 @@ void main(){
     vec3 cob = vec3(.215, .205, .195) * (.62 + .5 * mix(.5, hash(floor(st)), 1. - smoothstep(.03, .16, fs)) + .32 * g2) * (1. - .6 * sj);
     vec3 grass = mix(vec3(.075, .115, .028), vec3(.12, .14, .045), g2) * (.65 + .7 * mix(.5, g1, near)); grass = mix(grass, alb, .3 + .38 * uWild); if (uWinter > .5) grass *= vec3(1.02, .84, .8);
     vec3 litter = mix(vec3(.05, .055, .025), vec3(.09, .075, .04), g1) * (.6 + g2); if (uFall > .5) { vec2 lp = w.xy * 6.; float lh = hash(floor(lp)), ls = step(length(fract(lp) - .5), .36); vec3 lc = lh > .965 ? vec3(.25, .13, .02) : lh > .93 ? vec3(.2, .055, .015) : vec3(.1, .05, .02); grass = mix(grass, lc, step(.9, lh) * ls * near * smoothstep(.4, .62, g2)); litter = mix(litter, mix(vec3(.15, .07, .02), vec3(.09, .045, .02), g1), .6); }
-    vec3 asph = vec3(.062, .063, .067) * (.8 + .4 * g2 + .5 * (g1 - .5) * near); vec3 gravel = mix(vec3(.2, .175, .135), vec3(.15, .15, .06), smoothstep(.45, .6, g2) * .5) * (.7 + .5 * g1); asph = mix(asph, gravel, grav); pave = mix(pave, gravel, grav);
+    vec3 asph = vec3(.062, .063, .067) * (.9 + .2 * g2 + .5 * (g1 - .5) * near); vec3 gravel = mix(vec3(.2, .175, .135), vec3(.15, .15, .06), smoothstep(.45, .6, g2) * .5) * (.7 + .5 * g1); asph = mix(asph, gravel, grav); pave = mix(pave, gravel, grav);
     c = mix(c, grass, green); c = mix(c, litter, forest * (1. - paved) * (1. - road)); c = mix(c, pave, paved); c = mix(c, asph, road);
-    c = mix(c, cob, sett * max(road, paved)); float kerb = (1. - smoothstep(.1, .22 + px, abs(a.r + .12))) * (1. - green) * (1. - grav) * exp(-d / 160.); c = mix(c, vec3(.3, .295, .285), kerb * .75);
+    c = mix(c, cob, sett * max(road, paved));
+    // The edge of the road: a kerb with its gutter where there is a pavement within three metres, else a worn strip between the asphalt and the grass.
+    if (d < 260. && a.r > -1. && a.r < 1.4) {
+      vec2 wx = dFdx(w.xy), wy = dFdy(w.xy); float rx = dFdx(a.r), ry = dFdy(a.r), dt = wx.x * wy.y - wx.y * wy.x; vec2 o = -vec2(rx * wy.y - ry * wx.y, ry * wx.x - rx * wy.x) / (abs(dt) < 1e-7 ? 1e-7 : dt); o /= max(length(o), .5); float e = -a.r, aa = px * .5 + .008;
+      float g0 = (textureLod(uGA, coreUV(w.xy + o * (.9 - e)), 0.).g - .50196) * 10.625, g3b = (textureLod(uGA, coreUV(w.xy + o * (2.8 - e)), 0.).g - .50196) * 10.625, town = max(curb, smoothstep(-.5, .1, max(g0, g3b))) * exp(-d / 200.) * (1. - grav);
+      float kb = smoothstep(-aa, aa, e) * smoothstep(.17 + aa, .17 - aa, e), pan = smoothstep(-.42 - aa, -.42 + aa, e) * smoothstep(aa, -aa, e), lip = smoothstep(.035 + aa, .02, abs(e + .02)) * min(1., .05 / max(px, .02));
+      c = mix(c, vec3(.2, .197, .19) * (.8 + .35 * g2), pan * town * .5 * (1. - sett)); c = mix(c, vec3(.33, .325, .31) * (.85 + .25 * g2), kb * town); c *= 1. - .55 * lip * town;
+      float worn = smoothstep(-aa, aa, e) * smoothstep(.55, .2, e + (g1 - .5) * .35) * green * (1. - town) * (1. - grav); c = mix(c, vec3(.15, .135, .105) * (.7 + .5 * g1), worn * .7);
+    }
     float hard = max(road, paved);
     // Flatøy: slopes, rock and undergrowth as in the laser survey, wherever nobody has built or mown
     if (uRoughOn > .5) {
@@ -119,7 +129,8 @@ export const groundDepth = depthMat(`in vec3 position; out vec2 vP; void main(){
 export const grounds = [];      // the detailed ground of the two squares as drawn: vertices, triangles, place, scale and outline of each tile
 
 // The ground's material. Level 0 and 1 are detailed ground, 2 the coarse hills; `box` is what tex.mid covers, `more` replaces uniforms.
-export const groundMat = (tex, level, box, more = {}) => mat(GVS, GFS, { uGA: { value: tex.ga }, uMid: { value: tex.mid }, uFar: { value: tex.far }, uLevel: { value: level }, uWild: { value: 1 }, uGravel: { value: 0 }, uHole: { value: new T.Vector4(0, 0, 0, 0) }, uMidB: { value: new T.Vector4(box[0], box[3], box[2] - box[0], box[3] - box[1]) }, uGP: { value: tex.mid }, uHill: { value: new T.Vector4(0, 0, 0, 0) }, uPort: { value: NOPORT }, uPortW: { value: [0, 0, 0, 0, 0, 0] }, ...more });
+export const kerbU = { uKerb: { value: null }, uKerbB: { value: new T.Vector4() } };     // filled in by main.js
+export const groundMat = (tex, level, box, more = {}) => mat(GVS, GFS, { ...kerbU, uGA: { value: tex.ga }, uMid: { value: tex.mid }, uFar: { value: tex.far }, uLevel: { value: level }, uWild: { value: 1 }, uGravel: { value: 0 }, uHole: { value: new T.Vector4(0, 0, 0, 0) }, uMidB: { value: new T.Vector4(box[0], box[3], box[2] - box[0], box[3] - box[1]) }, uGP: { value: tex.mid }, uHill: { value: new T.Vector4(0, 0, 0, 0) }, uPort: { value: NOPORT }, uPortW: { value: [0, 0, 0, 0, 0, 0] }, ...more });
 const NOPORT = Array.from({ length: 6 }, () => new T.Vector4(1e6, 1e6, 0, 0));
 // `box` is what tex.mid covers, `own` the uniforms that belong to this area, `hill` the box of an extra ground map, tex.hill.
 export function terrain(D, tex, ports, track, box, own = {}, hill) {

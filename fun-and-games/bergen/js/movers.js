@@ -4,7 +4,8 @@ import { scene, cast } from "./world.js";
 import { U, mat } from "./glsl.js";
 import { Builder, M, lines, lineMat } from "./build.js";
 import { Path } from "./data.js";
-import { instanced, place, prop, carGeo, CARS, rng, dodge } from "./props.js";
+import { instanced, place, prop, rng, dodge, road } from "./props.js";
+import { sight, Gate } from "../../shared/fleet.js";
 import { lehmkuhl, cruise, smallBoat } from "./ships.js";
 const sm = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); }, A = {}, B = {};
 // Put a vehicle on a path by two points a wheelbase apart.
@@ -68,30 +69,39 @@ export function bnrBus(L, blue) {
 }
 // Vehicles share one motion on a route: drive, slow for the stop at Bryggen, wait, drive on. Equal head starts keep them apart.
 const V = 8.4, WAIT = 13, SLOW = 30; const travel = (tau) => { const ts = 2 * SLOW / V; if (tau < -ts) return (tau + ts) * V - SLOW; if (tau < 0) return -SLOW * (tau / ts) ** 2; if (tau < WAIT) return 0; if (tau < WAIT + ts) return SLOW * ((tau - WAIT) / ts) ** 2; return SLOW + (tau - WAIT - ts) * V; };
+// A bus with a timetable swings out around a cyclist and back in again.
+const ease = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function swerve(q) { let out = 0; const c = Math.cos(q.a), s = Math.sin(q.a); for (const o of road.riders || []) { const dx = o.x - q.x, dy = o.y - q.y, u = dx * c + dy * s, r = dx * s - dy * c; if (u > 60 || u < -20) continue; out = Math.max(out, (r > -1 ? Math.max(0, Math.min(3.6, 3 - r)) : Math.max(0, 3.6 + (r + 1) * 1.8)) * ease(60, 26, u) * ease(-20, -11, u)); } q.x -= s * out; q.y += c * out; return q; }
+const flat = (p) => { const o = new Float32Array(p.length * 3); p.forEach((q, i) => o.set([q[0], q[1], (q[2] || 0) + .02], i * 3)); return o; };
+// Roads as the cars of shared/fleet.js want them. `pace` is metres per second and `gap` the metres between cars, each on [main roads, other roads].
+export const network = (roads, { pace = [11, 7.5], gap = [85, 130], side = 1.7, bus } = {}) => roads.map((r) => ({ p: flat(r.p), one: !!r.one, fast: r.fast, w: r.one ? 3.6 : 6.6, v: pace[r.fast ? 0 : 1], gap: gap[r.fast ? 0 : 1], lanes: [r.one ? 0 : side], big: r.fast && bus || 0 }));
+// The buses of the centre. Each appears where its line begins and, at the end of it, drives on as one of the cars or waits there, so that none comes or goes in view.
 function traffic(S) {
   const stop = [99, 226], R = S.bus.map((b) => { const p = new Path(b.p), n = p.near(...stop), q = pose(p, n.s, 6); return { ...b, path: p, s0: n.s, near: n.d, dir: Math.cos(q.a - 2.44) > 0 ? 0 : 1 }; }).filter((r) => r.near < 45), dirs = [0, 1].map((d) => R.filter((r) => r.dir === d));
-  const HW = 27, N = 40, bm = instanced(busGeo(12.2).geo(), N, (i) => [1, 1, 1, i / N]), signs = [], cg = carGeo(), rr = rng(12), NC = 90, cm = instanced(cg, NC, () => [...CARS[Math.floor(rr() * 10)], rr()]), live = [];
+  const HW = 27, N = 40, bm = instanced(busGeo(12.2).geo(), N, (i) => [1, 1, 1, i / N]), signs = [], live = [], gate = new Gate();
   const st = new Map(), tx = (r) => { const k = r.line + r.dest; if (!st.has(k)) st.set(k, [signMat(sign(`${r.line}  ${r.dest}`, 1.9, .3), .9), signMat(sign(`${r.line}  ${r.dest}`, 1.9, .3), .9)]); return st.get(k); };
   for (let i = 0; i < N; i++) { const o = new T.Object3D(), t = sign("0", 1.9, .3); o.f = signMesh(o, t, 6.14, 0, 2.62, 1.9, .3); o.s = signMesh(o, t, 3.6, -1.3, 2.4, 1.9, .3, -Math.PI / 2); scene.add(o); signs.push(o); }
-  // other streets: a few cars on every long stretch that carries no bus
-  const cell = new Set(); for (const r of R) for (let s = 0; s < r.path.L; s += 6) { r.path.at(s, A); for (const [a, b] of [[0, 0], [8, 0], [-8, 0], [0, 8], [0, -8]]) cell.add(Math.round((A.x + a) / 10) + "," + Math.round((A.y + b) / 10)); }
-  const free = S.roads.map((r) => ({ ...r, path: new Path(r.p) })).filter((r) => { let hit = 0, n = 0; for (let s = 0; s < r.path.L; s += 12) { r.path.at(s, A); n++; if (cell.has(Math.round(A.x / 10) + "," + Math.round(A.y / 10))) hit++; } return r.path.L > 90 && hit / n < .12; }), other = streets(free, cg, rr);
-  return { buses: live, streets: other, update(t) {
-    let n = 0, c = 0; live.length = 0;
-    for (const d of [0, 1]) { const L = dirs[d]; if (!L.length || dodge.closed) continue; const T0 = d * 11, k0 = Math.floor((t - T0) / HW); for (let k = k0 - 16; k <= k0 + 14; k++) { const r = L[((k * 5 % L.length) + L.length) % L.length], tau = t - T0 - k * HW, s = r.s0 + travel(tau); if (s > 7 && s < r.path.L - 7 && n < N) { const q = pose(r.path, s, 6, 1.7), mine = this.hide?.k === k && this.hide.r === r; place(bm, n, q.x, q.y, q.z, q.a, mine ? 1e-4 : 1, q.p); const o = signs[n]; o.visible = !mine; o.position.set(q.x, q.y, q.z); o.rotation.set(0, -q.p, q.a, "ZYX"); const m = tx(r); o.f.material = m[0]; o.s.material = m[1]; live.push({ ...q, s, r, k }); n++; }
-      for (const [j, lag] of [[0, 9.5], [1, 12.6], [2, 15.6]]) { const h = (Math.sin(k * 12.9898 + j * 78.2 + d) * 43758.5) % 1; if (Math.abs(h) < .4) continue; const s2 = r.s0 + travel(tau - lag - WAIT * 0); if (s2 > 5 && s2 < r.path.L - 5 && c < NC) { const q = pose(r.path, s2, 2.7, 1.7); place(cm, c++, q.x, q.y, q.z, q.a, 1, q.p); } } } }
-    for (let i = n; i < N; i++) { signs[i].visible = false; } bm.count = bm.twin.count = n; cm.count = cm.twin.count = c; bm.instanceMatrix.needsUpdate = cm.instanceMatrix.needsUpdate = true;
-    other.update(t); } };
+  return { buses: live, roads: network(S.roads), update(t) {
+    let n = 0; live.length = 0; gate.tick(t); const was = dodge.on, lot = new Map(); dodge.on = false;
+    for (const d of [0, 1]) { const L = dirs[d]; if (!L.length) continue; const T0 = d * 11, k0 = Math.floor((t - T0) / HW); for (let k = k0 - 20; k <= k0 + 14; k++) {
+      const r = L[((k * 5 % L.length) + L.length) % L.length], tau = t - T0 - k * HW, s = r.s0 + travel(tau); if (s < 2 || n >= N) continue; const end = r.path.L - 7, over = s > end, q = pose(r.path, Math.min(s, end - 13 * (lot.get(r) || 0)), 6, 1.7), key = d + ":" + k, mine = this.hide?.k === k && this.hide.r === r; if (!gate.ask(key, s > 7 && !over && !dodge.closed, q.x, q.y, q.z)) continue;
+      if (over) { if (!mine && road.adopt?.({ ...q, v: V })) { gate.on.delete(key); continue; } lot.set(r, (lot.get(r) || 0) + 1); } else swerve(q);
+      place(bm, n, q.x, q.y, q.z, q.a, mine ? 1e-4 : 1, q.p); const o = signs[n], m = tx(r); o.visible = !mine; o.position.set(q.x, q.y, q.z); o.rotation.set(0, -q.p, q.a, "ZYX"); o.f.material = m[0]; o.s.material = m[1]; live.push({ ...q, s, r, k, v: over ? 0 : (r.s0 + travel(tau + .1) - s) * 10 }); n++; } }
+    for (let i = n; i < N; i++) signs[i].visible = false; bm.count = bm.twin.count = n; bm.instanceMatrix.needsUpdate = true; dodge.on = was; road.blocks.push(...live); } };
 }
-// Cars that run up and down plain stretches of road at a steady pace. `pace` is metres per second on [main roads, other roads].
-export function streets(free, cg, rr, { pace = [11, 7.5], gap = [85, 130], max = 150, side = 1.7, bus = 0, coach: body = busGeo(12.2) } = {}) {
-  const slots = []; for (const r of free) for (const back of r.one ? [0] : [0, 1]) for (let s = 0; s < r.path.L; s += gap[r.fast ? 0 : 1]) if (slots.length < max) slots.push({ r, back, s: s + rr() * gap[0] * .5, bus: r.fast && bus && (rr() < bus || !!r.lead && !back && s === 0) }); const cars = slots.filter((q) => !q.bus), coach = slots.filter((q) => q.bus), sets = [[cars, instanced(cg, cars.length, () => [...CARS[Math.floor(rr() * 10)], rr()]), 2.7]]; if (coach.length) sets.push([coach, instanced(body.geo(), coach.length, (i) => [1, 1, 1, i / coach.length]), 6]);
-  const at = (q, t) => { const L = q.r.path.L, v = pace[q.r.fast ? 0 : 1], s = (((q.s + t * v) % L) + L) % L, e = q.back ? L - s : s, p = pose(q.r.path, e, q.bus ? 6 : 2.7, q.r.one ? 0 : q.back ? -side : side); return { ...p, a: p.a + (q.back ? Math.PI : 0), p: q.back ? -p.p : p.p, s, L }; };
-  return { slots, at, update(t) { for (const [Q, m] of sets) { Q.forEach((q, i) => { const p = at(q, t); place(m, i, p.x, p.y, p.z, p.a, q === this.hide ? 1e-4 : Math.min(1, p.s / 8, (p.L - p.s) / 8), p.p); }); m.instanceMatrix.needsUpdate = true; } } };
+// The bus with a timetable at Flatøy, which can be ridden: up and down one road, `side` metres to the right of its line. Between two runs it is away while nobody looks.
+export function liner(r, geo, { v = 18, side = 1.85 } = {}) {
+  const q = { r, back: 0, s: 0, bus: true }, m = instanced(geo, 1, () => [1, 1, 1, .3]); let lap = null, last = null; const L = r.path.L, seen = (p) => sight.sees(p.x, p.y, p.z, 9), put = (e) => pose(r.path, e, 6, r.one ? 0 : side);
+  const at = (b, t) => { const s = (((b.s + t * v) % L) + L) % L; return { ...put(s), s, L }; };
+  return { slots: [q], at, update(t) {
+    const now = Math.floor((q.s + t * v) / L), p = at(q, t), end = put(L - 4), cut = last === null || t < last || t - last > 3; last = t; if (cut || this.ride || lap !== now && (lap === null || !seen(end)) && !seen(p)) lap = now; const here = lap === now, stay = !here && lap !== null; if (stay && road.adopt?.({ ...end, v })) lap = null;
+    const was = dodge.on; dodge.on = false; const o = here ? swerve(p) : end; place(m, 0, o.x, o.y, o.z, o.a, q === this.hide || lap === null ? 1e-4 : 1, o.p); m.instanceMatrix.needsUpdate = true; dodge.on = was; if (lap !== null) road.blocks.push({ x: o.x, y: o.y, z: o.z, a: o.a, v: here ? v : 0 }); } };
 }
 function trams(S) {
   const L = S.tram.map((t) => new Path(Array.isArray(t) ? t : t.p)).filter((p) => p.L > 300), sec = (end) => { const b = new Builder(), l = 7.1, w = 1.32, q = (x, k = 1, h = 3.45) => [[x, -w * k, .3], [x, -w * k, h - .3], [x, -w * k + .3, h], [x, w * k - .3, h], [x, w * k, h - .3], [x, w * k, .3]]; b.color(0xb9bfc2, M.gloss).loft(end ? [q(-l / 2), q(l / 2 - 1.6), q(l / 2 - .4, .86, 3.2), q(l / 2 + .5, .66, 1.5)] : [q(-l / 2), q(l / 2)], { flat: true }); b.color(0x12181e, M.glass); for (const s of [1, -1]) b.quad([-l / 2 + .2, s * (w + .01), 1.2], [l / 2 - (end ? 1.6 : .2), s * (w + .01), 1.2], [l / 2 - (end ? 1.6 : .2), s * (w + .01), 2.8], [-l / 2 + .2, s * (w + .01), 2.8]); if (end) { b.quad([l / 2 + .06, -.95, 1.55], [l / 2 + .06, .95, 1.55], [l / 2 - .5, 1.1, 2.95], [l / 2 - .5, -1.1, 2.95]); b.color(0xfff4dc, M.head).box(l / 2 + .45, .55, .85, .1, .3, .15).box(l / 2 + .45, -.55, .85, .1, .3, .15); } b.color(0xe8641b, M.gloss); for (const s of [1, -1]) b.quad([-l / 2, s * (w + .012), .42], [l / 2 - (end ? 1.6 : 0), s * (w + .012), .42], [l / 2 - (end ? 1.6 : 0), s * (w + .012), .62], [-l / 2, s * (w + .012), .62]); b.color(0x5a5f62).box(0, 0, 3.45, l * .6, 1.5, .25); return b.geo(); };
-  const N = L.length, e = instanced(sec(true), N * 2), m = instanced(sec(false), N * 3); return { update(t) { let a = 0, c = 0; L.forEach((p, i) => { const s = ((t * 9 + i * 170) % (p.L + 60)) - 10; for (let k = 0; k < 5; k++) { const u = s - k * 7.3, ok = u > 4 && u < p.L - 4 ? 1 : 0, q = pose(p, u, 4.5), end = k === 0 || k === 4; place(end ? e : m, end ? a++ : c++, q.x, q.y, q.z, q.a + (k === 4 ? Math.PI : 0), ok || 1e-4, k === 4 ? -q.p : q.p); } }); e.instanceMatrix.needsUpdate = m.instanceMatrix.needsUpdate = true; } };
+  const N = L.length, e = instanced(sec(true), N * 4), m = instanced(sec(false), N * 6), gate = new Gate();
+  // a train waits at the end of its track until nobody looks, and the next one starts the same way
+  return { update(t) { let a = 0, c = 0; gate.tick(t); L.forEach((p, i) => { const P = p.L + 60, d = t * 9 + i * 170, lap = Math.floor(d / P); for (const j of [lap - 1, lap]) { const s = d - j * P - 10, u0 = Math.max(34, Math.min(p.L - 5, s)), mid = pose(p, u0 - 15, 4.5); if (!gate.ask(i + ":" + j, s > 34 && s < p.L - 5, mid.x, mid.y, mid.z) || c > N * 6 - 3) continue; for (let k = 0; k < 5; k++) { const q = pose(p, u0 - k * 7.3, 4.5), end = k === 0 || k === 4; place(end ? e : m, end ? a++ : c++, q.x, q.y, q.z, q.a + (k === 4 ? Math.PI : 0), 1, k === 4 ? -q.p : q.p); } } }); for (const [q, n] of [[e, a], [m, c]]) { q.count = q.twin.count = n; q.instanceMatrix.needsUpdate = true; } } };
 }
 
 // ---- water ----------------------------------------------------------------------------------------------------------

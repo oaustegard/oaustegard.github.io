@@ -5,6 +5,8 @@ import { scene, shadowScene, cast, plainDepth, texture, groundMat, WVS, WFS, RVS
 import { kit, TFS, structures, instanced, place, bound, fine, prop, carGeo, busGeo, CARS, rng } from "./props.js";
 import { Builder, M } from "./build.js";
 import { bitmap, inside, join16, join32, planks } from "./data.js";
+import { Cars } from "../../shared/cars.js";
+import { mainRoads } from "../../shared/roads.js";
 export const C = 1000;
 const HALF = C / 2, SC = 1 / 32, Z0 = 480, SEA = (-60 - Z0) * 32, G = 401, W = 500, attr = (a, n, norm = false) => new T.BufferAttribute(a, n, norm), gap = (x0, y0, x, y) => Math.hypot(Math.max(x0 - x, 0, x - x0 - C), Math.max(y0 - y, 0, y - y0 - C)), lerp = (a, b, k) => a + (b - a) * k;
 
@@ -144,23 +146,6 @@ function homes(D) {
   return out;
 }
 
-// ---- moving cars on the main roads ----------------------------------------------------------------------------------
-class Traffic {
-  constructor(D, small) {
-    const P = join32(D.p), n = P.length / 3; this.r = []; let o = 0; for (let k = 0; k < D.n.length; k++) { const m = D.n[k], p = new Float32Array(m * 3), s = new Float32Array(m), b = [1e9, 1e9, -1e9, -1e9]; let x = 0, y = 0, z = 0; for (let i = 0; i < m; i++, o++) { p[i * 3] = (x += P[o]) / 4; p[i * 3 + 1] = (y += P[o + n]) / 4; p[i * 3 + 2] = (z += P[o + 2 * n]) / 32; b[0] = Math.min(b[0], x / 4); b[1] = Math.min(b[1], y / 4); b[2] = Math.max(b[2], x / 4); b[3] = Math.max(b[3], y / 4); if (i) s[i] = s[i - 1] + Math.hypot(p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2]); } if (s[m - 1] > 150) this.r.push({ p, s, b, L: s[m - 1], fast: D.k[k] & 1, one: D.k[k] >> 1, w: D.w[k] / 10, k }); }
-    this.reach = small ? 600 : 1000; this.N = small ? 90 : 220; const rr = rng(5); this.cars = instanced(carGeo(), this.N, () => [...CARS[Math.floor(rr() * 10)], rr()]); this.bus = instanced(busGeo(12.2).geo(), 16, (i) => [1, 1, 1, i / 16]); this.near = []; this.last = -9;
-  }
-  // Whether a car there would touch one of the riders.
-  hits(x, y, a, l) { const c = Math.cos(a), s = Math.sin(a); return this.riders.some((r) => { const u = r.x - x, v = r.y - y; return Math.abs(u * c + v * s) < l && Math.abs(v * c - u * s) < 1.25; }); }
-  pose(r, s, back, side) { let lo = 0, hi = r.s.length - 1; const e = back ? r.L - s : s; while (hi - lo > 1) { const m = (lo + hi) >> 1; r.s[m] <= e ? lo = m : hi = m; } const p = r.p, a = lo * 3, b = hi * 3, f = (e - r.s[lo]) / (r.s[hi] - r.s[lo] || 1), d = back ? -1 : 1, dx = (p[b] - p[a]) * d, dy = (p[b + 1] - p[a + 1]) * d, dz = (p[b + 2] - p[a + 2]) * d, l = Math.hypot(dx, dy) || 1; return [p[a] + (p[b] - p[a]) * f + dy / l * side, p[a + 1] + (p[b + 1] - p[a + 1]) * f - dx / l * side, p[a + 2] + (p[b + 2] - p[a + 2]) * f + .04, Math.atan2(dy, dx), Math.atan2(dz, l)]; }
-  update(t, eye) {
-    if (eye.z > 900) { this.cars.visible = this.bus.visible = false; return; } this.cars.visible = this.bus.visible = true; const R = this.reach;
-    if (Math.hypot(eye.x - (this.x ?? 1e9), eye.y - (this.y ?? 1e9)) > 60) { this.x = eye.x; this.y = eye.y; this.near = []; for (const r of this.r) { if (Math.max(r.b[0] - eye.x, eye.x - r.b[2], r.b[1] - eye.y, eye.y - r.b[3]) > R) continue; let a = null, z = 0; for (let i = 0; i < r.s.length; i++) if (Math.hypot(r.p[i * 3] - eye.x, r.p[i * 3 + 1] - eye.y) < R + 130) { a ??= r.s[Math.max(0, i - 1)]; z = r.s[Math.min(r.s.length - 1, i + 1)]; } if (a !== null) this.near.push([r, a, z]); } this.near.sort((a, b) => b[0].fast - a[0].fast); }
-    let i = 0, j = 0; for (const [r, a, z] of this.near) for (const back of r.one ? [0] : [0, 1]) { const v = r.fast ? r.one ? 22 : 18 : 11, G = r.fast ? 95 : 170, n = Math.max(1, Math.floor(r.L / G)), W = r.L / n, lo = back ? r.L - z : a, hi = back ? r.L - a : z, off = (r.k * 37.7 + back * 61 + t * v) % r.L; for (let q = Math.ceil((lo - off) / W); q * W + off < hi; q++) { const id = ((q % n) + n) % n, turn = Math.floor((q * W + off) / r.L), s = q * W + off - turn * r.L, jit = ((id * .618 + r.k * .37) % 1 - .5) * W * .7, u = Math.max(0, Math.min(r.L, s + jit)), big = r.fast && id % 9 === 4, end = Math.min(1, u / 8, (r.L - u) / 8); if (end <= 0) continue; const [x, y, h, ang, pit] = this.pose(r, u, back, r.one ? (id % 3 ? 1 : -1) * Math.min(1.75, r.w / 4) : Math.max(1.3, r.w / 4)); if (Math.hypot(x - eye.x, y - eye.y) > R || this.riders && this.hits(x, y, ang, big ? 7.5 : 3.4)) continue; if (big) { if (j < 16) place(this.bus, j++, x, y, h, ang, end, pit); } else if (i < this.N) place(this.cars, i++, x, y, h, ang, end, pit); } }
-    for (const [m, n] of [[this.cars, i], [this.bus, j]]) { m.count = m.twin.count = n; m.instanceMatrix.needsUpdate = true; }
-  }
-}
-
 // ---- everything together --------------------------------------------------------------------------------------------
 export class Region {
   constructor({ index, crew, sat, small, log, base }) {
@@ -179,7 +164,8 @@ export class Region {
   }
   mend() { for (const q of this.patch) { let n = 0; for (const p of q.parts) if (p.on) { q.g.index.array.set(p.ix, n); n += p.ix.length; } q.g.index.needsUpdate = true; q.g.setDrawRange(0, n); q.mesh.visible = q.mesh.twin.visible = n > 0; } this.patch.clear(); }
   setHomes(D) { this.homes = homes(D); for (const [k, c] of this.all) if (c.shown) this.cover(k, true); }
-  setRoads(D) { this.traffic = new Traffic(D, this.small); }
+  // Cars on the main roads; where one ends they go on along the streets of loaded blocks.
+  setRoads(D) { const n = this.small ? 90 : 220, r = rng(5); this.traffic = new Cars({ place, small: this.small, cars: instanced(carGeo(), n, () => [...CARS[Math.floor(r() * 10)], r()]), buses: instanced(busGeo(12.2).geo(), 8, (i) => [1, 1, 1, i / 8]), streets: (x, y, q) => this.cell(x, y) ? this.ways.near(x, y, q) : [], height: (x, y, z) => this.top(x, y, z) + .04 }); this.traffic.roads({ main: mainRoads(D) }); }
   cover(k, v) { const w = this.wide.get(k), m = this.homes?.get(k); if (w && w.on === v) { w.on = !v; this.patch.add(w.q); } if (m) m.visible = !v; }
   // ---- the ground, for whoever stands, rides or flies over it ----
   hill(x, y) { const h = this.hills; if (!h) return 0; const u = Math.max(0, Math.min(h.w - 1.001, (x - h.box[0]) / 100 - .5)), v = Math.max(0, Math.min(h.h - 1.001, (y - h.box[1]) / 100 - .5)), c = u | 0, r = v | 0, f = u - c, g = v - r, a = h.a, i = r * h.w + c; return lerp(lerp(a[i], a[i + 1], f), lerp(a[i + h.w], a[i + h.w + 1], f), g) / 4; }
@@ -216,7 +202,7 @@ export class Region {
     this.eye.copy(cam); const p = cam;
     if (now - (this.tick || 0) > 200) { this.tick = now; const L = this.want(p); if (this.goal) { if (now > this.goal.until) this.goal = null; else L.push(...this.want(this.goal, Math.min(this.R, 1100))); } const keep = new Set(L.map((o) => o[1])); for (const [, q] of L) { if (this.busy >= (this.small ? 2 : 4)) break; const f = this.failed.get(q); if (!this.all.has(q) && !(f && now - f.t < 4000 * 2 ** f.n)) this.load(q); }
       const far = new Set(this.want(p, this.R + (this.small ? 400 : 700)).map((o) => o[1])); for (const [q, c] of this.all) if (c.D && !far.has(q) && !keep.has(q)) { this.cover(q, false); c.drop(); this.all.delete(q); this.fresh = true; } }
-    this.attach(); this.reveal(); const L = [...this.all.values()]; for (const c of L) { if (!c.shown) continue; c.thin(p, k * tu.uThin.value / 900); const d = Math.hypot(gap(c.x0, c.y0, p.x, p.y), Math.max(0, p.z - 500)); if (c.paint) c.paint.visible = d < 330; if (d < this.full ? c.px < c.top : d > this.full + 200 && c.px > 512) c.sharpen(d < this.full ? c.top : 512); } const changed = this.fresh; this.grove.fill(L, p.x, p.y, this.fresh, Math.min(1, k)); this.fresh = false; this.traffic?.update(t, p);
+    this.attach(); this.reveal(); const L = [...this.all.values()]; for (const c of L) { if (!c.shown) continue; c.thin(p, k * tu.uThin.value / 900); const d = Math.hypot(gap(c.x0, c.y0, p.x, p.y), Math.max(0, p.z - 500)); if (c.paint) c.paint.visible = d < 330; if (d < this.full ? c.px < c.top : d > this.full + 200 && c.px > 512) c.sharpen(d < this.full ? c.top : 512); } const changed = this.fresh; this.grove.fill(L, p.x, p.y, this.fresh, Math.min(1, k)); this.fresh = false; this.traffic?.update(t, p, this.riders);
     // Lamplight on cars and people comes from the block the camera is in.
     const o = this.cell(p.x, p.y)?.own; for (const n of ["uCore", "uGB", "uLamp"]) U[n].value = o ? o[n].value : this.home[n]; return changed;
   }

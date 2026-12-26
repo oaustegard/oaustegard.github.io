@@ -2,9 +2,12 @@
 import * as T from "../vendor/three-lite.js";
 import { U } from "./glsl.js";
 import { unpack, bitmap } from "./data.js";
-import { scene, shadowScene, texture } from "./world.js";
+import { scene, shadowScene, texture, kerbU } from "./world.js";
 import { rainfall, snowfall, nearby } from "./props.js";
 import { C, Crew, Region } from "./cells.js";
+import { Kerbs } from "../../shared/kerbs.js";
+import { Ways } from "../../shared/ways.js";
+import { sight } from "../../shared/fleet.js";
 import { landmarks } from "./landmarks.js";
 import { weatherNow } from "./weather.js";
 import { setSky, sunDir, flagTime, noiseTexture, skyDome } from "./sky.js";
@@ -27,7 +30,7 @@ async function start() {
   const small = touch || Q.get("detail") === "low", crew = new Crew(small ? 1 : Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 4) - 2))), index = await fetch(DATA + "index.json", { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error("index.json: HTTP " + r.status); return r.json(); }), part = (k) => () => { state.progress.value += k; };
   const wide = crew.ask("wide", { url: `${DATA}wide.bin.gz?${index.tag}` }).then((w) => { part(.25)(); return w; }); wide.catch(() => {}); let got = 0; const sat = texture(await bitmap(`${DATA}sat.webp?${index.tag}`, (n) => { got += n; state.progress.value = Math.max(state.progress.value, Math.min(.3, got / 2.6e6 * .3)); }, small ? 1600 : 0));
   U.uNoise.value = noiseTexture(); const dot = (v) => Object.assign(new T.DataTexture(new Uint8Array(v), 1, 1, T.RGBAFormat), { needsUpdate: true }); U.uGB.value = dot([0, 0, 255, 255]); U.uLamp.value = dot([0, 0, 0, 0]);
-  const region = new Region({ index, crew, sat, small, log, base: index.base || DATA }), ground = region; region.covers = ([x, y]) => `${Math.floor(x / C)}_${Math.floor(y / C)}` in index.cells; state.region3d = region; state.stage.value = "Laying out the hills"; region.setWide(await wide); landmarks(); scene.add(skyDome()); const rain = rainfall(), snow = snowfall();
+  const region = new Region({ index, crew, sat, small, log, base: index.base || DATA }), ground = region, kerbs = region.kerbs = new Kerbs(T, small ? { half: 128, size: 1024 } : { half: 256, size: 2048 }); for (const k in kerbU) kerbU[k].value = kerbs.uniforms[k].value; const ways = region.ways = new Ways({ base: DATA + "ways/", load: unpack, kerbs, reach: small ? 700 : 1200, log }); region.covers = ([x, y]) => `${Math.floor(x / C)}_${Math.floor(y / C)}` in index.cells; state.region3d = region; state.stage.value = "Laying out the hills"; region.setWide(await wide); landmarks(); scene.add(skyDome()); const rain = rainfall(), snow = snowfall();
 
   // ---- light and time ----
   let night = 0; const DAYS = { spring: [3, 12, -240], summer: [5, 21, -240], autumn: [9, 26, -240], winter: [0, 20, -300] };   // month, day and minutes ahead of UTC
@@ -72,8 +75,8 @@ async function start() {
   const see = (x, y) => { q.set(x, y, ground.at(x, y) + 11); if (q.distanceTo(cam.position) > 6000) return null; q.project(cam); return q.z < 1 && Math.abs(q.x) < 1.1 && Math.abs(q.y) < 1.1 ? [(q.x + 1) / 2 * canvas.clientWidth, (1 - q.y) / 2 * canvas.clientHeight] : null; };
   let last = 0, frames = 0, acc = 0, slowN = 0, fastN = 0, uiT = 0, live = 0; const pf = { n: 0 };
   function frame(now, dtFix) {
-    const dt = dtFix ?? Math.min(.1, (now - last) / 1000 || .016); last = now; if (!state.paused.value) simT += dt; U.uTime.value = simT; resize(); if (region.traffic) region.traffic.riders = nav.ride ? bike.riders : null; nav.update(dt);
-    if (region.update(cam.position, simT, tiers[tier].tree, now)) sm2 = null; nearby(cam.position, tiers[tier].tree); const p = cam.position, clr = Math.max(.5, p.z - ground.at(p.x, p.y)); cam.near = nav.mode === "walk" || nav.ride ? .2 : Math.max(.3, Math.min(6, clr * .08)); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
+    const dt = dtFix ?? Math.min(.1, (now - last) / 1000 || .016); last = now; if (!state.paused.value) simT += dt; U.uTime.value = simT; resize(); region.riders = nav.ride ? bike.riders : nav.mode === "walk" ? [nav.p] : null; nav.update(dt);
+    if (region.update(cam.position, simT, tiers[tier].tree, now)) sm2 = null; nearby(cam.position, tiers[tier].tree); const p = cam.position, clr = Math.max(.5, p.z - ground.at(p.x, p.y)); cam.near = nav.mode === "walk" || nav.ride ? .2 : Math.max(.3, Math.min(6, clr * .08)); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true); sight.look(cam); ways.update(p.x, p.y); kerbs.update(R, p.x, p.y, clr < 220 && !Q.has("plain"));
     R.info.reset(); const day = sun.z > .004 && state.weather.value < 2; U.uShadowOn.value = day ? 1 : 0;
     if (day) {
       const e = cam.matrixWorld.elements, fx = -e[8], fy = -e[9], gz = ground.at(p.x, p.y); if (clr < 160) shade(SM[0], p.x + fx * 55, p.y + fy * 55, gz + 6); else if (frames < 2 || SM[0].u.value.elements[15] !== 0) SM[0].u.value.set(0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -86,12 +89,12 @@ async function start() {
   state.relight = relight; state.nav = nav; state.now = () => simT; nav.speed = state.speed.value; relight(); refresh();
   // Open on what the address asks for.
   let ride = null; if (globalThis.rideLink) try { const q = await fromLink(globalThis.rideLink); if (q) { addRide(q); ride = state.rides.value.find((x) => x.name === q.name) || { name: q.name, route: new Route(q) }; fetchMaps(); } } catch (e) { log("ride link failed", { e: String(e?.message || e).slice(0, 100) }); say("The ride in this link could not be read."); }
-  const v = readView(), at = ride ? [...ride.route.pose(0).slice(0, 2), 100] : v.cam ? v.cam.p : PLACES.find((x) => x.id === v.at).p; state.stage.value = "Fetching streets and houses"; const p0 = state.progress.value; await region.settle({ x: at[0], y: at[1], z: at[2] ?? 100 }, small ? 500 : ride ? 900 : 1300, (k) => { state.progress.value = Math.max(state.progress.value, p0 + (1 - p0) * k); });
+  const late = (n, f) => unpack(`${DATA}${n}.bin.gz?${index.tag}`).then((d) => region[f](d)).catch((e) => log(n + " failed", { e: String(e).slice(0, 200) }));     // the cars' roads come with the first view, so that no car appears in it later
+  const v = readView(), at = ride ? [...ride.route.pose(0).slice(0, 2), 100] : v.cam ? v.cam.p : PLACES.find((x) => x.id === v.at).p; state.stage.value = "Fetching streets and houses"; const p0 = state.progress.value; const edges = Promise.all([late("roads", "setRoads"), ways.ready.then(() => Promise.all(ways.update(at[0], at[1])))]); await region.settle({ x: at[0], y: at[1], z: at[2] ?? 100 }, small ? 500 : ride ? 900 : 1300, (k) => { state.progress.value = Math.max(state.progress.value, p0 + (1 - p0) * k); }); await edges;
   if (ride) nav.fly({ p: [at[0], at[1], ground.at(at[0], at[1]) + 40], yaw: 0, pitch: -.3 }, 0); else if (v.cam) { nav.mode = v.cam.walk ? "walk" : "fly"; nav.fly(v.cam, 0); if (v.cam.walk) { const s = nav.spot(...v.cam.p); if (s) { nav.foot = s[2]; nav.p.set(s[0], s[1], s[2] + EYE); } else nav.mode = "fly"; } } else nav.place(v.at, true);
   globalThis.moco = { region, R, scene, shadowScene, cam, nav, bike, state, frame, U, pf, ground, relight, T, SM, setT: (t) => { simT = t; }, get t() { return simT; }, tier: (n) => { tier = n; auto = false; size = ""; } };
   frame(performance.now(), .016); if (ride) { await maps; state.follow(ride); frame(performance.now(), .016); } state.progress.value = 1; state.ready.value = true; ui(); log("ready", { ms: Math.round(performance.now() - t0), calls: pf.calls, mtris: +(pf.tris / 1e6).toFixed(2) });
-  // Houses in the distance and moving traffic come last.
-  for (const [n, f] of [["homes", "setHomes"], ["roads", "setRoads"]]) unpack(`${DATA}${n}.bin.gz?${index.tag}`).then((d) => region[f](d)).catch((e) => log(n + " failed", { e: String(e).slice(0, 200) }));
+  late("homes", "setHomes");     // houses in the distance come last
   if (!Q.has("still")) R.setAnimationLoop((t) => { try { frame(t); } catch (e) { R.setAnimationLoop(null); fail(e); } });
 }
 mountUI(PLACES); start().catch(fail);
