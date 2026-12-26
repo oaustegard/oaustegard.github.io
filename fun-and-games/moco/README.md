@@ -1,6 +1,6 @@
 # Montgomery County and Washington
 
-This page shows southern Montgomery County, Maryland, from Bethesda west to Poolesville and White's Ferry and north to Sugarloaf Mountain, together with Northwest Washington, D.C., in 3D, to walk, fly or cycle
+This page shows southern Montgomery County, Maryland, from Silver Spring west to Poolesville and White's Ferry and north to Sugarloaf Mountain, together with Northwest Washington, D.C., in 3D, to walk, fly or cycle
 through. Live at https://austegard.com/fun-and-games/moco/
 
 It needs a browser with WebGL 2. W, A, S and D move, E and Q go up and down, dragging looks around, and F switches between walking and flying. On a touch screen, dragging looks around, the stick at the bottom right moves you, and in the air two buttons at the bottom left take you up and down. To swap the sides, tick “Steer with the left thumb” in the Ride menu or in the speed menu (the button that shows the speed, such as 1×). The Map button, or M, opens a map to find an address or a place. The Places menu
@@ -10,9 +10,9 @@ jumps to landmarks. The Light menu sets the hour, season and weather. The Ride m
 
 The Map button opens a map with a search box. It finds house addresses ("7400 Wisconsin Ave"), streets, intersections ("Connecticut & Knowles"), neighbourhoods, and places such as schools, parks and shops. It also takes coordinates, or a Google Maps link that contains them. A tap on the map picks a spot too.
 
-Three buttons then take you there: Fly here, Walk, which puts you on the street in front of the place, and Ride, which starts a bike ride there. Outside the detailed blocks there is only Fly here, because the land has no houses or streets. A label with the name floats over the place until you press the ✕ on it.
+Three buttons then take you there: Fly here, which stops in the air close in front of the house, Walk, which puts you on the street in front of the place, and Ride, which starts a bike ride there. Outside the area with houses and streets there is only Fly here. A label with the name floats over the place until you press the ✕ on it.
 
-If a house number is not in the list, the closest numbers on that street come up instead, or the whole street. Misspelled street names are not corrected.
+If the search does not know a house number, the closest numbers on that street come up instead, or the whole street. Misspelled street names are not corrected.
 
 The search runs in the browser, so nothing that is typed is sent anywhere.
 
