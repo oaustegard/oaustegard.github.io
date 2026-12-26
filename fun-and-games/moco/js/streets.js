@@ -6,8 +6,10 @@ export class Streets {
     const P = join32(D.p), m = P.length / 2; this.names = D.meta.names; this.lines = []; this.grid = new Map(); let o = 0;
     for (let q = 0; q < D.n.length; q++) {
       const n = D.n[q], X = cumsum(P.slice(o, o + n)), Y = cumsum(P.slice(m + o, m + o + n)), l = { X, Y, k: D.k[q] & 7, one: D.k[q] > 7, name: this.names[D.i[q]], q, S: new Float32Array(n) }; o += n; this.lines.push(l); const seen = new Set();
-      for (let i = 1; i < n; i++) { const L = Math.hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]), c = Math.ceil(L / 200); l.S[i] = l.S[i - 1] + L; for (let j = 0; j <= c; j++) { const g = key(Math.floor((X[i - 1] + (X[i] - X[i - 1]) * j / c) / CELL) + 2048, Math.floor((Y[i - 1] + (Y[i] - Y[i - 1]) * j / c) / CELL) + 2048); if (!seen.has(g)) { seen.add(g); let a = this.grid.get(g); if (!a) this.grid.set(g, a = []); a.push(l); } } }
+      for (let i = 1; i < n; i++) { const L = Math.hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]), c = Math.ceil(L / 20); l.S[i] = l.S[i - 1] + L; for (let j = 0; j <= c; j++) { const g = key(Math.floor((X[i - 1] + (X[i] - X[i - 1]) * j / c) / CELL) + 2048, Math.floor((Y[i - 1] + (Y[i] - Y[i - 1]) * j / c) / CELL) + 2048); if (!seen.has(g)) { seen.add(g); let a = this.grid.get(g); if (!a) this.grid.set(g, a = []); a.push(l); } } }
     }
+    // a street that is closed to cars is stored as a path, but it has the name of a street
+    const named = new Set(this.lines.filter((l) => l.k && l.name).map((l) => l.name)); for (const l of this.lines) l.road = l.k > 0 || named.has(l.name);
   }
   *around(x, y, r) { const seen = new Set(); for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++) for (let j = Math.floor((y - r) / CELL); j <= Math.floor((y + r) / CELL); j++) for (const l of this.grid.get(key(i + 2048, j + 2048)) || []) if (!seen.has(l)) { seen.add(l); yield l; } }
   // The street along the direction (dx, dy) nearest to a point; `keep` is a line to prefer.
@@ -19,9 +21,33 @@ export class Streets {
   // Routes from a planner often follow the sidewalk that is mapped beside a road. Such stretches are moved to the road itself.
   fit(r) {
     if (r.fitted) return; r.fitted = true; const n = r.n, U = new Float64Array(n), V = new Float64Array(n), off = new Uint8Array(n); let keep = null; for (let i = 0; i < n; i++) { const [x, y, dx, dy] = r.pose(i * r.step), q = this.road(x, y, dx, dy, 32, keep); keep = q?.l; if (q && q.d > 2) { off[i] = 1; U[i] = q.x - x; V[i] = q.y - y; } }
-    let any = false; for (let i = 0; i < n;) { if (!off[i]) { i++; continue; } let j = i; while (j < n && off[j]) j++; if ((j - i) * r.step < 24) for (let k = i; k < j; k++) off[k] = U[k] = V[k] = 0; else any = true; i = j; } if (!any) return;
+    let any = false; for (let i = 0; i < n;) { if (!off[i]) { i++; continue; } let j = i; while (j < n && off[j]) j++; if ((j - i) * r.step < 24) for (let k = i; k < j; k++) off[k] = U[k] = V[k] = 0; else any = true; i = j; }
     // a stretch is reached and left over a few metres
-    const soft = (A) => { let a = A; for (let t = 0; t < 2; t++) { const b = new Float64Array(n); for (let i = 0; i < n; i++) { let s = 0, c = 0; for (let k = -2; k <= 2; k++) if (i + k >= 0 && i + k < n) { s += a[i + k]; c++; } b[i] = s / c; } a = b; } return a; }, A = soft(U), B = soft(V), Q = []; for (let i = 0; i < n; i++) { const p = [r.X[i] + A[i], r.Y[i] + B[i], r.hasZ ? r.Z[i] : null], l = Q.at(-1); if (!l || Math.hypot(p[0] - l[0], p[1] - l[1]) > .8) Q.push(p); } r.lay(Q);
+    const soft = (A) => { let a = A; for (let t = 0; t < 2; t++) { const b = new Float64Array(n); for (let i = 0; i < n; i++) { let s = 0, c = 0; for (let k = -2; k <= 2; k++) if (i + k >= 0 && i + k < n) { s += a[i + k]; c++; } b[i] = s / c; } a = b; } return a; }, A = soft(U), B = soft(V), Q = []; for (let i = 0; i < n; i++) { const p = [r.X[i] + A[i], r.Y[i] + B[i], r.hasZ ? r.Z[i] : null], l = Q.at(-1); if (!l || Math.hypot(p[0] - l[0], p[1] - l[1]) > .8) Q.push(p); }
+    const M = this.mend(Q); if (any || M) r.lay(M || Q);
+  }
+  // Where the line P of a ride leaves the roads for less than 150 m, across a creek or along a path, it goes round by road if that is short enough. Null if nothing changes. A way out and back stays.
+  mend(P) {
+    const n = P.length, on = P.map(([x, y]) => !!this.near(x, y, 5)), S = [0]; for (let i = 1; i < n; i++) S.push(S[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+    const Q = []; let any = false, i = 0; while (i < n) {
+      if (on[i]) { Q.push(P[i++]); continue; } let j = i; while (j < n) { if (!on[j]) { j++; continue; } let k = j; while (k < n && on[k] && S[k] - S[j] < 45) k++; if (k < n && !on[k]) j = k; else break; }     // a road touched for less than 45 m does not end the gap
+      const a = i - 1, b = j, gap = b < n ? S[b] - S[Math.max(a, 0)] : 0, w = i && gap > 12 && gap < 150 && Math.hypot(P[b][0] - P[a][0], P[b][1] - P[a][1]) > gap * .4 ? this.link(P[a], P[b], 2 * gap + 60) : null;
+      if (w) { any = true; const h = P[a][2], f = (P[b][2] - h) / (w.length - 1); w.forEach(([x, y], k) => Q.push([x, y, h === null ? null : h + f * k])); } else for (; i < j; i++) Q.push(P[i]); i = j;
+    }
+    return any ? Q : null;
+  }
+  // The nearest place on a road, whatever its direction: { l, i, d, x, y }, between the points i - 1 and i of the line l.
+  near(x, y, reach) { let best = null; for (const l of this.around(x, y, reach)) if (l.road) for (let i = 1; i < l.X.length; i++) { const ax = l.X[i - 1], ay = l.Y[i - 1], u = l.X[i] - ax, v = l.Y[i] - ay, t = clamp(((x - ax) * u + (y - ay) * v) / (u * u + v * v), 0, 1), px = ax + u * t, py = ay + v * t, d = Math.hypot(px - x, py - y); if (d < (best ? best.d : reach)) best = { l, i, d, x: px, y: py }; } return best; }
+  // The shortest way by road from a to b, as points, or null if it is longer than `most`.
+  link(a, b, most) {
+    const A = this.near(a[0], a[1], 9), B = this.near(b[0], b[1], 9); if (!A || !B) return null; const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, N = [], E = [], of = new Map(), node = (x, y) => (N.push([x, y]), E.push([]), N.length - 1), tie = (p, q) => { const d = Math.hypot(N[p][0] - N[q][0], N[p][1] - N[q][1]); E[p].push([q, d]); E[q].push([p, d]); };
+    const L = [...this.around(cx, cy, most)].filter((l) => l.road); for (const l of L) { const v = []; for (let i = 0; i < l.X.length; i++) { v.push(node(l.X[i], l.Y[i])); if (i) tie(v[i - 1], v[i]); } of.set(l, v); }
+    const hook = (p, q) => { const v = of.get(q.l); if (!v) return; const m = node(q.x, q.y); tie(m, v[q.i - 1]); tie(m, v[q.i]); tie(m, p); }, end = (p) => { const q = node(p.x, p.y); hook(q, p); return q; };
+    // a road that ends on another one joins it there; one that crosses it without an end, such as a bridge over it, does not
+    for (const l of L) for (const i of [0, l.X.length - 1]) for (const o of L) { if (o === l || Math.hypot(l.X[i] - cx, l.Y[i] - cy) > most) continue; let best = null; for (let j = 1; j < o.X.length; j++) { const ax = o.X[j - 1], ay = o.Y[j - 1], u = o.X[j] - ax, v = o.Y[j] - ay, t = clamp(((l.X[i] - ax) * u + (l.Y[i] - ay) * v) / (u * u + v * v), 0, 1), x = ax + u * t, y = ay + v * t, d = Math.hypot(x - l.X[i], y - l.Y[i]); if (d < (best ? best.d : 2.5)) best = { l: o, i: j, d, x, y }; } if (best) hook(of.get(l)[i], best); }
+    const s = end(A), t = end(B); if (A.l === B.l && A.i === B.i) tie(s, t); const D = new Float64Array(N.length).fill(1e9), P = new Int32Array(N.length).fill(-1), done = new Uint8Array(N.length); D[s] = 0;
+    for (;;) { let q = -1; for (let i = 0; i < D.length; i++) if (!done[i] && D[i] <= most && (q < 0 || D[i] < D[q])) q = i; if (q < 0) return null; if (q === t) break; done[q] = 1; for (const [o, d] of E[q]) if (D[q] + d < D[o]) { D[o] = D[q] + d; P[o] = q; } }
+    const W = []; for (let q = t; q >= 0; q = P[q]) W.push(N[q]); return W.reverse();
   }
   // Every place where a rider has to choose: { s, a: the angle (left is positive), name, way: "left" and so on, text }.
   turns(r) {
