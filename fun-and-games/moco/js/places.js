@@ -9,7 +9,7 @@ export const PLACES = [
   {"id": "potomac", "name": "Potomac Village", "mode": "fly", "p": [4090, -4180, 260], "look": [3793, -3883, 110]},
   {"id": "seneca", "name": "Riley's Lock and Seneca Creek", "mode": "fly", "p": [-7652, 1647, 187], "look": [-7509, 2042, 57]},
   {"head": "Upcounty", "id": "poolesville", "name": "Poolesville", "mode": "fly", "p": [-13346, 10449, 295], "look": [-13866, 10749, 125]},
-  {"id": "whitesferry", "name": "White's Ferry", "mode": "fly", "p": [-22171, 11855, 172], "look": [-22577, 11964, 62]},
+  {"id": "whitesferry", "name": "White's Ferry", "mode": "fly", "p": [-22710, 11864, 119], "look": [-22810, 11976, 56]},
   {"id": "sugarloaf", "name": "Sugarloaf Mountain", "mode": "fly", "p": [-10867, 22312, 646], "look": [-11501, 23671, 386]},
   {"head": "Washington", "id": "cathedral", "name": "Washington National Cathedral", "mode": "fly", "p": [15192, -13999, 246], "look": [15502, -13886, 151]},
   {"id": "georgetown", "name": "Georgetown", "mode": "fly", "p": [15543, -17021, 190], "look": [16028, -16741, 20]},

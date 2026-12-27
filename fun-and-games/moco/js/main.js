@@ -9,6 +9,7 @@ import { Kerbs } from "../../shared/kerbs.js";
 import { Ways } from "../../shared/ways.js";
 import { sight } from "../../shared/fleet.js";
 import { landmarks } from "./landmarks.js";
+import { Ferry } from "./ferry.js";
 import { weatherNow } from "./weather.js";
 import { setSky, sunDir, flagTime, noiseTexture, skyDome } from "./sky.js";
 import { Nav, EYE } from "./nav.js";
@@ -30,7 +31,7 @@ async function start() {
   const small = touch || Q.get("detail") === "low", crew = new Crew(small ? 1 : Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 4) - 2))), index = await fetch(DATA + "index.json", { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error("index.json: HTTP " + r.status); return r.json(); }), part = (k) => () => { state.progress.value += k; };
   const wide = crew.ask("wide", { url: `${DATA}wide.bin.gz?${index.tag}` }).then((w) => { part(.25)(); return w; }); wide.catch(() => {}); let got = 0; const sat = texture(await bitmap(`${DATA}sat.webp?${index.tag}`, (n) => { got += n; state.progress.value = Math.max(state.progress.value, Math.min(.3, got / 2.6e6 * .3)); }, small ? 1600 : 0));
   U.uNoise.value = noiseTexture(); const dot = (v) => Object.assign(new T.DataTexture(new Uint8Array(v), 1, 1, T.RGBAFormat), { needsUpdate: true }); U.uGB.value = dot([0, 0, 255, 255]); U.uLamp.value = dot([0, 0, 0, 0]);
-  const region = new Region({ index, crew, sat, small, log, base: index.base || DATA }), ground = region, kerbs = region.kerbs = new Kerbs(T, small ? { half: 128, size: 1024 } : { half: 256, size: 2048 }); for (const k in kerbU) kerbU[k].value = kerbs.uniforms[k].value; const ways = region.ways = new Ways({ base: DATA + "ways/", load: unpack, kerbs, reach: small ? 700 : 1200, log }); region.covers = ([x, y]) => `${Math.floor(x / C)}_${Math.floor(y / C)}` in index.cells; state.region3d = region; state.stage.value = "Laying out the hills"; region.setWide(await wide); landmarks(); scene.add(skyDome()); const rain = rainfall(), snow = snowfall();
+  const region = new Region({ index, crew, sat, small, log, base: index.base || DATA }), ground = region, kerbs = region.kerbs = new Kerbs(T, small ? { half: 128, size: 1024 } : { half: 256, size: 2048 }); for (const k in kerbU) kerbU[k].value = kerbs.uniforms[k].value; const ways = region.ways = new Ways({ base: DATA + "ways/", load: unpack, kerbs, reach: small ? 700 : 1200, log }); region.covers = ([x, y]) => `${Math.floor(x / C)}_${Math.floor(y / C)}` in index.cells; state.region3d = region; state.stage.value = "Laying out the hills"; region.setWide(await wide); landmarks(); const ferry = new Ferry(); scene.add(skyDome()); const rain = rainfall(), snow = snowfall();
 
   // ---- light and time ----
   let night = 0; const DAYS = { spring: [3, 12, -240], summer: [5, 21, -240], autumn: [9, 26, -240], winter: [0, 20, -300] };   // month, day and minutes ahead of UTC
@@ -76,7 +77,7 @@ async function start() {
   let last = 0, frames = 0, acc = 0, slowN = 0, fastN = 0, uiT = 0, live = 0; const pf = { n: 0 };
   function frame(now, dtFix) {
     const dt = dtFix ?? Math.min(.1, (now - last) / 1000 || .016); last = now; if (!state.paused.value) simT += dt; U.uTime.value = simT; resize(); region.riders = nav.ride ? bike.riders : nav.mode === "walk" ? [nav.p] : null; nav.update(dt);
-    if (region.update(cam.position, simT, tiers[tier].tree, now)) sm2 = null; nearby(cam.position, tiers[tier].tree); const p = cam.position, clr = Math.max(.5, p.z - ground.at(p.x, p.y)); cam.near = nav.mode === "walk" || nav.ride ? .2 : Math.max(.3, Math.min(6, clr * .08)); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true); sight.look(cam); ways.update(p.x, p.y); kerbs.update(R, p.x, p.y, clr < 220 && !Q.has("plain"));
+    if (region.update(cam.position, simT, tiers[tier].tree, now)) sm2 = null; ferry.update(cam.position, simT); nearby(cam.position, tiers[tier].tree); const p = cam.position, clr = Math.max(.5, p.z - ground.at(p.x, p.y)); cam.near = nav.mode === "walk" || nav.ride ? .2 : Math.max(.3, Math.min(6, clr * .08)); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true); sight.look(cam); ways.update(p.x, p.y); kerbs.update(R, p.x, p.y, clr < 220 && !Q.has("plain"));
     R.info.reset(); const day = sun.z > .004 && state.weather.value < 2; U.uShadowOn.value = day ? 1 : 0;
     if (day) {
       const e = cam.matrixWorld.elements, fx = -e[8], fy = -e[9], gz = ground.at(p.x, p.y); if (clr < 160) shade(SM[0], p.x + fx * 55, p.y + fy * 55, gz + 6); else if (frames < 2 || SM[0].u.value.elements[15] !== 0) SM[0].u.value.set(0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0);
