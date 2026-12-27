@@ -21,6 +21,28 @@ module.exports = {
         await expect.poll(heading, { timeout: 10000 }).toBe('Hei fra gisten æøå');
       },
     })),
+    ...[true, false].map((phone) => ({
+      name: `the buttons sit above the preview and still set its theme and lead back (${phone ? 'phone' : 'desktop'})`,
+      url: '/pv.html?' + ID,
+      phone,
+      before,
+      async run({ page, expect }) {
+        const frame = page.frameLocator('iframe');
+        await expect(frame.locator('#hello')).toBeVisible({ timeout: 10000 });
+        const bar = await page.locator('#theme-controls').boundingBox(), view = await page.locator('iframe').boundingBox(), size = page.viewportSize();
+        expect(bar.y).toBe(0);
+        expect(view.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+        expect(Math.round(view.y + view.height)).toBe(size.height);
+        await expect(frame.locator('#theme-controls')).toHaveCount(0);
+        const colour = () => frame.locator('body').evaluate((b) => getComputedStyle(b).backgroundColor);
+        await page.click('button[data-theme=dark]');
+        await expect.poll(colour).toBe('rgb(26, 26, 26)');
+        await page.click('button[data-theme=light]');
+        await expect.poll(colour).not.toBe('rgb(26, 26, 26)');
+        await page.click('#back-button');
+        await expect(page.locator('#file')).toBeVisible();
+      },
+    })),
     {
       name: 'a gist that does not exist is reported, with the form still there',
       url: '/pv.html?ffffffffffffffffffffffffffffffff',

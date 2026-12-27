@@ -110,12 +110,8 @@
 		set: function(theme) {
 			this.current = theme;
 			localStorage.setItem('pv-theme', theme);
-			if (sandboxed) window.parent.postMessage({ pvTheme: theme }, '*');
 			this.apply();
-			// Re-inject theme styles if content is loaded
-			if (sandboxed) {
-				this.injectThemeStyles();
-			}
+			if (this.frame) this.frame.postMessage({ pvTheme: theme }, '*');
 		},
 
 		setupControls: function() {
@@ -180,16 +176,6 @@
 					}
 					a:visited {
 						color: #b19cd9 !important;
-					}
-					/* Ensure theme controls stay visible */
-					#theme-controls, #theme-controls * {
-						background-color: #2a2a2a !important;
-						color: #e0e0e0 !important;
-						border-color: #444 !important;
-					}
-					#theme-controls button.active {
-						background-color: #9a9a9a !important;
-						color: #1a1a1a !important;
 					}
 				`;
 				document.head.appendChild(style);
@@ -418,22 +404,23 @@
 		}
 	};
 
-	// Hand the page to a sandboxed frame that fills the window (see `sandboxed` above)
+	// Hand the page to a sandboxed frame (see `sandboxed` above). The theme buttons stay out here, in a strip above
+	// the frame, so they never cover the page being previewed; body.previewing in pv.html lays the two out.
 	var showInFrame = function (data) {
 		var frame = document.createElement('iframe');
 		frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock allow-top-navigation-by-user-activation');
 		frame.allow = 'clipboard-write *; fullscreen *; autoplay *';
 		frame.title = 'Preview';
-		frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff';
 		window.addEventListener('message', function (e) {
 			if (e.source !== frame.contentWindow || !e.data) return;
 			if (e.data.pvReady) frame.contentWindow.postMessage({ pvHtml: data, url: url, theme: themeManager.current }, '*');
 			if (typeof e.data.pvTitle === 'string') document.title = e.data.pvTitle;
-			if (/^(light|auto|dark)$/.test(e.data.pvTheme)) themeManager.set(e.data.pvTheme);
 		});
 		frame.src = '/pv.html';
-		document.getElementById('theme-controls').style.display = 'none'; // the frame has its own
+		document.getElementById('back-button').style.display = '';
+		document.body.classList.add('previewing');
 		document.body.appendChild(frame);
+		themeManager.frame = frame.contentWindow;
 	};
 
 	var loadHTML = function (data) {
@@ -446,53 +433,13 @@
 				document.close();
 				replaceAssets();
 
-				// Re-inject theme controls CSS and HTML after document.write()
-				var themeCSS = document.createElement('style');
-				themeCSS.innerHTML = `
-					#theme-controls {
-						position: fixed;
-						top: 10px;
-						right: 10px;
-						z-index: 10000;
-						display: flex;
-						gap: 5px;
-						background: #f0f0f0;
-						border: 1px solid #ccc;
-						border-radius: 5px;
-						padding: 5px;
-						box-shadow: 0 2px 5px rgba(0,0,0,0.2);
-					}
-					#theme-controls button {
-						background: #f0f0f0;
-						color: #333;
-						border: 1px solid #ccc;
-						border-radius: 3px;
-						padding: 5px 10px;
-						cursor: pointer;
-						font-size: 11px;
-					}
-					#theme-controls button:hover {
-						opacity: 0.8;
-					}
-					#theme-controls button.active {
-						background: #666;
-						color: #fff;
-						font-weight: bold;
-					}
-					#back-button {
-						margin-right: 10px;
-					}
-				`;
-				document.head.appendChild(themeCSS);
-
-				var themeControls = '<div id="theme-controls">' +
-					'<button id="back-button" onclick="window.open(location.origin + \'/pv.html\', \'_top\');return false;" title="Back to form">Back</button>' +
-					'<button data-theme="light" title="Light theme">Light</button>' +
-					'<button data-theme="auto" title="Auto (system preference)">Auto</button>' +
-					'<button data-theme="dark" title="Dark theme">Dark</button>' +
-					'</div>';
-
-				document.body.insertAdjacentHTML('afterbegin', themeControls);
+				// The theme buttons are in the page around this frame. Listen only now: document.open() drops listeners.
+				window.addEventListener('message', function (e) {
+					if (e.source !== window.parent || !e.data || !/^(light|auto|dark)$/.test(e.data.pvTheme)) return;
+					themeManager.current = e.data.pvTheme;
+					themeManager.apply();
+					themeManager.injectThemeStyles();
+				});
 				window.parent.postMessage({ pvTitle: document.title }, '*');
 
 				// Re-initialize theme after content loads
@@ -536,6 +483,7 @@
 	};
 
 	if (sandboxed && !url) {
+		document.getElementById('theme-controls').style.display = 'none'; // the page around the frame shows them
 		window.addEventListener('message', function (e) {
 			if (e.source !== window.parent || !e.data || typeof e.data.pvHtml !== 'string') return;
 			url = e.data.url;
