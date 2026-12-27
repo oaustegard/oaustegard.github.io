@@ -1,7 +1,7 @@
 // The land around the camera: 1 km blocks loaded as they come near, coarse hills and plain houses beyond them, and traffic on the main roads.
 import * as T from "../vendor/three-lite.js";
 import { U, mat, depthMat } from "./glsl.js";
-import { scene, shadowScene, cast, plainDepth, texture, groundMat, stripMat, riseU, WVS, WFS, RVS, RFS } from "./world.js";
+import { scene, shadowScene, cast, plainDepth, texture, groundMat, stripMat, riseU, TOPS, WVS, WFS, RVS, RFS } from "./world.js";
 import { kit, TFS, structures, instanced, place, bound, fine, prop, carGeo, busGeo, CARS, rng } from "./props.js";
 import { Builder, M } from "./build.js";
 import { bitmap, inside, join16, join32, planks } from "./data.js";
@@ -108,7 +108,7 @@ class Block {
     const T1 = (t) => { this.tex.push(t); return t; }, data = (a, n, f) => { const t = T1(new T.DataTexture(a, n, n, f, T.UnsignedByteType)); t.minFilter = t.magFilter = T.LinearFilter; t.flipY = false; t.needsUpdate = true; t.onUpdate = () => { t.image = { width: n, height: n }; }; return t; };
     const own = this.own = { uUp: { value: 0 }, uCore: { value: new T.Vector3(this.x0, this.y0 + C, C) }, uGB: { value: data(D.t.cover, 160, T.RGBAFormat) }, uLamp: { value: D.lampMap ? data(D.lampMap, 400, T.RedFormat) : none ||= Object.assign(new T.DataTexture(new Uint8Array(4), 1, 1, T.RGBAFormat), { needsUpdate: true }) } };
     this.take(() => {
-      const q = new T.BufferGeometry(); q.setAttribute("position", once(g.p, 4)); q.setAttribute("nrm", once(g.nr, 4, true)); q.setIndex(once(g.ix, 1)); q.boundingSphere = this.ball(g.p); const look = [{ ga: this.ga = T1(texture(D.ga)), mid: T1(texture(D.mid)), far: sat }, [this.x0 - 20, this.y0 - 20, this.x0 + C + 20, this.y0 + C + 20], { ...own, uPlain: { value: D.kit ? 1 : 0 } }]; this.look = look; scene.add(cast(mesh(q, groundMat(look[0], 1, look[1], look[2]), x, y), plainDepth));
+      const q = new T.BufferGeometry(); q.setAttribute("position", once(g.p, 4)); q.setAttribute("nrm", once(g.nr, 4, true)); q.setIndex(once(g.ix, 1)); q.boundingSphere = this.ball(g.p); const look = [{ ga: this.ga = T1(texture(D.ga)), mid: T1(texture(D.mid)), far: sat }, [this.x0 - 20, this.y0 - 20, this.x0 + C + 20, this.y0 + C + 20], { ...own, uPlain: { value: D.kit ? 1 : 0 } }]; this.look = look; const land = mesh(q, groundMat(look[0], 1, look[1], look[2]), x, y); land.layers.enable(TOPS); scene.add(cast(land, plainDepth));
       if (D.w) { const w = new T.BufferGeometry(); w.setAttribute("position", once(D.w.wp, 4)); w.setIndex(once(D.w.wi, 1)); w.computeBoundingSphere(); scene.add(mesh(w, wm ||= waterMat(), x, y)); }
       if (D.m) { const w = new T.BufferGeometry(); w.setAttribute("position", once(D.m.mp, 4)); w.setIndex(once(D.m.mi, 1)); w.computeBoundingSphere(); const m = mesh(w, sm ||= paintMat(), x, y); m.renderOrder = 2; scene.add(m); this.paint = m; }
       if (D.h) { const h = D.h, t = T1(new T.DataTexture(h.bt, 2048, h.rows, T.RGBAFormat, T.FloatType)); t.needsUpdate = true; const u = { ...own, uB: { value: t } }, r = new T.BufferGeometry(), w = new T.BufferGeometry(); r.setAttribute("position", once(h.rp, 4)); r.setAttribute("nrm", once(h.rn, 4, true)); r.setIndex(once(h.ri, 1)); w.setAttribute("position", once(h.wp, 4)); w.setAttribute("fac", once(h.wf, 4)); w.setAttribute("nrm", once(h.wn, 4, true)); w.setIndex(once(h.wi, 1)); for (const [k, m] of [[r, mat(RVS, RFS, u, { side: T.DoubleSide })], [w, mat(WVS.replaceAll("/ 80.", "/ 32."), WFS, u, { side: T.DoubleSide })]]) { k.computeBoundingSphere(); scene.add(cast(mesh(k, m, x, y), plainDepth)); } }
@@ -120,12 +120,12 @@ class Block {
   }
   // The raised kerbs of the block, from the worker's arrays, and their removal once the camera is far away.
   raise(K) {
-    const g = new T.BufferGeometry(); for (const [n, a, norm] of [["position", K.p], ["nrm", K.nr, true], ["up", K.up, true]]) g.setAttribute(n, attr(a, 4, norm)); g.setIndex(attr(K.ix, 1)); g.boundingSphere = new T.Sphere(new T.Vector3(), 1e6); const m = mesh(g, [stripMat(...this.look)], this.x0 + HALF, this.y0 + HALF, K.mid); m.scale.set(1 / 64, 1 / 64, 1 / 128); m.updateMatrix(); m.updateMatrixWorld(true); m.renderOrder = -1; m.visible = false; this.g.add(m); this.strips = { K, m, at: null }; this.ground.strips = K;
+    const g = new T.BufferGeometry(); for (const [n, a, norm] of [["position", K.p], ["nrm", K.nr, true], ["up", K.up, true]]) g.setAttribute(n, attr(a, 4, norm)); g.setIndex(attr(K.ix, 1)); g.boundingSphere = new T.Sphere(new T.Vector3(), 1e6); const m = mesh(g, [stripMat(...this.look)], this.x0 + HALF, this.y0 + HALF, K.mid); m.scale.set(1 / 64, 1 / 64, 1 / 128); m.updateMatrix(); m.updateMatrixWorld(true); m.renderOrder = -1; m.visible = false; m.layers.enable(TOPS); this.g.add(m); this.strips = { K, m, at: null }; this.ground.strips = K;
   }
   lower() { const s = this.strips; if (!s) return; this.g.remove(s.m); s.m.geometry.dispose(); s.m.material[0].dispose(); this.strips = undefined; this.ground.strips = null; this.own.uUp.value = 0; }
   // Draw only the squares in sight of the camera. The strips rise once when they arrive.
   sight(p, on, dt) {
-    const s = this.strips, u = this.own.uUp, x = p.x - this.x0 - HALF, y = p.y - this.y0 - HALF; s.m.visible = on; if (!on) return; u.value = Math.min(1, u.value + dt * 3); if (s.at && Math.hypot(x - s.at[0], y - s.at[1]) < 10) { s.m.visible = s.m.geometry.groups.length > 0; return; }
+    const s = this.strips, u = this.own.uUp, x = p.x - this.x0 - HALF, y = p.y - this.y0 - HALF; s.m.visible = on; if (!on) return; if (u.value < 1) { u.value = Math.min(1, u.value + dt * 3); if (u.value === 1) this.risen?.(); } if (s.at && Math.hypot(x - s.at[0], y - s.at[1]) < 10) { s.m.visible = s.m.geometry.groups.length > 0; return; }
     const { sq, each } = s.K, G = s.m.geometry; s.at = [x, y]; G.clearGroups(); squares(x, y, riseU.uRise.value.y + 12, (a, b) => { if (sq[b + 1] > sq[a]) G.addGroup(sq[a] * each, (sq[b + 1] - sq[a]) * each, 0); }); s.m.visible = G.groups.length > 0;
   }
   ball(p) { let lo = 1e9, hi = -1e9; for (let i = 2; i < p.length; i += 4) { lo = Math.min(lo, p[i]); hi = Math.max(hi, p[i]); } return new T.Sphere(new T.Vector3(0, 0, (lo + hi) / 2), Math.hypot(HALF * 32, HALF * 32, (hi - lo) / 2)); }
@@ -212,7 +212,7 @@ export class Region {
   attach() { const q = this.ready.shift(); if (!q) { for (const c of this.all.values()) if (c.late) { c.late(); return true; } return false; } const [c, D] = q; scene.add(c.g); shadowScene.add(c.s); c.build(D, this.sat); this.fresh = true; return true; }
   // Load everything a first view needs. Resolves when it is in the scene.
   async settle(p, R, onStep) { this.eye.set(p.x, p.y, p.z); this.goal = { ...p, until: performance.now() + 15000 }; const L = this.want(p, R).map((o) => o[1]), jobs = L.filter((k) => !this.all.get(k)?.D).map((k) => (this.coming.get(k) || this.load(k)).then(() => onStep?.(L.filter((q) => this.all.get(q)?.D || this.ready.some((r) => r[0].id === q)).length / L.length))); await Promise.all(jobs); while (this.attach()); this.reveal(); }
-  reveal() { let any = false; for (const [k, c] of this.all) if (c.D && !c.shown) { c.show(true); this.cover(k, true); any = true; } if (any) this.fresh = true; if (this.patch.size) this.mend(); }
+  reveal() { let any = false; for (const [k, c] of this.all) if (c.D && !c.shown) { c.show(true); this.cover(k, true); any = true; } if (any) { this.fresh = true; this.looks = (this.looks || 0) + 1; } if (this.patch.size) this.mend(); }
   update(cam, t, k, now) {
     this.eye.copy(cam); const p = cam;
     if (now - (this.tick || 0) > 200) { this.tick = now; const L = this.want(p); if (this.goal) { if (now > this.goal.until) this.goal = null; else L.push(...this.want(this.goal, Math.min(this.R, 1100))); } const keep = new Set(L.map((o) => o[1])); for (const [, q] of L) { if (this.busy >= (this.small ? 2 : 4)) break; const f = this.failed.get(q); if (!this.all.has(q) && !(f && now - f.t < 4000 * 2 ** f.n)) this.load(q); }
@@ -225,7 +225,7 @@ export class Region {
   raise(p, on, dt) {
     const far = riseU.uRise.value.y; for (const [k, c] of this.all) {
       if (!c.shown) continue; const d = gap(c.x0, c.y0, p.x, p.y); if (c.strips) { if (d > far + 700) c.lower(); else c.sight(p, on && d < far + 12, dt); } else if (on && d < far + 150 && c.strips === undefined && this.lines[k]) {
-        c.strips = null; this.rising = (this.rising || 0) + 1; const t = performance.now(); this.crew.ask("kerb", { url: `${this.base}${k}-${this.index[k]}.bin.gz`, edges: new URL(`${this.base}edges/${k}-${this.lines[k]}.bin.gz`, document.baseURI).href }).then((K) => { if (K && !c.gone) { c.raise(K); this.kerbStat = { k, ms: Math.round(performance.now() - t), km: +K.km.toFixed(1) }; } })
+        c.strips = null; this.rising = (this.rising || 0) + 1; const t = performance.now(); this.crew.ask("kerb", { url: `${this.base}${k}-${this.index[k]}.bin.gz`, edges: new URL(`${this.base}edges/${k}-${this.lines[k]}.bin.gz`, document.baseURI).href }).then((K) => { if (K && !c.gone) { c.raise(K); c.risen = () => { this.looks = (this.looks || 0) + 1; }; this.kerbStat = { k, ms: Math.round(performance.now() - t), km: +K.km.toFixed(1) }; } })
           .catch((e) => { this.log?.("kerbs failed", { k, e: String(e?.message || e).slice(0, 200) }); setTimeout(() => { if (!c.gone) c.strips = undefined; }, 15000); }).finally(() => { this.rising--; });
       } }
   }

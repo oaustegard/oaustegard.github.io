@@ -16,23 +16,31 @@ export function shed(t) { t.onUpdate = () => { const i = t.image; if (i?.close) 
 const GVS = /* glsl */`in vec3 position; in vec2 nrm; out vec3 vR; out vec3 vN; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vR = w.xyz - cameraPosition; vN = vec3(nrm, sqrt(max(1. - dot(nrm, nrm), .02))); gl_Position = project(vR); }`;
 // The strips of raised kerbs (raised.js) are drawn with the ground's own shader, so that they look the same as the land they stand on. vK: the direction away from the road, metres from
 // its edge, and how far up the face. Kerbs sink into the ground between the two distances in uRise, where they are a pixel high; uUp is 1 for a block that has its strips.
-const KVS = /* glsl */`in vec4 position, nrm; in vec2 up; uniform vec2 uRise; uniform float uUp; out vec3 vR; out vec3 vN; out vec4 vK; void main(){ vec4 w = modelMatrix * vec4(position.xyz, 1.); float k = uUp * (1. - smoothstep(uRise.x, uRise.y, distance(w.xyz, cameraPosition)));
+const KVS = /* glsl */`in vec4 position, nrm; in vec2 up; uniform vec2 uRise; uniform float uUp, uBake; out vec3 vR; out vec3 vN; out vec4 vK; void main(){ vec4 w = modelMatrix * vec4(position.xyz, 1.); float k = uUp * (1. - smoothstep(uRise.x, uRise.y, distance(w.xyz, cameraPosition))); if (uBake > .5) k = uUp;
   w.z += (up.x * .255 - .05) * k - .05 * (1. - k); vR = w.xyz - cameraPosition; vN = vec3(nrm.xy, sqrt(max(1. - dot(nrm.xy, nrm.xy), .02))); vK = vec4(nrm.zw, position.w * .001, up.y); gl_Position = project(vR); }`;
 const GFS = KERBS + EDGES + /* glsl */`
 #ifdef STRIP
 in vec4 vK;
 #endif
-uniform vec2 uRise; uniform float uUp;
+uniform vec2 uRise, uTurf; uniform float uUp, uBake, uLawn;
 in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uPlain; uniform vec4 uMidB, uFarB;
 vec3 img(sampler2D t, vec2 u){ vec3 c = texture(t, u).rgb; return c * c * .25; }
+// A lawn: lush and dry parts some twenty metres wide, patches of a few metres, and tufts, round a colour from the satellite picture. "look" is 0 for the plain colour that the blades of turf.js take.
+float soil(vec3 alb){ return smoothstep(.86, .98, alb.g / max(alb.r, .002)); }     // 0 where the picture shows bare earth
+vec3 lawn(vec2 p, vec3 alb, float lush, float look, float up){
+  float big = texture(uNoise, p * .0113 + .37).r, mid = texture(uNoise, mat2(.8, .6, -.6, .8) * p * .0473 + .11).r * .5 + texture(uNoise, mat2(.28, -.96, .96, .28) * p * .0291 + .53).r * .5, tuft = mix(texture(uNoise, mat2(.6, .8, -.8, .6) * p * .37 + .2).r, texture(uNoise, mat2(.96, .28, -.28, .96) * p * .213 + .6).r, .5), weed = texture(uNoise, p * .043 + .7).r, l = dot(alb, vec3(.3, .6, .1));
+  vec3 g = mix(vec3(.052, .098, .024), vec3(.112, .142, .040), smoothstep(.3, .7, big * .6 + mid * .4)); g = mix(g, vec3(.185, .165, .075), .55 * smoothstep(.54, .72, big * .45 + mid * .55)); g = mix(g, vec3(.040, .088, .030), .5 * smoothstep(.58, .66, weed));
+  g = mix(alb, mix(g * clamp(l / .095, .6, 1.5), alb, .42), lush); if (look < .5) return g; return g * (.3 + 1.4 * tuft) * mix(.98, 1.2, (1. - up) * (1. - up));
+}
 void main(){
   vec3 w = vR + cameraPosition; clipLow(w.z); vec3 N = normalize(vN), V = -normalize(vR); float d = length(vR), ao = 1., gl = 0.;
   vec2 fu = vec2(w.x - uFarB.x, uFarB.y - w.y) / uFarB.zw, mu = vec2(w.x - uMidB.x, uMidB.y - w.y) / uMidB.zw, cu = coreUV(w.xy);
   float g1 = texture(uNoise, w.xy * .43).g, g2 = texture(uNoise, w.xy * .037).r, g3 = texture(uNoise, w.xy * .0061).r;
   vec3 far = img(uFar, fu), alb = far; float em = 0.;
   if (uLevel < 1.5) { vec2 e = min(mu, 1. - mu); alb = mix(far, img(uMid, mu), smoothstep(0., .02, min(e.x, e.y))); }
-  float veg = smoothstep(.0, .035, alb.g - alb.r * .92), ploughed = 0.;
+  float veg = smoothstep(.0, .035, alb.g - alb.r * .92), ploughed = 0.; vec4 baked = vec4(0.);
   alb *= mix(1., .55 + .9 * g2, .5) * mix(1., .75 + .5 * g1, exp(-d / 400.));
+  vec3 land = alb;     // before autumn colours it
   if (uFall > .5) { float bright = smoothstep(.035, .085, alb.g); alb = mix(alb, alb.g * mix(vec3(1.75, 1.12, .30), vec3(1.75, .62, .24), smoothstep(.42, .6, g2)), veg * (.25 + .5 * bright) * smoothstep(.25, .6, g3 + .35 * g2)); }
   float rock = smoothstep(.80, .62, N.z) ; alb = mix(alb, vec3(.16, .155, .145) * (.5 + g2 + .4 * g1), rock * .8);
   vec2 ce = min(cu, 1. - cu); float core = step(-.0005, min(ce.x, ce.y));
@@ -54,8 +62,9 @@ void main(){
     if (uPlain > .5) { vec2 e = abs(fract(q / 1.5) - .5); pave = vec3(.29, .275, .25) * (.72 + .4 * g2 + .3 * (g1 - .5) * near) * (1. - .3 * smoothstep(.485, .498, max(e.x, e.y)) * (1. - smoothstep(.03, .15, fs))); }     // poured concrete, where the paving is known
     vec2 st = q / vec2(.2, .125); st.x += .5 * floor(mod(st.y, 2.)); vec2 tf = abs(fract(st) - .5); float sj = smoothstep(.34, .5, max(tf.x, tf.y)) * (1. - smoothstep(.03, .12, fs));
     vec3 cob = vec3(.215, .205, .195) * (.62 + .5 * mix(.5, hash(floor(st)), 1. - smoothstep(.03, .16, fs)) + .32 * g2) * (1. - .6 * sj);
-    vec3 grass = mix(vec3(.075, .115, .028), vec3(.12, .14, .045), g2) * (.65 + .7 * mix(.5, g1, near)); grass = mix(grass, alb, .68); if (uWinter > .5) grass *= vec3(1.02, .84, .8);
+    vec3 grass = mix(vec3(.075, .115, .028), vec3(.12, .14, .045), g2) * (.65 + .7 * mix(.5, g1, near)); grass = mix(grass, alb, .68); if (uLawn > .5) grass = lawn(w.xy, mix(land, alb, .4), soil(land), 1. - uBake, V.z) * (1. - .34 * uTurf.y * (1. - uBake) * (1. - smoothstep(uTurf.x * .45, uTurf.x, d))) * mix(1., .72 + .56 * g1, near); if (uWinter > .5) grass *= vec3(1.02, .84, .8);
     vec3 litter = mix(vec3(.05, .055, .025), vec3(.09, .075, .04), g1) * (.6 + g2); if (uFall > .5) { vec2 lp = w.xy * 6.; float lh = hash(floor(lp)), ls = step(length(fract(lp) - .5), .36); vec3 lc = lh > .965 ? vec3(.25, .13, .02) : lh > .93 ? vec3(.2, .055, .015) : vec3(.1, .05, .02); grass = mix(grass, lc, step(.9, lh) * ls * near * smoothstep(.4, .62, g2)); litter = mix(litter, mix(vec3(.15, .07, .02), vec3(.09, .045, .02), g1), .6); }
+    baked = vec4(sqrt(clamp(uWinter > .5 ? mix(grass, grass * vec3(1.12, .88, .68), .7) : grass, 0., 1.)), green * smoothstep(.2, .8, soil(land)) * (1. - road) * (1. - paved) * (1. - rock) * (1. - .85 * forest) * mix(1., smoothstep(.2, .36, -a.r), step(.3, curb)));
     vec3 asph = vec3(.062, .063, .067) * (.9 + .2 * g2 + .5 * (g1 - .5) * near); 
     c = mix(c, grass, green); c = mix(c, litter, forest * (1. - paved) * (1. - road)); c = mix(c, pave, paved); c = mix(c, asph, road);
     c = mix(c, cob, sett * max(road, paved));
@@ -87,6 +96,7 @@ void main(){
     if (face > .5) { ploughed = 1.; alb = vec3(.33, .325, .31) * (.8 + .3 * g2 + .3 * (texture(uNoise, (w.xy - vK.xy * vK.w * .5) * .43).g - .5) * near) * mix(.62, 1., smoothstep(0., .6, vK.w)); N = normalize(vec3(-normalize(vK.xy), .1 + 1.2 * smoothstep(.75, 1., vK.w))); ao = .85; gl = .2 * uWet; alb *= 1. - .4 * uWet; noSnow = 1.; em = 0.; }
     #endif
   } else ao = .92;
+  if (uBake > .5) { outC = baked; return; }
   if (uWinter > .5) alb = mix(alb, alb * vec3(1.12, .88, .68), .7 * (1. - ploughed));
   alb = max(alb, vec3(.022, .024, .018)); float wet = uLevel > 1.5 ? smoothstep(.2, .8, (1. - texture(uFar, fu).a) * 2.) : 0.; noSnow = max(noSnow, wet); vec3 c = lit(alb, N, w, V, ao, gl, 0.) + em * vec3(1., .7, .4);
   if (wet > 0.) { vec2 s = (texture(uNoise, w.xy / 61. + uTime * .004).ba - .5) * .06; vec3 W = normalize(vec3(-s, 1.)), R = reflect(-V, W); R.z = abs(R.z) + .01; float F = .02 + .6 * pow(1. - max(dot(W, V), 0.), 5.); c = mix(c, mix(vec3(.03, .036, .026) * (uAmbU * 1.5 + uSunC * max(uSun.z, 0.) * .7), sky(R), F), wet); }
@@ -96,10 +106,12 @@ export const plainDepth = depthMat(DVS);
 // The ground's material. Level 1 is the detailed ground of a block, 2 the coarse land around; `box` is what tex.mid covers, `more` replaces uniforms.
 export const kerbU = { uKerb: { value: null }, uKerbB: { value: new T.Vector4() } };     // filled in by main.js
 export const edgeU = { uEdge: { value: null }, uEdgeB: { value: new T.Vector4() } };     // also filled in by main.js, where surveyed outlines exist
+export const TOPS = 3;     // the layer of what turf.js draws into its map of the ground
+export const turfU = { uTurf: { value: new T.Vector2(1, 0) }, uBake: { value: 0 }, uLawn: { value: 0 } };     // turf.js: how far the blades of grass reach and whether there are any; whether the ground is being drawn for their map; whether lawns are varied
 export const riseU = { uRise: { value: new T.Vector2(90, 150) } };     // between these distances from the camera the raised kerbs come down
 export const stripMat = (tex, box, more) => mat(KVS, "#define STRIP\n" + GFS, { ...groundU(tex, 1, box), ...more });
 export const groundMat = (tex, level, box, more = {}) => mat(GVS, GFS, { ...groundU(tex, level, box), ...more });
-const groundU = (tex, level, box) => ({ ...kerbU, ...edgeU, ...riseU, uUp: { value: 0 }, uGA: { value: tex.ga }, uMid: { value: tex.mid }, uFar: { value: tex.far }, uLevel: { value: level }, uPlain: { value: 0 }, uMidB: { value: new T.Vector4(box[0], box[3], box[2] - box[0], box[3] - box[1]) } });
+const groundU = (tex, level, box) => ({ ...kerbU, ...edgeU, ...riseU, ...turfU, uUp: { value: 0 }, uGA: { value: tex.ga }, uMid: { value: tex.mid }, uFar: { value: tex.far }, uLevel: { value: level }, uPlain: { value: 0 }, uMidB: { value: new T.Vector4(box[0], box[3], box[2] - box[0], box[3] - box[1]) } });
 
 // ---- buildings ------------------------------------------------------------------------------------------------------
 const BHEAD = /* glsl */`uniform highp sampler2D uB; vec4 bt(int b, int k){ return texelFetch(uB, ivec2((b % 512) * 4 + k, b / 512), 0); }`;

@@ -2,7 +2,8 @@
 import * as T from "../vendor/three-lite.js";
 import { U } from "./glsl.js";
 import { unpack, bitmap } from "./data.js";
-import { scene, shadowScene, texture, kerbU, edgeU, riseU } from "./world.js";
+import { scene, shadowScene, texture, kerbU, edgeU, riseU, turfU } from "./world.js";
+import { Turf } from "./turf.js";
 import { rainfall, snowfall, nearby } from "./props.js";
 import { C, Crew, Region } from "./cells.js";
 import { Kerbs } from "../../shared/kerbs.js";
@@ -71,14 +72,14 @@ async function start() {
   state.free = async (to) => { fetchMaps(); const { x, y } = to || nav.p, a = Math.PI / 2 - (to?.yaw ?? nav.yaw); await mount("Free ride", [x, y], () => { const z = to ? ground.at(x, y) + 3 : nav.p.z, w = ground.way(x, y, 0, 0, 120, 4.7) || ground.way(x, y, 0, 0, 120), s = nav.spot(x, y, z) || [x, y, ground.at(x, y)]; let from = [s[0], s[1], a, s[2]]; if (w) { const h = Math.cos(w.a - a) < 0 && !w.one ? w.a + Math.PI : w.a, e = w.w > 4.6 ? w.w / 2 - 1.2 : w.w / 4; from = [w.x + Math.sin(h) * e, w.y - Math.cos(h) * e, h, ground.top(w.x, w.y, Math.min(z, ground.at(w.x, w.y) + 3))]; } bike.start({ from }); }); };
 
   // ---- detail follows the frame rate ----
-  const tiers = [{ dpr: .75, tree: .6 }, { dpr: 1, tree: .8 }, { dpr: 1.25, tree: 1 }, { dpr: 2, tree: 1.3 }], set = Q.get("detail"); let tier = set === "low" ? 0 : set === "high" ? 3 : touch ? 1 : 2, auto = !set, size = "";
+  const turf = new Turf(small); turfU.uLawn.value = 1; const tiers = [{ dpr: .75, tree: .6, turf: 0 }, { dpr: 1, tree: .8, turf: .6 }, { dpr: 1.25, tree: 1, turf: 1 }, { dpr: 2, tree: 1.3, turf: 1 }], set = Q.get("detail"); let tier = set === "low" ? 0 : set === "high" ? 3 : touch ? 1 : 2, auto = !set, size = "";
   const resize = () => { const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight, d = Math.min(devicePixelRatio || 1, tiers[tier].dpr), k = w + "x" + h + "@" + d; if (k === size) return; size = k; R.setPixelRatio(d); R.setSize(w, h, false); cam.aspect = w / h; cam.fov = nav.fov = w < h ? 74 : 62; cam.updateProjectionMatrix(); };
   // Where a spot on the ground is on the screen, a little above its roof; null when it is behind you or far away.
   const see = (x, y) => { q.set(x, y, ground.at(x, y) + 11); if (q.distanceTo(cam.position) > 6000) return null; q.project(cam); return q.z < 1 && Math.abs(q.x) < 1.1 && Math.abs(q.y) < 1.1 ? [(q.x + 1) / 2 * canvas.clientWidth, (1 - q.y) / 2 * canvas.clientHeight] : null; };
   let last = 0, frames = 0, acc = 0, slowN = 0, fastN = 0, uiT = 0, live = 0; const pf = { n: 0 };
   function frame(now, dtFix) {
     const dt = dtFix ?? Math.min(.1, (now - last) / 1000 || .016); last = now; if (!state.paused.value) simT += dt; U.uTime.value = simT; resize(); region.riders = nav.ride ? bike.riders : nav.mode === "walk" ? [nav.p] : null; nav.update(dt);
-    if (region.update(cam.position, simT, tiers[tier].tree, now)) sm2 = null; ferry.update(cam.position, simT); nearby(cam.position, tiers[tier].tree); const p = cam.position, clr = Math.max(.5, p.z - ground.at(p.x, p.y)); cam.near = nav.mode === "walk" || nav.ride ? .2 : Math.max(.3, Math.min(6, clr * .08)); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true); sight.look(cam); ways.update(p.x, p.y); { const low = clr < 220 && !Q.has("plain"), known = edges.update(R, p.x, p.y, low); region.raise(p, known, dt); kerbs.update(R, p.x, p.y, low && !known); }
+    if (region.update(cam.position, simT, tiers[tier].tree, now)) sm2 = null; ferry.update(cam.position, simT); nearby(cam.position, tiers[tier].tree); const p = cam.position, clr = Math.max(.5, p.z - ground.at(p.x, p.y)); cam.near = nav.mode === "walk" || nav.ride ? .2 : Math.max(.3, Math.min(6, clr * .08)); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true); sight.look(cam); ways.update(p.x, p.y); { const low = clr < 220 && !Q.has("plain"), known = edges.update(R, p.x, p.y, low); region.raise(p, known, dt); kerbs.update(R, p.x, p.y, low && !known); turf.update(R, p, cam, clr, p.z - clr, tiers[tier].turf, `${edges.n} ${region.looks} ${leaves}`); }
     R.info.reset(); const day = sun.z > .004 && state.weather.value < 2; U.uShadowOn.value = day ? 1 : 0;
     if (day) {
       const e = cam.matrixWorld.elements, fx = -e[8], fy = -e[9], gz = ground.at(p.x, p.y); if (clr < 160) shade(SM[0], p.x + fx * 55, p.y + fy * 55, gz + 6); else if (frames < 2 || SM[0].u.value.elements[15] !== 0) SM[0].u.value.set(0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -94,7 +95,7 @@ async function start() {
   const late = (n, f) => unpack(`${DATA}${n}.bin.gz?${index.tag}`).then((d) => region[f](d)).catch((e) => log(n + " failed", { e: String(e).slice(0, 200) }));     // the cars' roads come with the first view, so that no car appears in it later
   const v = readView(), at = ride ? [...ride.route.pose(0).slice(0, 2), 100] : v.cam ? v.cam.p : PLACES.find((x) => x.id === v.at).p; state.stage.value = "Fetching streets and houses"; const p0 = state.progress.value; const lines = Promise.all([late("roads", "setRoads"), ways.ready.then(() => Promise.all(ways.update(at[0], at[1]))), ...edges.fetch(at[0], at[1])]); await region.settle({ x: at[0], y: at[1], z: at[2] ?? 100 }, small ? 500 : ride ? 900 : 1300, (k) => { state.progress.value = Math.max(state.progress.value, p0 + (1 - p0) * k); }); await lines;
   if (ride) nav.fly({ p: [at[0], at[1], ground.at(at[0], at[1]) + 40], yaw: 0, pitch: -.3 }, 0); else if (v.cam) { nav.mode = v.cam.walk ? "walk" : "fly"; nav.fly(v.cam, 0); if (v.cam.walk) { const s = nav.spot(...v.cam.p); if (s) { nav.foot = s[2]; nav.p.set(s[0], s[1], s[2] + EYE); } else nav.mode = "fly"; } } else nav.place(v.at, true);
-  globalThis.moco = { region, R, scene, shadowScene, cam, nav, bike, state, frame, U, pf, ground, relight, T, SM, setT: (t) => { simT = t; }, get t() { return simT; }, tier: (n) => { tier = n; auto = false; size = ""; } };
+  globalThis.moco = { turf, region, R, scene, shadowScene, cam, nav, bike, state, frame, U, pf, ground, relight, T, SM, setT: (t) => { simT = t; }, get t() { return simT; }, tier: (n) => { tier = n; auto = false; size = ""; } };
   frame(performance.now(), .016); if (ride) { await maps; state.follow(ride); frame(performance.now(), .016); } state.progress.value = 1; state.ready.value = true; ui(); log("ready", { ms: Math.round(performance.now() - t0), calls: pf.calls, mtris: +(pf.tris / 1e6).toFixed(2) });
   late("homes", "setHomes");     // houses in the distance come last
   if (!Q.has("still")) R.setAnimationLoop((t) => { try { frame(t); } catch (e) { R.setAnimationLoop(null); fail(e); } });
