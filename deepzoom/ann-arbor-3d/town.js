@@ -3,7 +3,8 @@
 import * as T from "../../fun-and-games/moco/vendor/three-lite.js";
 import { U, mat } from "../../fun-and-games/moco/js/glsl.js";
 import { unpack, bitmap } from "../../fun-and-games/moco/js/data.js";
-import { scene, shadowScene, texture, kerbU, edgeU, riseU } from "../../fun-and-games/moco/js/world.js";
+import { scene, shadowScene, texture, kerbU, edgeU, riseU, turfU } from "../../fun-and-games/moco/js/world.js";
+import { Turf } from "../../fun-and-games/moco/js/turf.js";
 import { nearby } from "../../fun-and-games/moco/js/props.js";
 import { Crew, Region } from "../../fun-and-games/moco/js/cells.js";
 import { Kerbs } from "../../fun-and-games/shared/kerbs.js";
@@ -85,7 +86,7 @@ export async function build(canvas, hooks, at) {
   }
 
   // ---- detail follows the frame rate ----
-  const tiers = [{ dpr: .75, tree: .6 }, { dpr: 1, tree: .8 }, { dpr: 1.25, tree: 1 }, { dpr: 2, tree: 1.3 }], set = Q.get("detail"); let tier = set === "low" ? 0 : set === "high" ? 3 : touch ? 1 : 2, auto = !set, size = "";
+  const turf = new Turf(small); turfU.uLawn.value = 1; const tiers = [{ dpr: .75, tree: .6, turf: 0 }, { dpr: 1, tree: .8, turf: .6 }, { dpr: 1.25, tree: 1, turf: 1 }, { dpr: 2, tree: 1.3, turf: 1 }], set = Q.get("detail"); let tier = set === "low" ? 0 : set === "high" ? 3 : touch ? 1 : 2, auto = !set, size = "";
   const resize = () => { const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight, d = Math.min(devicePixelRatio || 1, tiers[tier].dpr), k = w + "x" + h + "@" + d; if (k === size) return; size = k; R.setPixelRatio(d); R.setSize(w, h, false); cam.aspect = w / h; cam.fov = nav.fov = w < h ? 74 : 62; cam.updateProjectionMatrix(); };
   let last = 0, frames = 0, acc = 0, slowN = 0, fastN = 0, simT = 40, seen = 0; const pf = {};
   function pace(dt, dtFix) {
@@ -95,7 +96,7 @@ export async function build(canvas, hooks, at) {
     const dt = dtFix ?? Math.min(.1, (now - last) / 1000 || .016); last = now; simT += dt; U.uTime.value = simT; resize();
     if (inner) { nav.update(dt); inner.keep(nav.p); cam.position.copy(nav.p); cam.near = .08; cam.updateProjectionMatrix(); cam.updateMatrixWorld(true); R.info.reset(); R.setRenderTarget(null); R.clear(); R.render(inner.scene, cam); frames++; pf.tris = R.info.render.triangles; pf.calls = R.info.render.calls; hooks.frame?.(); pace(dt, dtFix); if (now - seen > 400) { seen = now; hooks.view?.(); } return; }
     region.riders = nav.mode === "walk" ? [nav.p] : null; nav.update(dt); game?.update(simT, cam.position);
-    if (region.update(cam.position, simT, tiers[tier].tree, now)) { sm2 = null; for (const id of lines.keys()) draw(id); } nearby(cam.position, tiers[tier].tree); const p = cam.position, clr = Math.max(.5, p.z - region.at(p.x, p.y)); cam.near = nav.mode === "walk" ? .2 : clamp(clr * .08, .3, 6); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true); sight.look(cam); ways.update(p.x, p.y); { const low = clr < 220 && !Q.has("plain"), known = edges.update(R, p.x, p.y, low); region.raise(p, known, dt); kerbs.update(R, p.x, p.y, low && !known); }
+    if (region.update(cam.position, simT, tiers[tier].tree, now)) { sm2 = null; for (const id of lines.keys()) draw(id); } nearby(cam.position, tiers[tier].tree); const p = cam.position, clr = Math.max(.5, p.z - region.at(p.x, p.y)); cam.near = nav.mode === "walk" ? .2 : clamp(clr * .08, .3, 6); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true); sight.look(cam); ways.update(p.x, p.y); { const low = clr < 220 && !Q.has("plain"), known = edges.update(R, p.x, p.y, low); region.raise(p, known, dt); kerbs.update(R, p.x, p.y, low && !known); turf.update(R, p, cam, clr, p.z - clr, tiers[tier].turf, `${edges.n} ${region.looks} ${leaves}`); }
     R.info.reset(); const day = sun.z > .004; U.uShadowOn.value = day ? 1 : 0;
     if (day) {
       const e = cam.matrixWorld.elements, fx = -e[8], fy = -e[9], gz = region.at(p.x, p.y); if (clr < 160) shade(SM[0], p.x + fx * 55, p.y + fy * 55, gz + 6); else if (frames < 2 || SM[0].u.value.elements[15] !== 0) SM[0].u.value.set(0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0);
