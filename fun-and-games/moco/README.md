@@ -51,4 +51,4 @@ Every published change needs a new build id, such as `2027-01-15-a`, in `build.j
 differs from the one in `build.json`.
 
 The sharp road edges near the camera and the moving cars are drawn by code that this page shares with the map of Bergen, described in [`../shared/README.md`](../shared/README.md).
-`js/raised.js` builds the raised kerbs near the camera from the outlines of the roads. `js/turf.js` grows the blades of grass on lawns near the camera. The number of blades follows the level of detail, which the page sets from the frame rate. `?detail=low` in the address fixes the lowest level, with a coarser picture, fewer distant trees and no blades, and `?detail=high` the highest.
+`js/turf.js` grows the blades of grass on lawns near the camera. The number of blades follows the level of detail, which the page sets from the frame rate. `?detail=low` in the address fixes the lowest level, with a coarser picture, fewer distant trees and no blades, and `?detail=high` the highest.

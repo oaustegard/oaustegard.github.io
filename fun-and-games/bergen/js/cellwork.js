@@ -2,6 +2,7 @@
 // Positions are in 1/32 m from the middle of the cell, heights in 1/32 m from 480 m above the sea.
 import Delaunator from "../vendor/delaunator.js";
 import { unpack, join16, join32, cumsum, free } from "./data.js";
+import { raise } from "../../shared/raised.js";
 const Q = 32, Z0 = 480, C = 2000, H = C / 2 * Q, G = 801, STEP = 80, SEA = (-3 - Z0) * Q;     // height grid: 801 x 801 points, 2.5 m apart
 const sq = (v) => (v / 255) ** 2, hash = (a, b) => { let h = Math.imul(a, 374761393) + Math.imul(b, 668265263) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
 const image = (a, width) => createImageBitmap(a instanceof Blob ? a : new Blob([a], { type: "image/webp" }), { colorSpaceConversion: "none", premultiplyAlpha: "none", ...(width ? { resizeWidth: width, resizeHeight: width, resizeQuality: "medium" } : {}) });
@@ -90,24 +91,26 @@ function houses(D, gone, era) {
 // `wild`: the planted spruces of today are drawn as pines, as in 1931 and 1947.
 // Trees in 16 blocks of 500 m, each in random order, so that a block can be thinned out by drawing only its first part.
 const T = 320, CELL = 200;   // squares along a side, and their size in 1/32 m
-function trees(D, hg, i0, j0, wild) {
+// `aside`: trees that stand in a corrected road, as number, x and y (see kerbs.py); they are counted in the order in which they are read here.
+function trees(D, hg, i0, j0, wild, aside = []) {
+  const go = new Map(); for (let q = 0; q < aside.length; q += 3) go.set(aside[q], [aside[q + 1] * 4, aside[q + 2] * 4]); let no = 0;
   const t = D.t, n = T * T, B = Array.from({ length: 16 }, () => []), cover = new Uint8Array(n * 4); let s = 0;
   for (let r = 0; r < T; r++) for (let c = 0; c < T; c++) {
     const i = r * T + c; let k = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (t[Math.max(0, Math.min(T - 1, r + a)) * T + Math.max(0, Math.min(T - 1, c + b))]) k++; const dense = k > 4; cover[i * 4 + 1] = dense ? 255 : 0; cover[i * 4 + 2] = k > 6 ? 205 : dense ? 228 : 250; cover[i * 4 + 3] = 255;
-    if (!t[i]) continue; const a = hash(i0 * 8191 + c, j0 * 131071 + r), b = hash(r + 77, c + i0), q = dense ? -1 : D.ts[s++], fx = dense ? a : ((q & 7) + .5) / 8, fy = dense ? b : ((q >> 3) + .5) / 8, x = (c + fx) * CELL - H, y = H - (r + fy) * CELL, h = t[i] & 63, k0 = t[i] >> 6, kind = wild && k0 === 1 ? 2 : k0; B[(y + H >= 32000 ? 2 : 0) * 4 + ((y + H) % 32000 >= 16000 ? 4 : 0) + Math.min(3, (x + H) / 16000 | 0)].push([x, y, heightAt(hg, x, y), h * (.94 + .12 * b) * Q, kind, (a * 7.13 + b) % 1]);
+    if (!t[i]) continue; const a = hash(i0 * 8191 + c, j0 * 131071 + r), b = hash(r + 77, c + i0), q = dense ? -1 : D.ts[s++], fx = dense ? a : ((q & 7) + .5) / 8, fy = dense ? b : ((q >> 3) + .5) / 8, to = go.get(no++), x = to ? to[0] : (c + fx) * CELL - H, y = to ? to[1] : H - (r + fy) * CELL, h = t[i] & 63, k0 = t[i] >> 6, kind = wild && k0 === 1 ? 2 : k0; B[(y + H >= 32000 ? 2 : 0) * 4 + ((y + H) % 32000 >= 16000 ? 4 : 0) + Math.min(3, (x + H) / 16000 | 0)].push([x, y, heightAt(hg, x, y), h * (.94 + .12 * b) * Q, kind, (a * 7.13 + b) % 1]);
   }
   const N = B.reduce((m, b) => m + b.length, 0), A = new Int16Array(N * 4), K = new Uint8Array(N * 4), at = [0]; let o = 0;
   for (const b of B) { b.sort((p, q) => hash(p[0], p[1]) - hash(q[0], q[1])); b.forEach((q, k) => { A.set(q.slice(0, 4), o * 4); const h = q[3] / Q; K[o * 4] = Math.min(255, (q[4] === 1 ? 1.1 + h * .15 : 1.3 + h * .19) * 20); K[o * 4 + 1] = q[4]; K[o * 4 + 2] = q[5] * 255; K[o * 4 + 3] = k / b.length * 255; o++; }); at.push(o); }
   return { A, K, at, cover, n: N };
 }
 // Light on the ground under the street lamps, 2.5 m to a pixel.
-function glow(D) {
-  const n = 800, o = new Uint8Array(n * n); if (!D.l) return { lampMap: null, lamps: null }; const L = join16(D.l), k = L.length / 2, lamps = new Float32Array(k * 3), f = (r) => r > 1 ? 0 : r < .25 ? 158 - 284 * r : r < .6 ? 87 - 190 * (r - .25) : 20.4 * (1 - (r - .6) / .4);
+function glow(D, aside = []) {
+  const n = 800, o = new Uint8Array(n * n); if (!D.l) return { lampMap: null, lamps: null }; const L = join16(D.l), k = L.length / 2; for (let q = 0; q < aside.length; q += 3) { L[aside[q]] = aside[q + 1]; L[aside[q] + k] = aside[q + 2]; } const lamps = new Float32Array(k * 3), f = (r) => r > 1 ? 0 : r < .25 ? 158 - 284 * r : r < .6 ? 87 - 190 * (r - .25) : 20.4 * (1 - (r - .6) / .4);
   for (let i = 0; i < k; i++) { const x = L[i] / 8, y = L[i + k] / 8, a = D.la[i] / 255 * 6.2832 + Math.PI; lamps.set([x, y, a], i * 3); const u = (x + 1000 + Math.cos(a) * 1.4) / 2.5 - .5, v = (1000 - y - Math.sin(a) * 1.4) / 2.5 - .5, R = 10.4; for (let r = Math.max(0, Math.ceil(v - R)); r <= Math.min(n - 1, v + R); r++) for (let c = Math.max(0, Math.ceil(u - R)); c <= Math.min(n - 1, u + R); c++) { const q = r * n + c; o[q] = Math.min(255, o[q] + f(Math.hypot(c - u, r - v) / R)); } }
   return { lampMap: o, lamps };
 }
-async function cell({ url, gone, px, era }) {
-  const D = await unpack(url), t0 = performance.now(), pic = new Blob([D.g], { type: "image/webp" }), [ga, mid] = await Promise.all([image(pic, px), image(D.c)]), [i, j] = D.meta.cell, g = ground(D), t = trees(D, g.hg, i, j, era?.old && era.codes), h = houses(D, gone || [], era), l = glow(era?.old ? {} : D); if (era?.old) D.meta.boats = [];
+async function cell({ url, gone, px, era, aside }) {
+  const D = await unpack(url), t0 = performance.now(), pic = new Blob([D.g], { type: "image/webp" }), [ga, mid] = await Promise.all([image(pic, px), image(D.c)]), [i, j] = D.meta.cell, g = ground(D), t = trees(D, g.hg, i, j, era?.old && era.codes, era ? [] : aside?.t), h = houses(D, gone || [], era), l = glow(era?.old ? {} : D, era ? [] : aside?.l); if (era?.old) D.meta.boats = [];
   const pairs = (q) => { const o = []; for (let k = 0; k < q.length; k += 2) o.push([q[k] + i * C + C / 2, q[k + 1] + j * C + C / 2]); return o; }; for (const l of D.meta.lakes) { l.r = pairs(l.r); l.h = l.h.map(pairs); }
   const out = { meta: D.meta, pic, ga, mid, g, t, h, ...l, ms: Math.round(performance.now() - t0) }, tr = [ga, mid]; for (const o of [g, t, h || {}, l]) for (const v of Object.values(o)) if (ArrayBuffer.isView(v)) tr.push(v.buffer); const keep = new Set(tr); free(...Object.values(D).filter((v) => ArrayBuffer.isView(v) && !keep.has(v.buffer))); return [out, [...keep]];
 }
@@ -127,5 +130,29 @@ async function wide({ url }) {
   }
   return [{ blocks: B, hills, box: D.meta.box, w, h }, tr];
 }
-if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) self.onmessage = async ({ data }) => { try { const [out, tr] = await { cell, wide }[data.kind](data); self.postMessage({ id: data.id, out }, tr); } catch (e) { self.postMessage({ id: data.id, error: String(e?.stack || e).slice(0, 500) }); } };
-export { ground, houses, trees, glow, wide };
+// The ground as it is drawn, for a block of 1 km: its height and slope at any place, in metres from the middle of the block. The triangles are sorted into squares of 10 m.
+// Where there is no ground, the height is NaN.
+function sheet(S) {
+  const W = 104, B = W * 5, V = [], F = [], bin = new Int32Array(W * W + 1); let nv = 0;
+  for (const { p, ix, n, x, y, z, s } of S) {
+    const N = n ? null : new Float32Array(p.length / 4 * 3), of = new Map(), put = (a) => { let k = of.get(a); if (k === undefined) { of.set(a, k = nv++); const q = N ? Math.hypot(N[a * 3], N[a * 3 + 1], N[a * 3 + 2]) || 1 : 127; V.push(p[a * 4] * s + x, p[a * 4 + 1] * s + y, p[a * 4 + 2] * s + z, N ? N[a * 3] / q : n[a * 4] / q, N ? N[a * 3 + 1] / q : n[a * 4 + 1] / q); } return k; }, keep = [];
+    for (let i = 0; i < ix.length; i += 3) {
+      const a = ix[i], b = ix[i + 1], c = ix[i + 2], ax = p[a * 4], ay = p[a * 4 + 1], ux = p[b * 4] - ax, uy = p[b * 4 + 1] - ay, vx = p[c * 4] - ax, vy = p[c * 4 + 1] - ay, up = ux * vy - uy * vx; if (up < 1) continue;     // the strips that hang down at a border stand upright
+      if (N) { const uz = p[b * 4 + 2] - p[a * 4 + 2], vz = p[c * 4 + 2] - p[a * 4 + 2], e = uy * vz - uz * vy, f = uz * vx - ux * vz; for (const q of [a, b, c]) { N[q * 3] += e; N[q * 3 + 1] += f; N[q * 3 + 2] += up; } }
+      const x0 = (ax + Math.min(0, ux, vx)) * s + x, x1 = (ax + Math.max(0, ux, vx)) * s + x, y0 = (ay + Math.min(0, uy, vy)) * s + y, y1 = (ay + Math.max(0, uy, vy)) * s + y; if (x0 < B && x1 > -B && y0 < B && y1 > -B) keep.push(a, b, c);
+    }
+    for (const a of keep) F.push(put(a));
+  }
+  const q = (v) => Math.max(0, Math.min(W - 1, Math.floor((v + B) / 10))), each = (f) => { for (let i = 0; i < F.length; i += 3) { const a = F[i] * 5, b = F[i + 1] * 5, c = F[i + 2] * 5; for (let r = q(Math.min(V[a + 1], V[b + 1], V[c + 1])); r <= q(Math.max(V[a + 1], V[b + 1], V[c + 1])); r++) for (let k = q(Math.min(V[a], V[b], V[c])); k <= q(Math.max(V[a], V[b], V[c])); k++) f(r * W + k, i); } };
+  each((k) => { bin[k + 1]++; }); for (let k = 0; k < W * W; k++) bin[k + 1] += bin[k]; const at = bin.slice(), item = new Uint32Array(bin[W * W]); each((k, i) => { item[at[k]++] = i; });
+  return (x, y, o) => {
+    const k = q(y) * W + q(x); let best = -.02, a, b, c, u, v; for (let i = bin[k]; i < bin[k + 1]; i++) { const f = item[i], A = F[f] * 5, B = F[f + 1] * 5, C = F[f + 2] * 5, ux = V[B] - V[A], uy = V[B + 1] - V[A + 1], vx = V[C] - V[A], vy = V[C + 1] - V[A + 1], d = ux * vy - uy * vx, px = x - V[A], py = y - V[A + 1], s = (px * vy - py * vx) / d, t = (ux * py - uy * px) / d, m = Math.min(s, t, 1 - s - t); if (m > best) { best = m; a = A; b = B; c = C; u = s; v = t; if (m >= 0) break; } }
+    if (a === undefined) { o.z = NaN; o.x = o.y = 0; return; } const mix = (i) => V[a + i] * (1 - u - v) + V[b + i] * u + V[c + i] * v; o.z = mix(2); o.x = mix(3); o.y = mix(4);
+  };
+}
+// The places where a kerb is level with the road, as [x, y, x, y, half the width] in metres from the middle of the block: crosswalks, paths, and kerbs that the survey calls lowered.
+const dips = (E) => { if (!E.xw) return []; const P = join16(E.x), n = E.xw.length; return Array.from({ length: n }, (_, i) => [P[i] / 16, P[i + n] / 16, P[i + 2 * n] / 16, P[i + 3 * n] / 16, E.xw[i] / 10]); };
+async function kerb({ url, sheets }) { const E = await unpack(url), t = performance.now(), K = raise(E, dips(E), sheet(sheets)); if (K) K.ms = Math.round(performance.now() - t); return [K, K ? [K.p, K.nr, K.up, K.ix, K.sq].map((a) => a.buffer) : []]; }
+
+if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) self.onmessage = async ({ data }) => { try { const [out, tr] = await { cell, wide, kerb }[data.kind](data); self.postMessage({ id: data.id, out }, tr); } catch (e) { self.postMessage({ id: data.id, error: String(e?.stack || e).slice(0, 500) }); } };
+export { ground, houses, trees, glow, wide, sheet, dips };

@@ -24,4 +24,4 @@ To run the page locally, serve the root of this repository (`python3 -m http.ser
 Every published change needs a new build id, such as `2026-12-23-b`, in `build.json` and in the two places in `index.html` that hold the old one. A cached copy of the page reloads itself when its build id
 differs from the one in `build.json`.
 
-The sharp road edges near the camera and the moving cars are drawn by code that both 3D maps use, described in [`../shared/README.md`](../shared/README.md).
+The sharp road edges and raised kerbs near the camera and the moving cars are drawn by code that both 3D maps use, described in [`../shared/README.md`](../shared/README.md). `js/strips.js` puts the raised kerbs on this page's ground.

@@ -1,13 +1,14 @@
 // Raised kerbs. The ground of a block is one coarse sheet, so a step at the edge of the road needs a shape of its own: a strip along every kerb with a
-// face, a top, and land that falls from the top back to the sheet. A worker makes the strips of a block from its surveyed outlines (pipeline/edges.py).
-import { join16 } from "./data.js";
+// face, a top, and land that falls from the top back to the sheet. A worker makes the strips of a block of 1 km from its outlines (pipeline/edges.py of moco, pipeline/kerbs.py of bergen).
+const join16 = (s) => { const n = s.length / 2, o = new Int16Array(n); for (let i = 0; i < n; i++) o[i] = s[i] | s[i + n] << 8; return o; };
 // In metres: how high a kerb is and how wide its top, how far behind it the raised land ends, how wide an island can be to stay level from kerb to kerb,
 // and over what length a kerb comes down beside a drive or a ramp.
 export const RISE = .15; const TOP = .15, BACK = 5, FLAT = 10, FLARE = .9, STEP = 4, HALF = 500, CELL = 8, W = 130, SQ = 8, ROWS = 6, SUNK = .05;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 
 // `E`: the outlines, with the road on their left. `ways`: [x, y, x, y, half the width] of every path and crossing; a kerb is level with the road where one crosses it.
-// `at(x, y, o)` puts the height of the sheet and its slope into o. Everything is in metres from the middle of the block.
+// `at(x, y, o)` puts the height of the sheet and its slope into o; a height of NaN means that there is no sheet. A kerb without ground under it is left out, and land behind
+// a kerb ends where the sheet does. Everything is in metres from the middle of the block.
 export function raise(E, ways, at) {
   const P = join16(E.p), N = P.length / 2, X = new Float64Array(N), Y = new Float64Array(N), len = new Float32Array(N), rings = [], kerb = (i) => E.e[i >> 3] >> 7 - (i & 7) & 1; let x = 0, y = 0, o = 0;
   for (let i = 0; i < N; i++) { X[i] = (x += P[i]) / 32; Y[i] = (y += P[i + N]) / 32; }
@@ -32,16 +33,19 @@ export function raise(E, ways, at) {
   for (const r of runs) {
     const m = r.p.length, dir = (k) => { const i = r.p[k], l = len[i]; return [(Y[i + 1] - Y[i]) / l, -(X[i + 1] - X[i]) / l]; }, at0 = r.s.slice(); for (const s of [r.a && FLARE, r.b && r.L - FLARE, ...r.dips.flatMap(([c, w]) => [c - w - FLARE, c - w, c + w, c + w + FLARE])]) if (s > .05 && s < r.L - .05) at0.push(s); at0.sort((a, b) => a - b);
     const stops = []; for (const s of at0) { const e = stops.at(-1); if (e !== undefined) { if (s - e < .04 && s < r.L) continue; const n = Math.ceil((s - e) / STEP); for (let k = 1; k < n; k++) stops.push(e + (s - e) * k / n); } stops.push(s); }
-    let k = 0, prev = -1; for (const s of stops) {
+    let k = 0, prev = -1, first = -1; for (const s of stops) {
       while (k < m - 1 && s >= r.s[k + 1] - 1e-4) k++; const i = r.p[k], t = clamp((s - r.s[k]) / len[i]), px = X[i] + (X[i + 1] - X[i]) * t, py = Y[i] + (Y[i + 1] - Y[i]) * t; let [u, v] = dir(k), wide = 1; const j = s - r.s[k] < .04 ? k ? k - 1 : r.whole ? m - 1 : -1 : r.s[k + 1] - s < .04 ? k < m - 1 ? k + 1 : r.whole ? 0 : -1 : -1;
       if (j >= 0) { const [a, b] = dir(j), p = u + a, q = v + b, l = Math.hypot(p, q); if (l > .2) { u = p / l; v = q / l; wide = Math.min(1.5, 2 / l); } }
       // how much land lies behind this place before the next road, drive or car park, and whether that begins with a kerb as well
       const h = up(r, s); let end = 1e9, there = 0; cross(px + u * .06, py + v * .06, px + u * FLAT, py + v * FLAT, (q, t, w) => { const d = .06 + t * (FLAT - .06); if (d < end) { end = d; there = run[q] ? up(run[q], from[q] + w * len[q]) : 0; } });
       const level = end < 1e9 && there > 0, rim = Math.min(u ? ((u > 0 ? HALF : -HALF) - px) / u : 1e9, v ? ((v > 0 ? HALF : -HALF) - py) / v : 1e9), back = Math.max(.02, Math.min(level ? end : Math.min(BACK, end), rim)), top = Math.min(TOP, back / 2), last = level && rim > end ? Math.max(0, there - .012) : -.03, n = V.length / 9;
-      for (let q = 0; q < ROWS; q++) { const f = q < 3 ? 0 : [.3, .65, 1][q - 3], e = q < 2 ? 0 : top + (back - top) * f, w = q < 3 ? wide : 1, a = px + u * e * w, b = py + v * e * w; if (q !== 1) at(a, b, g); V.push(a, b, g.z, e, g.x, g.y, u, v, q ? h + (last - h) * f : -SUNK); lo = Math.min(lo, g.z); hi = Math.max(hi, g.z); }
-      if (prev >= 0) S.push(prev, n); prev = n;
+      for (let q = 0; q < ROWS; q++) {
+        const f = q < 3 ? 0 : [.3, .65, 1][q - 3], w = q < 3 ? wide : 1; let e = q < 2 ? 0 : top + (back - top) * f, a = px + u * e * w, b = py + v * e * w, up = q ? h + (last - h) * f : -SUNK; if (q !== 1) at(a, b, g);
+        if (g.z !== g.z) { if (!q) break; const o = V.length - 9; [a, b, g.z, e, g.x, g.y] = V.slice(o, o + 6); up = q < ROWS - 1 ? V[o + 8] : -.03; } V.push(a, b, g.z, e, g.x, g.y, u, v, up); lo = Math.min(lo, g.z); hi = Math.max(hi, g.z);
+      }
+      if (V.length / 9 === n) { prev = -1; continue; } if (prev >= 0) S.push(prev, n); prev = n; if (s === stops[0]) first = n;
     }
-    if (r.whole && prev >= 0) { const first = prev - (stops.length - 1) * ROWS; S.push(prev, first); }
+    if (r.whole && prev >= 0 && first >= 0) S.push(prev, first);
   }
   if (!S.length) return null; const n = V.length / 9, mid = Math.round((lo + hi) / 2), p = new Int16Array(n * 4), nr = new Int16Array(n * 4), up8 = new Uint8Array(n * 4);
   for (let i = 0; i < n; i++) { const [x, y, z, e, a, b, u, v, h] = V.slice(i * 9, i * 9 + 9); p.set([x * 64, y * 64, (z - mid) * 128, e * 1000].map(Math.round), i * 4); nr.set([a, b, u, v].map((q) => Math.round(clamp(q, -1, 1) * 32767)), i * 4); up8[i * 4] = Math.round((h + SUNK) * 1000); up8[i * 4 + 1] = i % ROWS ? 255 : 0; }

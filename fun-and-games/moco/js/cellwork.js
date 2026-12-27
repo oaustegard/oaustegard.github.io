@@ -2,7 +2,7 @@
 // Positions are in 1/32 m from the middle of the cell, heights in 1/32 m from 480 m above the sea.
 import Delaunator from "../vendor/delaunator.js";
 import { unpack, join16, join32, cumsum } from "./data.js";
-import { raise } from "./raised.js";
+import { raise } from "../../shared/raised.js";
 const Q = 32, Z0 = 480, C = 1000, H = C / 2 * Q, G = 401, STEP = 80, SEA = (-60 - Z0) * Q;     // height grid: 401 x 401 points, 2.5 m apart; SEA marks a place without a height
 const sq = (v) => (v / 255) ** 2, hash = (a, b) => { let h = Math.imul(a, 374761393) + Math.imul(b, 668265263) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
 const image = (a, width) => createImageBitmap(a instanceof Blob ? a : new Blob([a], { type: "image/webp" }), { colorSpaceConversion: "none", premultiplyAlpha: "none", ...(width ? { resizeWidth: width, resizeHeight: width, resizeQuality: "medium" } : {}) });

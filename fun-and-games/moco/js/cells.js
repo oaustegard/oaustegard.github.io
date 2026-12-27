@@ -5,7 +5,7 @@ import { scene, shadowScene, cast, plainDepth, texture, groundMat, stripMat, ris
 import { kit, TFS, structures, instanced, place, bound, fine, prop, carGeo, busGeo, CARS, rng } from "./props.js";
 import { Builder, M } from "./build.js";
 import { bitmap, inside, join16, join32, planks } from "./data.js";
-import { squares, lift } from "./raised.js";
+import { squares, lift } from "../../shared/raised.js";
 import { Cars } from "../../shared/cars.js";
 import { mainRoads } from "../../shared/roads.js";
 export const C = 1000;

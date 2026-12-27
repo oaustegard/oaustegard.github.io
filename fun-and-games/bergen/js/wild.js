@@ -62,7 +62,8 @@ export class Under {
 // Null where no picture has been fetched. Bridges are not in the picture; `ground.lane` knows them.
 const REACH = 128, SAMPLE = 2 * REACH;
 export class Streets {
-  constructor(find) { this.find = find; this.w = null; this.busy = false; }
+  // `lines(x, y)` says the same from the outlines of the roads, which are more exact, and null where they do not.
+  constructor(find, lines) { this.find = find; this.lines = lines; this.w = null; this.busy = false; }
   // The square of R metres around a place, n pixels wide, put together from every picture that it touches: the detailed ones lie over the others.
   async read(x, y, R = REACH, n = SAMPLE) {
     const L = new Map(), k = Math.ceil(R / 400) * 2; for (let i = 0; i <= k; i++) for (let j = 0; j <= k; j++) { const q = this.find(x - R + 2 * R * i / k, y - R + 2 * R * j / k); if (q?.pic) L.set(q.pic, q); }
@@ -76,7 +77,7 @@ export class Streets {
   room(x, y) { const w = this.w; return w ? w.R - Math.max(Math.abs(x - w.x), Math.abs(y - w.y)) : 0; }
   async load(x, y) { this.busy = true; try { this.w = await this.read(Math.round(x), Math.round(y)); } finally { this.busy = false; } }
   at(x, y) {
-    const w = this.w; if (!this.busy && (!w || Math.abs(x - w.x) > REACH * .5 || Math.abs(y - w.y) > REACH * .5)) this.load(x, y).catch(() => { this.w = null; }); if (!w) return null;
+    const w = this.w; if (!this.busy && (!w || Math.abs(x - w.x) > REACH * .5 || Math.abs(y - w.y) > REACH * .5)) this.load(x, y).catch(() => { this.w = null; }); const e = this.lines?.(x, y) ?? null; if (e !== null) return e; if (!w) return null;
     const u = (x - w.x + w.R) * w.s - .5, v = (w.y + w.R - y) * w.s - .5, c = Math.floor(u), r = Math.floor(v), f = u - c, g = v - r; if (c < 0 || r < 0 || c > w.n - 2 || r > w.n - 2) return null; const i = (r * w.n + c) * 4, j = i + w.n * 4, d = w.d; if (!d[i + 3] || !d[i + 7] || !d[j + 3] || !d[j + 7]) return null;
     return (((d[i] * (1 - f) + d[i + 4] * f) * (1 - g) + (d[j] * (1 - f) + d[j + 4] * f) * g) / 255 - .50196) * 10.625;
   }

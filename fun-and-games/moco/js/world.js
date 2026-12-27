@@ -3,7 +3,7 @@ import * as T from "../vendor/three-lite.js";
 import { U, mat, depthMat } from "./glsl.js";
 import { KERBS } from "../../shared/kerbs.js";
 import { EDGES } from "../../shared/edges.js";
-import { RISE } from "./raised.js";
+import { RISE } from "../../shared/raised.js";
 
 export const scene = new T.Scene(), shadowScene = new T.Scene(); scene.matrixWorldAutoUpdate = true; shadowScene.matrixWorldAutoUpdate = false;
 // Every caster gets a twin in the shadow scene that shares its geometry and world matrix.

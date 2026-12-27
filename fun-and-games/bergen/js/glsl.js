@@ -43,10 +43,10 @@ float cloudShade(vec3 w){ vec2 p = w.xy + uSun.xy / max(uSun.z, .18) * 900.; ret
 vec2 coreUV(vec2 p){ return vec2(p.x - uCore.x, uCore.y - p.y) / uCore.z; }
 vec3 lamps(vec2 p, float h){ if (uNight < .01) return vec3(0); vec2 u = coreUV(p); if (any(greaterThan(abs(u - .5), vec2(.5)))) return vec3(0); return texture(uLamp, u).r * vec3(1., .62, .3) * uNight * .42 * exp(-max(h, 0.) * .16); }
 // albedo, normal, world position, direction to the eye, sky visibility, gloss 0..1, height above the ground
-float noSnow = 0.;     // where snow does not stay, set before lit() is called
+float noSnow = 0., inSun = 1.;     // where snow does not stay, and how much sun gets past something too low for the shadow maps; both are set before lit() is called
 vec3 lit(vec3 alb, vec3 N, vec3 w, vec3 V, float ao, float gloss, float h){
   if (uSnow > .5) { float k = smoothstep(.4, .78, N.z) * (1. - noSnow) * (.8 + .2 * smoothstep(.35, .6, texture(uNoise, w.xy * .09).r)); alb = mix(alb, vec3(.62, .65, .70), k * .92); gloss *= 1. - k; }
-  float nl = max(dot(N, uSun), 0.), s = nl > 0. ? shadow(w, N) * cloudShade(w) : 0.;
+  float nl = max(dot(N, uSun), 0.), s = nl > 0. ? shadow(w, N) * cloudShade(w) * inSun : 0.;
   vec3 c = alb * (uSunC * nl * s + mix(uAmbD, uAmbU, N.z * .5 + .5) * ao + lamps(w.xy, h));
   if (gloss > 0.) { vec3 H = normalize(V + uSun); float p = exp2(2. + 8. * gloss), F = .04 + .96 * pow(1. - max(dot(N, V), 0.), 5.); c += uSunC * s * nl * pow(max(dot(N, H), 0.), p) * (p + 2.) * .02 * gloss; vec3 R = reflect(-V, N); c += sky(R) * F * gloss * ao * smoothstep(-.2, .3, R.z); }
   return c;

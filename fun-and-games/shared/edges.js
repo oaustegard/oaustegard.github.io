@@ -16,9 +16,10 @@ const V = "precision highp float; uniform vec3 uB; vec4 put(vec2 p){ return vec4
 const strip = V + /* glsl */`in vec2 corner; in vec4 seg; in vec4 turn; in vec2 what; uniform float uWide; out vec2 vP; flat out vec4 vS, vT; flat out vec2 vW; void main(){ vec2 d = seg.zw - seg.xy; float l = max(length(d), .001); d /= l; vec2 p = seg.xy + d * mix(-uWide, l + uWide, corner.x) + vec2(-d.y, d.x) * corner.y * uWide; vP = p; vS = seg; vT = turn; vW = what; gl_Position = put(p); }`;
 const side = /* glsl */`in vec2 vP; flat in vec4 vS, vT; flat in vec2 vW; out vec4 o; float along; float dist(){ vec2 e = vS.zw - vS.xy, q = vP - vS.xy; along = dot(q, e) / max(dot(e, e), 1e-6); float t = clamp(along, 0., 1.); vec2 v = q - e * t; float s = along < 0. ? dot(v, vT.xy) : along > 1. ? dot(v, vT.zw) : dot(q, vec2(-e.y, e.x)); return s < 0. ? -length(v) : length(v); } `;
 export class Edges {
-  // T: three.js; half: how far from the camera the map reaches, in metres; size: its pixels; load: address → the unpacked arrays
-  constructor(T, { half, size, base, cells, load, log, block = 1000 }) {
-    Object.assign(this, { T, half, size, base, cells, load, log, C: block, tiles: new Map(), dirty: true, x: 1e9, y: 1e9, n: 0 });
+  // T: three.js; half: how far from the camera the map reaches, in metres; size: its pixels; load: address → the unpacked arrays; full: every tile that has a road is in `cells`,
+  // so that a tile which is not has nothing to show
+  constructor(T, { half, size, base, cells, load, log, block = 1000, full = false }) {
+    Object.assign(this, { T, half, size, base, cells, load, log, full, C: block, tiles: new Map(), dirty: true, x: 1e9, y: 1e9, n: 0 });
     const target = () => { const t = new T.WebGLRenderTarget(size, size, { format: T.RGBAFormat, minFilter: T.LinearFilter, magFilter: T.LinearFilter, generateMipmaps: false, depthBuffer: false }); t.texture.colorSpace = T.NoColorSpace; return t; }; this.a = target(); this.rt = target();
     this.uniforms = { uEdge: { value: this.rt.texture }, uEdgeB: { value: new T.Vector4(0, 0, 1 / (2 * half), 0) } }; this.eye = new T.Vector3(); const most = { blending: 5, blendEquation: 104, blendSrc: 201, blendDst: 201, transparent: true }, own = (vs, fs, u, o) => new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: vs, fragmentShader: "precision highp float; " + fs, uniforms: { uB: { value: this.eye }, ...u }, side: T.DoubleSide, depthTest: false, depthWrite: false, ...o });
     // first how near the closest edge is, apart for points inside and outside; the nearer of the two tells the side
@@ -38,6 +39,14 @@ export class Edges {
     }
     const G = new T.InstancedBufferGeometry(); G.setAttribute("corner", new T.BufferAttribute(new Float32Array([0, -1, 1, -1, 1, 1, 0, 1]), 2)); G.setIndex([0, 1, 2, 0, 2, 3]); G.setAttribute("seg", new T.InstancedBufferAttribute(seg, 4)); G.setAttribute("turn", new T.InstancedBufferAttribute(turn, 4)); G.setAttribute("what", new T.InstancedBufferAttribute(what, 2)); G.instanceCount = m; const add = (mat, sc) => { const q = new T.Mesh(G, mat); q.frustumCulled = false; sc.add(q); return q; }; return { G, n: m, a: add(this.near, this.sA), k: add(this.kerb, this.sK) };
   }
+  // Metres inside the road at a place, below 0 beside it. Null farther than REACH from every edge, and where the outlines are not there yet. With `o` it also says where the nearest edge is.
+  inside(x, y, o) {
+    const C = this.C, S = 16; let best = REACH, out = null; for (let i = Math.floor((x - REACH) / C); i <= Math.floor((x + REACH) / C); i++) for (let j = Math.floor((y - REACH) / C); j <= Math.floor((y + REACH) / C); j++) {
+      const m = this.tiles.get(i + "_" + j)?.m; if (!m) continue; const s = m.G.attributes.seg.array, t = m.G.attributes.turn.array, w = m.G.attributes.what.array;
+      if (!m.near) { m.near = new Map(); for (let q = 0; q < m.n; q++) { if (w[q * 2]) continue; const a = q * 4, f = (v) => Math.floor(v / S); for (let c = f(Math.min(s[a], s[a + 2]) - REACH); c <= f(Math.max(s[a], s[a + 2]) + REACH); c++) for (let r = f(Math.min(s[a + 1], s[a + 3]) - REACH); r <= f(Math.max(s[a + 1], s[a + 3]) + REACH); r++) { const k = c * 65536 + r, l = m.near.get(k); l ? l.push(q) : m.near.set(k, [q]); } } }
+      for (const q of m.near.get(Math.floor(x / S) * 65536 + Math.floor(y / S)) || []) { const a = q * 4, ex = s[a + 2] - s[a], ey = s[a + 3] - s[a + 1], px = x - s[a], py = y - s[a + 1], f = (px * ex + py * ey) / (ex * ex + ey * ey || 1), g = Math.max(0, Math.min(1, f)), vx = px - ex * g, vy = py - ey * g, d = Math.hypot(vx, vy); if (d >= best) continue; best = d; const n = f < 0 ? vx * t[a] + vy * t[a + 1] : f > 1 ? vx * t[a + 2] + vy * t[a + 3] : ex * py - ey * px; out = n < 0 ? -d : d; if (o) { o.x = x - vx; o.y = y - vy; } }
+    } return out;
+  }
   gap(k, x, y) { const [i, j] = k.split("_"), C = this.C, u = i * C, v = j * C; return Math.hypot(Math.max(u - x, x - u - C, 0), Math.max(v - y, y - v - C, 0)); }
   // Fetch the tiles around a place and let go of those far behind. Returns the ones on their way.
   fetch(x, y) {
@@ -47,7 +56,7 @@ export class Edges {
   }
   // Draws the map again when the camera has moved on. Returns whether the place has surveyed edges.
   update(R, x, y, on = true) {
-    const u = this.uniforms.uEdgeB.value; this.fetch(x, y); const here = this.tiles.get(Math.floor(x / this.C) + "_" + Math.floor(y / this.C)); on = on && here?.state === 1; u.w = on ? 1 : 0; if (!on || !this.dirty && Math.hypot(x - this.x, y - this.y) < this.half * .12) return on; const H = this.half; this.dirty = false; this.x = x; this.y = y; u.set(x, y, 1 / (2 * H), 1); this.eye.set(x, y, H); this.n++;
+    const u = this.uniforms.uEdgeB.value; this.fetch(x, y); const key = Math.floor(x / this.C) + "_" + Math.floor(y / this.C), here = this.tiles.get(key); on = on && (here?.state === 1 || this.full && !(key in this.cells) && [...this.tiles.values()].some((t) => t.state === 1)); u.w = on ? 1 : 0; if (!on || !this.dirty && Math.hypot(x - this.x, y - this.y) < this.half * .12) return on; const H = this.half; this.dirty = false; this.x = x; this.y = y; u.set(x, y, 1 / (2 * H), 1); this.eye.set(x, y, H); this.n++;
     for (const [k, t] of this.tiles) if (t.m) t.m.a.visible = t.m.k.visible = this.gap(k, x, y) < H * 1.42 + 5; const was = R.getRenderTarget(), col = R.getClearColor(this.col ||= new this.T.Color()).clone(), al = R.getClearAlpha(), auto = R.autoClear; R.autoClear = false; R.setClearColor(0, 0); R.setRenderTarget(this.a); R.clear(); R.render(this.sA, this.cam); R.setRenderTarget(this.rt); R.clear(); R.render(this.sB, this.cam); R.render(this.sK, this.cam); R.autoClear = auto; R.setRenderTarget(was); R.setClearColor(col, al); this.stat = { tiles: this.tiles.size, pieces: [...this.tiles.values()].reduce((s, t) => s + (t.m?.n || 0), 0), drawn: this.n }; return true;
   }
 }

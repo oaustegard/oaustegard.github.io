@@ -2,6 +2,8 @@
 import * as T from "../vendor/three-lite.js";
 import { U, mat, depthMat } from "./glsl.js";
 import { KERBS } from "../../shared/kerbs.js";
+import { EDGES } from "../../shared/edges.js";
+import { RISE } from "../../shared/raised.js";
 import { join16, join32, cumsum } from "./data.js";
 
 export const scene = new T.Scene(), shadowScene = new T.Scene(); scene.matrixWorldAutoUpdate = true; shadowScene.matrixWorldAutoUpdate = false;
@@ -15,8 +17,25 @@ export function shed(t) { t.onUpdate = () => { const i = t.image; if (i?.close) 
 
 // ---- ground ---------------------------------------------------------------------------------------------------------
 const GVS = /* glsl */`in vec3 position; in vec2 nrm; out vec3 vR; out vec3 vN; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vR = w.xyz - cameraPosition; vN = vec3(nrm, sqrt(max(1. - dot(nrm, nrm), .02))); gl_Position = project(vR); }`;
+// The strips of raised kerbs (shared/raised.js, strips.js) are drawn with the ground's own shader, so that they look the same as the land they stand on. vK: the direction away from the
+// road, metres from its edge, and how far up the face. Kerbs sink into the ground between the two distances in uRise, where they are a pixel high.
+const KVS = /* glsl */`in vec4 position, nrm; in vec2 up; uniform vec2 uRise; uniform float uUp; out vec3 vR; out vec3 vN; out vec4 vK; void main(){ vec4 w = modelMatrix * vec4(position.xyz, 1.); float k = uUp * (1. - smoothstep(uRise.x, uRise.y, distance(w.xyz, cameraPosition)));
+  w.z += (up.x * .255 - .05) * k - .05 * (1. - k); vR = w.xyz - cameraPosition; vN = vec3(nrm.xy, sqrt(max(1. - dot(nrm.xy, nrm.xy), .02))); vK = vec4(nrm.zw, position.w * .001, up.y); gl_Position = project(vR); }`;
+// A graphics card may allow no more than 16 pictures in one shader, and this one has 16 in both of its forms: the land around Flatøy (HILL) has a map of its own and does without the outlines.
 const GFS = KERBS + /* glsl */`
-in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uWild, uGravel; uniform vec4 uPort[6], uMidB, uHole, uHill, uFarB; uniform float uPortW[6], uMouths; uniform vec4 uMouth[4]; uniform sampler2D uGP, uShore, uRelief, uRough; uniform float uShoreOn, uCrag, uRoughOn;
+#ifndef HILL
+${EDGES}
+#endif
+#ifdef STRIP
+in vec4 vK; uniform float uUp;
+#endif
+uniform vec2 uRise, uUpB; uniform float uUps[9];
+in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uWild, uGravel; uniform vec4 uPort[6], uMidB, uHole, uHill, uFarB; uniform float uPortW[6], uMouths; uniform vec4 uMouth[4]; uniform sampler2D uShore, uRelief, uRough; uniform float uShoreOn, uCrag, uRoughOn;
+#ifdef HILL
+uniform sampler2D uGP;
+#endif
+// How far the kerbs of the block of 1 km at a place have risen; uUps holds the nine blocks around the camera.
+float risen(vec2 p){ vec2 q = floor(p * .001) - uUpB; return min(q.x, q.y) < 0. || max(q.x, q.y) > 2. ? 0. : uUps[int(q.x) * 3 + int(q.y)]; }
 vec3 img(sampler2D t, vec2 u){ vec3 c = texture(t, u).rgb; return c * c * .25; }
 // Ground that nobody mows: patches of grass, moss, heather and last year's straw, a few metres across, with bare peat between them. Under trees there are bilberry, moss and dead leaves.
 vec3 heath(vec2 p, float under, float wet, float near){
@@ -43,6 +62,7 @@ void main(){
   if (uFall > .5) { float bright = smoothstep(.035, .085, alb.g); alb = mix(alb, alb.g * mix(vec3(1.75, 1.12, .30), vec3(1.75, .62, .24), smoothstep(.42, .6, g2)), veg * (.25 + .5 * bright) * smoothstep(.25, .6, g3 + .35 * g2)); }
   float rock = smoothstep(.80, .62, N.z) ; alb = mix(alb, vec3(.16, .155, .145) * (.5 + g2 + .4 * g1), rock * .8); if (uWild > .5) alb = mix(alb, vec3(.03, .032, .022) * (.6 + g1), smoothstep(2.4, .5, w.z + (g2 - .5) * 2.) * rock);
   // Håøy: footpaths, bare rock with lichen, moss and heather in its cracks, and the brown floor under the trees
+  #ifdef HILL
   if (uHill.z > 0. && uLevel > .5 && uLevel < 1.5) { vec2 hu = vec2(w.x - uHill.x, uHill.y - w.y) / uHill.zw; if (all(greaterThan(hu, vec2(0.))) && all(lessThan(hu, vec2(1.)))) {
     vec3 q = texture(uGP, hu).rgb; float near = exp(-d / 90.), px = max(fwidth(w.x) + fwidth(w.y), .02), steep = smoothstep(.86, .6, N.z); vec2 sd = vec2(dot(w.xy, normalize(vec2(-N.y, N.x) + 1e-4)), w.z);
     #define RK(f, ch) mix(texture(uNoise, w.xy * f).ch, texture(uNoise, sd * f).ch, steep)
@@ -55,10 +75,18 @@ void main(){
     alb = mix(alb, rc, rk); float path = smoothstep(-px - .25, px + .25, (q.r - .50196) * 10.625 + (g1 - .5) * .5); alb = mix(alb, vec3(.17, .135, .095) * (.6 + .5 * g2 + .4 * g1), path * (1. - .8 * rk) * .85); noSnow = max(noSnow, path * (.45 + .35 * g2));     // walked on: the snow on a footpath is thin and patchy
 
     N = normalize(N + vec3(texture(uNoise, w.xy * .37).ba - .5, 0.) * (.12 + .5 * rk) * near + vec3(texture(uNoise, w.xy * .09).ba - .5, 0.) * .5 * rk * near); } }
+  #endif
   vec2 ce = min(cu, 1. - cu); float core = step(-.0005, min(ce.x, ce.y));
   if (core > 0.) {
     vec3 a = (texture(uGA, cu).rgb - .50196) * 10.625, b = texture(uGB, cu).rgb; float wide = max(fwidth(w.x) + fwidth(w.y), .02), px = min(wide, 4.);   // the maps only know the first five metres from an edge
-    float curb = roadEdge(w.xy, a.r, a.g, a.b);
+    float curb = roadEdge(w.xy, a.r, a.g, a.b), up = risen(w.xy) * (1. - smoothstep(uRise.x, uRise.y, d)), face = 0.;
+    // The outlines of the roads, with the surveyed kerbs in them, decide where they are known. Where the road draws back from a pavement, or comes within a metre of one, the ground between them is paved.
+    #ifndef HILL
+    { vec3 o = a; float kerb, sure = surveyed(w.xy, a.r, a.g, a.b, kerb); curb = curb * (1. - sure) + kerb; if (sure > 0. && a.r < 0.) { float q = min(o.r, o.g + max(o.r, 0.)) + 1.2 - 3. * (1. - smoothstep(.3, .9, o.r - a.r)); if (curb > .3) q = max(q, 1. + a.r + o.g); q = min(q, .2 - a.r); a.g = max(a.g, mix(a.g, q, sure)); } }
+    #endif
+    #ifdef STRIP
+    if (vK.z < .3) a.r = -vK.z; face = step(vK.z, .002); if (uWild < .5) a.g = max(a.g, -max(a.b, a.r));     // what lies behind a kerb in town and is not grass is paved
+    #endif
     #define M(v) smoothstep(-px - .12, px + .12, v)
     float road = smoothstep(-px * .5 - .02, px * .5 + .02, a.r), paved = M(a.g), green = M(a.b), sett = smoothstep(.35, .65, b.r), forest = smoothstep(.35, .65, b.g); ao = b.b * b.b * .15 + b.b * .85;
     float near = exp(-d / 90.), grav = uGravel > .75 ? 1. : uGravel > .25 ? sett : uGravel > .1 ? smoothstep(.1, .17, b.r) * (1. - smoothstep(.3, .38, b.r)) : 0.; if (uGravel > .25) sett = 0.;     // before there was asphalt; in 1984 and 1996 the third channel says where, and at Flatøy today a quarter in it does
@@ -75,11 +103,19 @@ void main(){
     c = mix(c, grass, green); c = mix(c, litter, forest * (1. - paved) * (1. - road)); c = mix(c, pave, paved); c = mix(c, asph, road);
     c = mix(c, cob, sett * max(road, paved));
     // The edge of the road: a kerb with its gutter where there is a pavement within three metres, else a worn strip between the asphalt and the grass.
-    if (d < 260. && a.r > -1. && a.r < 1.4) {
-      vec2 wx = dFdx(w.xy), wy = dFdy(w.xy); float rx = dFdx(a.r), ry = dFdy(a.r), dt = wx.x * wy.y - wx.y * wy.x; vec2 o = -vec2(rx * wy.y - ry * wx.y, ry * wx.x - rx * wy.x) / (abs(dt) < 1e-7 ? 1e-7 : dt); o /= max(length(o), .5); float e = -a.r, aa = px * .5 + .008;
+    if (d < 260. && a.r > -1. && a.r < 2.5) {
+      vec2 wx = dFdx(w.xy), wy = dFdy(w.xy); float rx = dFdx(a.r), ry = dFdy(a.r), dt = wx.x * wy.y - wx.y * wy.x; vec2 o = -vec2(rx * wy.y - ry * wx.y, ry * wx.x - rx * wy.x) / (abs(dt) < 1e-7 ? 1e-7 : dt); o /= max(length(o), .5);
+      #ifdef STRIP
+      o = normalize(vK.xy); curb = 1.;
+      #endif
+      float e = -a.r, aa = px * .5 + .008;
       float g0 = (textureLod(uGA, coreUV(w.xy + o * (.9 - e)), 0.).g - .50196) * 10.625, g3b = (textureLod(uGA, coreUV(w.xy + o * (2.8 - e)), 0.).g - .50196) * 10.625, town = max(curb, smoothstep(-.5, .1, max(g0, g3b))) * exp(-d / 200.) * (1. - grav);
       float kb = smoothstep(-aa, aa, e) * smoothstep(.17 + aa, .17 - aa, e), pan = smoothstep(-.42 - aa, -.42 + aa, e) * smoothstep(aa, -aa, e), lip = smoothstep(.035 + aa, .02, abs(e + .02)) * min(1., .05 / max(px, .02));
-      c = mix(c, vec3(.2, .197, .19) * (.8 + .35 * g2), pan * town * .5 * (1. - sett)); c = mix(c, vec3(.33, .325, .31) * (.85 + .25 * g2), kb * town); c *= 1. - .55 * lip * town;
+      c = mix(c, vec3(.2, .197, .19) * (.8 + .35 * g2), pan * town * .5 * (1. - sett)); c = mix(c, vec3(.33, .325, .31) * (.85 + .25 * g2), kb * town); c *= 1. - mix(.55, .3, up * curb) * lip * town * (1. - face);
+      #ifndef STRIP
+      // the shadow a raised kerb throws on the road
+      float reach = uSun.z > .02 ? min(2.3, ${RISE} * dot(o, uSun.xy) / uSun.z) : 0.; if (a.r > -.02) inSun = 1. - up * step(.01, reach) * smoothstep(.3, .7, curb) * smoothstep(reach + aa + .01, reach - aa - .01, a.r);
+      #endif
       float worn = smoothstep(-aa, aa, e) * smoothstep(.55, .2, e + (g1 - .5) * .35) * green * (1. - town) * (1. - grav); c = mix(c, vec3(.15, .135, .105) * (.7 + .5 * g1), worn * .7);
     }
     float hard = max(road, paved);
@@ -118,6 +154,10 @@ void main(){
     // streets the lamp map does not reach are still drivable at night: a faint glow along carriageways
     em = uNight * road * .012 * (1. - grav);
     N = normalize(N + vec3(texture(uNoise, w.xy * .21).ba - .5, 0.) * (green * .5 + .08) * near);
+    #ifdef STRIP
+    // the face of the kerb: granite, darker towards the gutter, with a rounded nose
+    if (face > .5) { ploughed = 1.; alb = vec3(.33, .325, .31) * (.8 + .3 * g2 + .3 * (texture(uNoise, (w.xy - vK.xy * vK.w * .5) * .43).g - .5) * near) * mix(.62, 1., smoothstep(0., .6, vK.w)); N = normalize(vec3(-normalize(vK.xy), .1 + 1.2 * smoothstep(.75, 1., vK.w))); ao = .85; gl = .2 * uWet; alb *= 1. - .4 * uWet; noSnow = 1.; em = 0.; }
+    #endif
   } else ao = .92;
   if (uWinter > .5) { float sn = smoothstep(210., 420., w.z + (g3 - .5) * 260. + (g2 - .5) * 90.) * smoothstep(.55, .8, N.z); alb = mix(alb, mix(alb * vec3(1.05, .85, .7), vec3(.72, .75, .8), sn), (.55 + .45 * sn) * (1. - ploughed)); }
   alb = max(alb, vec3(.022, .024, .018)); noSnow = max(noSnow, step(w.z, .5)); vec3 c = lit(alb, N, w, V, ao, gl, 0.) + em * vec3(1., .7, .4);
@@ -130,18 +170,22 @@ export const grounds = [];      // the detailed ground of the two squares as dra
 
 // The ground's material. Level 0 and 1 are detailed ground, 2 the coarse hills; `box` is what tex.mid covers, `more` replaces uniforms.
 export const kerbU = { uKerb: { value: null }, uKerbB: { value: new T.Vector4() } };     // filled in by main.js
-export const groundMat = (tex, level, box, more = {}) => mat(GVS, GFS, { ...kerbU, uGA: { value: tex.ga }, uMid: { value: tex.mid }, uFar: { value: tex.far }, uLevel: { value: level }, uWild: { value: 1 }, uGravel: { value: 0 }, uHole: { value: new T.Vector4(0, 0, 0, 0) }, uMidB: { value: new T.Vector4(box[0], box[3], box[2] - box[0], box[3] - box[1]) }, uGP: { value: tex.mid }, uHill: { value: new T.Vector4(0, 0, 0, 0) }, uPort: { value: NOPORT }, uPortW: { value: [0, 0, 0, 0, 0, 0] }, ...more });
+export const edgeU = { uEdge: { value: null }, uEdgeB: { value: new T.Vector4() } };     // also filled in by main.js: the outlines of the roads
+export const riseU = { uRise: { value: new T.Vector2(90, 150) }, uUps: { value: new Array(9).fill(0) }, uUpB: { value: new T.Vector2() } };     // the raised kerbs come down between these distances from the camera; strips.js keeps the rest
+// The material for the strips on a ground: that ground's own, with a uUp for each strip.
+export const stripMat = (land) => mat(KVS, "#define STRIP\n" + GFS, { ...land.uniforms, uUp: { value: 0 } });
+export const groundMat = (tex, level, box, more = {}, hill = false) => mat(GVS, (hill ? "#define HILL\n" : "") + GFS, { ...kerbU, ...edgeU, ...riseU, uGA: { value: tex.ga }, uMid: { value: tex.mid }, uFar: { value: tex.far }, uLevel: { value: level }, uWild: { value: 1 }, uGravel: { value: 0 }, uHole: { value: new T.Vector4(0, 0, 0, 0) }, uMidB: { value: new T.Vector4(box[0], box[3], box[2] - box[0], box[3] - box[1]) }, uGP: { value: tex.mid }, uHill: { value: new T.Vector4(0, 0, 0, 0) }, uPort: { value: NOPORT }, uPortW: { value: [0, 0, 0, 0, 0, 0] }, ...more });
 const NOPORT = Array.from({ length: 6 }, () => new T.Vector4(1e6, 1e6, 0, 0));
 // `box` is what tex.mid covers, `own` the uniforms that belong to this area, `hill` the box of an extra ground map, tex.hill.
 export function terrain(D, tex, ports, track, box, own = {}, hill) {
   // The railway lies in a shallow cutting: ground near the open track is held below the rails.
   const near = new Map(); for (const q of track) if (q[3] < .5) for (let a = -8; a <= 8; a += 4) for (let b = -8; b <= 8; b += 4) { const k = Math.round((q[0] + a) / 8) * 4096 + Math.round((q[1] + b) / 8); (near.get(k) || near.set(k, new Set()).get(k)).add(q); }
   const cut = (x, y, z, l, raw, s, oz) => { if (l) return raw; const S = near.get(Math.round(x / 8) * 4096 + Math.round(y / 8)); if (!S) return raw; let m = z; for (const q of S) { const d = Math.hypot(q[0] - x, q[1] - y); if (d < 9) m = Math.min(m, q[2] - .3 + Math.max(0, d - 4.6) * 1.1); } return m < z ? (m - oz) / s : raw; };
-  const P = D.P || join16(D.p), nv = P.length / 3, I = D.I || join32(D.i), mats = [0, 1].map((l) => groundMat(tex, l, box, { uWild: { value: 0 }, uGP: { value: tex.hill || tex.mid }, uHill: { value: hill ? new T.Vector4(hill[0], hill[3], hill[2] - hill[0], hill[3] - hill[1]) : new T.Vector4(0, 0, 0, 0) }, uPort: { value: Array.from({ length: 6 }, (_, i) => new T.Vector4(...(ports[i] || [1e6, 1e6, 0, 0]).slice(0, 4))) }, uPortW: { value: Array.from({ length: 6 }, (_, i) => ports[i]?.[4] || 0) }, ...own }));
+  const P = D.P || join16(D.p), nv = P.length / 3, I = D.I || join32(D.i), mats = [0, 1].map((l) => groundMat(tex, l, box, { uWild: { value: 0 }, uGP: { value: tex.hill || tex.mid }, uHill: { value: hill ? new T.Vector4(hill[0], hill[3], hill[2] - hill[0], hill[3] - hill[1]) : new T.Vector4(0, 0, 0, 0) }, uPort: { value: Array.from({ length: 6 }, (_, i) => new T.Vector4(...(ports[i] || [1e6, 1e6, 0, 0]).slice(0, 4))) }, uPortW: { value: Array.from({ length: 6 }, (_, i) => ports[i]?.[4] || 0) }, ...own }, !!(l && hill)));
   for (const [l, ox, oy, oz, s, v0, vc, i0, ic, z0, z1] of D.meta.tiles) {
     const p = new Int16Array(vc * 4), n = new Int8Array(vc * 4); for (let i = 0; i < vc; i++) { p[i * 4] = P[v0 + i]; p[i * 4 + 1] = P[v0 + nv + i]; p[i * 4 + 2] = cut(P[v0 + i] * s + ox, P[v0 + nv + i] * s + oy, P[v0 + 2 * nv + i] * s + oz, l, P[v0 + 2 * nv + i], s, oz); n[i * 4] = D.n[v0 + i]; n[i * 4 + 1] = D.n[v0 + nv + i]; }
     const g = new T.BufferGeometry(); g.setAttribute("position", attr(p, 4)); g.setAttribute("nrm", attr(n, 4, true)); const ix = cumsum(I.slice(i0, i0 + ic)); g.setIndex(attr(vc < 65536 ? new Uint16Array(ix) : new Uint32Array(ix), 1)); let r = 0; for (let i = 0; i < vc; i++) r = Math.max(r, Math.hypot(p[i * 4], p[i * 4 + 1], p[i * 4 + 2])); g.boundingSphere = new T.Sphere(new T.Vector3(), r);
-    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < vc; i++) { x0 = Math.min(x0, p[i * 4]); x1 = Math.max(x1, p[i * 4]); y0 = Math.min(y0, p[i * 4 + 1]); y1 = Math.max(y1, p[i * 4 + 1]); } grounds.push({ get p() { return g.attributes.position.array; }, get ix() { return g.index.array; }, x: ox, y: oy, z: oz, s, box: [x0 * s + ox, y0 * s + oy, x1 * s + ox, y1 * s + oy], m: mats[l] });
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < vc; i++) { x0 = Math.min(x0, p[i * 4]); x1 = Math.max(x1, p[i * 4]); y0 = Math.min(y0, p[i * 4 + 1]); y1 = Math.max(y1, p[i * 4 + 1]); } grounds.push({ get p() { return g.attributes.position.array; }, get ix() { return g.index.array; }, x: ox, y: oy, z: oz, s, box: [x0 * s + ox, y0 * s + oy, x1 * s + ox, y1 * s + oy], m: mats[l], fine: !l, get n() { return g.attributes.nrm.array; } });
     const m = fixed(new T.Mesh(g, mats[l]), [ox, oy, oz], s); scene.add(cast(m, groundDepth));
   }
   quays(D.coast, own);
