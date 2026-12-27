@@ -39,6 +39,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          # scripts/sitemap.py dates each page from its last commit, which needs the whole
+          # history. blob:none leaves out old file contents, which it does not need.
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Setup Pages
         id: pages
@@ -74,30 +79,8 @@ jobs:
           with open('/tmp/gh-deploy/404.html', 'w') as f:
               f.write(content)
           "
-          # Generate sitemap.xml (replaces jekyll-sitemap plugin)
-          python3 - <<'EOF'
-          import os, datetime
-          base_url = "https://austegard.com"
-          now = datetime.datetime.utcnow().strftime("%Y-%m-%d")
-          deploy_dir = "/tmp/gh-deploy"
-          urls = []
-          for root, dirs, files in os.walk(deploy_dir):
-              dirs[:] = sorted(d for d in dirs if not d.startswith('.'))
-              for f in sorted(files):
-                  if f.endswith('.html'):
-                      rel = os.path.relpath(os.path.join(root, f), deploy_dir)
-                      urls.append("/" + rel)
-          lines = [
-              '<?xml version="1.0" encoding="UTF-8"?>',
-              '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-          ]
-          for url in sorted(urls):
-              lines.append(f'  <url><loc>{base_url}{url}</loc><lastmod>{now}</lastmod></url>')
-          lines.append('</urlset>')
-          with open(os.path.join(deploy_dir, "sitemap.xml"), "w") as f:
-              f.write("\n".join(lines) + "\n")
-          print(f"Generated sitemap.xml with {len(urls)} URLs")
-          EOF
+          # sitemap.xml, with each page dated by its last commit
+          python3 scripts/sitemap.py /tmp/gh-deploy
 
       - name: Create pages artifact
         run: |

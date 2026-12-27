@@ -26,7 +26,7 @@ symbols/exports/references, and read only the line ranges you need.
 
 ## Dev Environment Tips
 
-This is a plain static site published to GitHub Pages. `.github/workflows/deploy.yml` copies the repo without running Jekyll, strips the front matter from `404.html` and writes `sitemap.xml`. The `Gemfile` and `_config.yml` still describe a Jekyll setup that the deploy does not use.
+This is a plain static site published to GitHub Pages. `.github/workflows/deploy.yml` copies the repo without running Jekyll, strips the front matter from `404.html` and writes `sitemap.xml` (`scripts/sitemap.py`, which dates each page by its last commit). The `Gemfile` and `_config.yml` still describe a Jekyll setup that the deploy does not use.
 
 - **Preview**: serve the repo root with any static file server, for example `python3 -m http.server 8000`, and open `http://127.0.0.1:8000/`.
 - **Regenerate listings**: `python3 scripts/build_site.py` (standard library only).

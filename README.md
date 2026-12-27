@@ -83,4 +83,4 @@ Budget for the home page, cold: HTML, CSS and JS at most 95 KB (about 54 KB now,
 
 ## Deployment
 
-`deploy.yml` copies the repo to a staging directory (without Jekyll), strips the front matter from `404.html`, writes `sitemap.xml` from the HTML files it finds, and publishes that. The 404 page uses the sitemap to find pages that moved. `sitemap.xml` is not in the repo.
+`deploy.yml` copies the repo to a staging directory (without Jekyll), strips the front matter from `404.html`, writes `sitemap.xml` from the HTML files it finds (`scripts/sitemap.py`, which dates each page by its last commit), and publishes that. The 404 page uses the sitemap to find pages that moved. `sitemap.xml` is not in the repo.
