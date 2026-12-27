@@ -3,6 +3,7 @@ import * as T from "../vendor/three-lite.js";
 import { U, mat, depthMat } from "./glsl.js";
 import { KERBS } from "../../shared/kerbs.js";
 import { EDGES } from "../../shared/edges.js";
+import { RISE } from "./raised.js";
 
 export const scene = new T.Scene(), shadowScene = new T.Scene(); scene.matrixWorldAutoUpdate = true; shadowScene.matrixWorldAutoUpdate = false;
 // Every caster gets a twin in the shadow scene that shares its geometry and world matrix.
@@ -13,7 +14,15 @@ export function shed(t) { t.onUpdate = () => { const i = t.image; if (i?.close) 
 
 // ---- ground ---------------------------------------------------------------------------------------------------------
 const GVS = /* glsl */`in vec3 position; in vec2 nrm; out vec3 vR; out vec3 vN; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vR = w.xyz - cameraPosition; vN = vec3(nrm, sqrt(max(1. - dot(nrm, nrm), .02))); gl_Position = project(vR); }`;
+// The strips of raised kerbs (raised.js) are drawn with the ground's own shader, so that they look the same as the land they stand on. vK: the direction away from the road, metres from
+// its edge, and how far up the face. Kerbs sink into the ground between the two distances in uRise, where they are a pixel high; uUp is 1 for a block that has its strips.
+const KVS = /* glsl */`in vec4 position, nrm; in vec2 up; uniform vec2 uRise; uniform float uUp; out vec3 vR; out vec3 vN; out vec4 vK; void main(){ vec4 w = modelMatrix * vec4(position.xyz, 1.); float k = uUp * (1. - smoothstep(uRise.x, uRise.y, distance(w.xyz, cameraPosition)));
+  w.z += (up.x * .255 - .05) * k - .05 * (1. - k); vR = w.xyz - cameraPosition; vN = vec3(nrm.xy, sqrt(max(1. - dot(nrm.xy, nrm.xy), .02))); vK = vec4(nrm.zw, position.w * .001, up.y); gl_Position = project(vR); }`;
 const GFS = KERBS + EDGES + /* glsl */`
+#ifdef STRIP
+in vec4 vK;
+#endif
+uniform vec2 uRise; uniform float uUp;
 in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uPlain; uniform vec4 uMidB, uFarB;
 vec3 img(sampler2D t, vec2 u){ vec3 c = texture(t, u).rgb; return c * c * .25; }
 void main(){
@@ -30,6 +39,10 @@ void main(){
   if (core > 0.) {
     vec3 a = (texture(uGA, cu).rgb - .50196) * 10.625, b = texture(uGB, cu).rgb; float wide = max(fwidth(w.x) + fwidth(w.y), .02), px = min(wide, 4.);   // the maps only know the first five metres from an edge
     float curb, sure = surveyed(w.xy, a.r, a.g, a.b, curb); if (sure <= 0. && uPlain < .5) curb = roadEdge(w.xy, a.r, a.g, a.b);
+    float up = uUp * (1. - smoothstep(uRise.x, uRise.y, d)), face = 0.;
+    #ifdef STRIP
+    if (vK.z < .3) a.r = -vK.z; face = step(vK.z, .002);
+    #endif
     #define M(v) smoothstep(-px - .12, px + .12, v)
     float road = smoothstep(-px * .5 - .02, px * .5 + .02, a.r), paved = mix(M(a.g), smoothstep(-px * .5 - .02, px * .5 + .02, a.g), sure), green = M(a.b), sett = smoothstep(.35, .65, b.r), forest = smoothstep(.35, .65, b.g); ao = b.b * b.b * .15 + b.b * .85;
     float near = exp(-d / 90.);
@@ -47,11 +60,19 @@ void main(){
     c = mix(c, grass, green); c = mix(c, litter, forest * (1. - paved) * (1. - road)); c = mix(c, pave, paved); c = mix(c, asph, road);
     c = mix(c, cob, sett * max(road, paved));
     // The edge of the road: a kerb with its gutter where there is a pavement within three metres, else a worn strip between the asphalt and the grass.
-    if (d < 260. && a.r > -1. && a.r < 1.4) {
-      vec2 wx = dFdx(w.xy), wy = dFdy(w.xy); float rx = dFdx(a.r), ry = dFdy(a.r), dt = wx.x * wy.y - wx.y * wy.x; vec2 o = -vec2(rx * wy.y - ry * wx.y, ry * wx.x - rx * wy.x) / (abs(dt) < 1e-7 ? 1e-7 : dt); o /= max(length(o), .5); float e = -a.r, aa = px * .5 + .008;
+    if (d < 260. && a.r > -1. && a.r < 2.5) {
+      vec2 wx = dFdx(w.xy), wy = dFdy(w.xy); float rx = dFdx(a.r), ry = dFdy(a.r), dt = wx.x * wy.y - wx.y * wy.x; vec2 o = -vec2(rx * wy.y - ry * wx.y, ry * wx.x - rx * wy.x) / (abs(dt) < 1e-7 ? 1e-7 : dt); o /= max(length(o), .5);
+      #ifdef STRIP
+      o = normalize(vK.xy); curb = 1.;
+      #endif
+      float e = -a.r, aa = px * .5 + .008;
       float g0 = (textureLod(uGA, coreUV(w.xy + o * (.9 - e)), 0.).g - .50196) * 10.625, g1b = (textureLod(uGA, coreUV(w.xy + o * (2.8 - e)), 0.).g - .50196) * 10.625, town = max(curb, smoothstep(-.5, .1, max(g0, g1b)) * (1. - sure)) * exp(-d / 200.);
       float kb = smoothstep(-aa, aa, e) * smoothstep(.17 + aa, .17 - aa, e), pan = smoothstep(-.42 - aa, -.42 + aa, e) * smoothstep(aa, -aa, e), lip = smoothstep(.035 + aa, .02, abs(e + .02)) * min(1., .05 / max(px, .02));
-      c = mix(c, vec3(.2, .197, .19) * (.8 + .35 * g2), pan * town * .75); c = mix(c, vec3(.33, .325, .31) * (.85 + .25 * g2), kb * town); c *= 1. - .55 * lip * town;
+      c = mix(c, vec3(.2, .197, .19) * (.8 + .35 * g2), pan * town * .75); c = mix(c, vec3(.33, .325, .31) * (.85 + .25 * g2), kb * town); c *= 1. - mix(.55, .3, up) * lip * town * (1. - face);
+      #ifndef STRIP
+      // the shadow a raised kerb throws on the road
+      float reach = uSun.z > .02 ? min(2.3, ${RISE} * dot(o, uSun.xy) / uSun.z) : 0.; if (a.r > -.02) inSun = 1. - up * step(.01, reach) * smoothstep(.3, .7, curb) * smoothstep(reach + aa + .01, reach - aa - .01, a.r);
+      #endif
       float worn = smoothstep(-aa, aa, e) * smoothstep(.55, .2, e + (g1 - .5) * .35) * green * (1. - town); c = mix(c, vec3(.15, .135, .105) * (.7 + .5 * g1), worn * .7);
     }
     float hard = max(road, paved); c = mix(c, vec3(.16, .155, .145) * (.5 + g2 + .4 * g1), rock * (1. - hard)); alb = mix(c, alb, .85 * smoothstep(3., 16., wide));
@@ -61,6 +82,10 @@ void main(){
     // streets the lamp map does not reach are still drivable at night: a faint glow along carriageways
     em = uNight * road * .012;
     N = normalize(N + vec3(texture(uNoise, w.xy * .21).ba - .5, 0.) * (green * .5 + .08) * near);
+    #ifdef STRIP
+    // the face of the kerb: concrete, darker towards the gutter, with a rounded nose
+    if (face > .5) { ploughed = 1.; alb = vec3(.33, .325, .31) * (.8 + .3 * g2 + .3 * (texture(uNoise, (w.xy - vK.xy * vK.w * .5) * .43).g - .5) * near) * mix(.62, 1., smoothstep(0., .6, vK.w)); N = normalize(vec3(-normalize(vK.xy), .1 + 1.2 * smoothstep(.75, 1., vK.w))); ao = .85; gl = .2 * uWet; alb *= 1. - .4 * uWet; noSnow = 1.; em = 0.; }
+    #endif
   } else ao = .92;
   if (uWinter > .5) alb = mix(alb, alb * vec3(1.12, .88, .68), .7 * (1. - ploughed));
   alb = max(alb, vec3(.022, .024, .018)); float wet = uLevel > 1.5 ? smoothstep(.2, .8, (1. - texture(uFar, fu).a) * 2.) : 0.; noSnow = max(noSnow, wet); vec3 c = lit(alb, N, w, V, ao, gl, 0.) + em * vec3(1., .7, .4);
@@ -71,7 +96,10 @@ export const plainDepth = depthMat(DVS);
 // The ground's material. Level 1 is the detailed ground of a block, 2 the coarse land around; `box` is what tex.mid covers, `more` replaces uniforms.
 export const kerbU = { uKerb: { value: null }, uKerbB: { value: new T.Vector4() } };     // filled in by main.js
 export const edgeU = { uEdge: { value: null }, uEdgeB: { value: new T.Vector4() } };     // also filled in by main.js, where surveyed outlines exist
-export const groundMat = (tex, level, box, more = {}) => mat(GVS, GFS, { ...kerbU, ...edgeU, uGA: { value: tex.ga }, uMid: { value: tex.mid }, uFar: { value: tex.far }, uLevel: { value: level }, uPlain: { value: 0 }, uMidB: { value: new T.Vector4(box[0], box[3], box[2] - box[0], box[3] - box[1]) }, ...more });
+export const riseU = { uRise: { value: new T.Vector2(90, 150) } };     // between these distances from the camera the raised kerbs come down
+export const stripMat = (tex, box, more) => mat(KVS, "#define STRIP\n" + GFS, { ...groundU(tex, 1, box), ...more });
+export const groundMat = (tex, level, box, more = {}) => mat(GVS, GFS, { ...groundU(tex, level, box), ...more });
+const groundU = (tex, level, box) => ({ ...kerbU, ...edgeU, ...riseU, uUp: { value: 0 }, uGA: { value: tex.ga }, uMid: { value: tex.mid }, uFar: { value: tex.far }, uLevel: { value: level }, uPlain: { value: 0 }, uMidB: { value: new T.Vector4(box[0], box[3], box[2] - box[0], box[3] - box[1]) } });
 
 // ---- buildings ------------------------------------------------------------------------------------------------------
 const BHEAD = /* glsl */`uniform highp sampler2D uB; vec4 bt(int b, int k){ return texelFetch(uB, ivec2((b % 512) * 4 + k, b / 512), 0); }`;

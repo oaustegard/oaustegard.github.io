@@ -24,7 +24,7 @@ export class Rider {
   stop() { this.on = false; this.figure?.show(false); this.pack?.stop(); this.signs?.hide(); this.state.run.value = null; this.state.plan.value = null; U.uBare.value = 0; }
   jump(s) { const r = this.route; if (r) { const a = this.auto; this.start({ route: r, s: clamp(s, 0, r.L - 5) }); this.auto = a; } }
   // Height of the road under a wheel. Where the ground is not loaded, the ride's own heights serve.
-  level(x, y, z, s = this.s) { const g = this.ground; if (!g.cell(x, y) && this.route?.hasZ) return this.route.at(this.route.Z, s); const t = g.top(x, y, z); return t > g.at(x, y) + .2 ? g.over(x, y, t) ?? t : t; }
+  level(x, y, z, s = this.s) { const g = this.ground; if (!g.cell(x, y) && this.route?.hasZ) return this.route.at(this.route.Z, s); const t = g.top(x, y, z); return t > g.at(x, y) + .2 ? g.over(x, y, t) ?? t : t + (g.lift?.(x, y, z) ?? 0); }
   update(dt) {
     const still = this.state.paused.value || this.state.plan.value?.fresh, n = still ? 0 : Math.max(1, Math.ceil(dt / .02)); for (let i = 0; i < n; i++) this.step(dt / n); if (this.route) { this.pack.update(still ? 0 : dt); if (this.route.turns && (this.posted = (this.posted || 0) - dt) < 0) { this.posted = .5; this.signs.update(this.route, this.route.turns, this.s, this.state.miles.value); } } this.draw(dt); if (performance.now() - (this.told || 0) > 200) this.tell();
   }

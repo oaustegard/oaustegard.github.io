@@ -1,10 +1,11 @@
 // The land around the camera: 1 km blocks loaded as they come near, coarse hills and plain houses beyond them, and traffic on the main roads.
 import * as T from "../vendor/three-lite.js";
 import { U, mat, depthMat } from "./glsl.js";
-import { scene, shadowScene, cast, plainDepth, texture, groundMat, WVS, WFS, RVS, RFS } from "./world.js";
+import { scene, shadowScene, cast, plainDepth, texture, groundMat, stripMat, riseU, WVS, WFS, RVS, RFS } from "./world.js";
 import { kit, TFS, structures, instanced, place, bound, fine, prop, carGeo, busGeo, CARS, rng } from "./props.js";
 import { Builder, M } from "./build.js";
 import { bitmap, inside, join16, join32, planks } from "./data.js";
+import { squares, lift } from "./raised.js";
 import { Cars } from "../../shared/cars.js";
 import { mainRoads } from "../../shared/roads.js";
 export const C = 1000;
@@ -43,6 +44,8 @@ class BlockGround {
   // Level of the water at a place, or null on dry land.
   water(x, y) { if (!this.wl) return null; const c = Math.floor((x - this.x) / 2), r = Math.floor((y - this.y) / 2); if (c < 0 || r < 0 || c >= W || r >= W) return null; const z = this.wl[r * W + c]; if (z === SEA) return null; const l = z / 32 + Z0, b = this.bed(x, y); return b === null || l > b + .05 ? l : null; }
   at(x, y) { return this.water(x, y) ?? this.bed(x, y) ?? 0; }
+  // How much higher than that the land lies behind a raised kerb.
+  lift(x, y) { return this.strips ? lift(this.strips, x - this.x - HALF, y - this.y - HALF) : 0; }
   built(x, y) { if (!this.solid) return false; const c = Math.floor(x - this.x), r = Math.floor(y - this.y); if (c < 0 || r < 0 || c >= C || r >= C) return false; const k = r * C + c; return !!(this.solid[k >> 3] >> (7 - (k & 7)) & 1); }
   roof(x, y) { let z = this.at(x, y) + 16; if (this.tall) { const c = Math.floor((x - this.x) / 8), r = Math.floor((y - this.y) / 8); for (let i = Math.max(0, r - 1); i <= Math.min(124, r + 1); i++) for (let j = Math.max(0, c - 1); j <= Math.min(124, c + 1); j++) z = Math.max(z, this.tall[i * 125 + j] / 32 + Z0); } return z; }
 }
@@ -103,9 +106,9 @@ class Block {
   build(D, sat) {
     this.D = D; this.ground = new BlockGround(D); const x = this.x0 + HALF, y = this.y0 + HALF, g = D.g; this.tex = [];
     const T1 = (t) => { this.tex.push(t); return t; }, data = (a, n, f) => { const t = T1(new T.DataTexture(a, n, n, f, T.UnsignedByteType)); t.minFilter = t.magFilter = T.LinearFilter; t.flipY = false; t.needsUpdate = true; t.onUpdate = () => { t.image = { width: n, height: n }; }; return t; };
-    const own = this.own = { uCore: { value: new T.Vector3(this.x0, this.y0 + C, C) }, uGB: { value: data(D.t.cover, 160, T.RGBAFormat) }, uLamp: { value: D.lampMap ? data(D.lampMap, 400, T.RedFormat) : none ||= Object.assign(new T.DataTexture(new Uint8Array(4), 1, 1, T.RGBAFormat), { needsUpdate: true }) } };
+    const own = this.own = { uUp: { value: 0 }, uCore: { value: new T.Vector3(this.x0, this.y0 + C, C) }, uGB: { value: data(D.t.cover, 160, T.RGBAFormat) }, uLamp: { value: D.lampMap ? data(D.lampMap, 400, T.RedFormat) : none ||= Object.assign(new T.DataTexture(new Uint8Array(4), 1, 1, T.RGBAFormat), { needsUpdate: true }) } };
     this.take(() => {
-      const q = new T.BufferGeometry(); q.setAttribute("position", once(g.p, 4)); q.setAttribute("nrm", once(g.nr, 4, true)); q.setIndex(once(g.ix, 1)); q.boundingSphere = this.ball(g.p); scene.add(cast(mesh(q, groundMat({ ga: this.ga = T1(texture(D.ga)), mid: T1(texture(D.mid)), far: sat }, 1, [this.x0 - 20, this.y0 - 20, this.x0 + C + 20, this.y0 + C + 20], { ...own, uPlain: { value: D.kit ? 1 : 0 } }), x, y), plainDepth));
+      const q = new T.BufferGeometry(); q.setAttribute("position", once(g.p, 4)); q.setAttribute("nrm", once(g.nr, 4, true)); q.setIndex(once(g.ix, 1)); q.boundingSphere = this.ball(g.p); const look = [{ ga: this.ga = T1(texture(D.ga)), mid: T1(texture(D.mid)), far: sat }, [this.x0 - 20, this.y0 - 20, this.x0 + C + 20, this.y0 + C + 20], { ...own, uPlain: { value: D.kit ? 1 : 0 } }]; this.look = look; scene.add(cast(mesh(q, groundMat(look[0], 1, look[1], look[2]), x, y), plainDepth));
       if (D.w) { const w = new T.BufferGeometry(); w.setAttribute("position", once(D.w.wp, 4)); w.setIndex(once(D.w.wi, 1)); w.computeBoundingSphere(); scene.add(mesh(w, wm ||= waterMat(), x, y)); }
       if (D.m) { const w = new T.BufferGeometry(); w.setAttribute("position", once(D.m.mp, 4)); w.setIndex(once(D.m.mi, 1)); w.computeBoundingSphere(); const m = mesh(w, sm ||= paintMat(), x, y); m.renderOrder = 2; scene.add(m); this.paint = m; }
       if (D.h) { const h = D.h, t = T1(new T.DataTexture(h.bt, 2048, h.rows, T.RGBAFormat, T.FloatType)); t.needsUpdate = true; const u = { ...own, uB: { value: t } }, r = new T.BufferGeometry(), w = new T.BufferGeometry(); r.setAttribute("position", once(h.rp, 4)); r.setAttribute("nrm", once(h.rn, 4, true)); r.setIndex(once(h.ri, 1)); w.setAttribute("position", once(h.wp, 4)); w.setAttribute("fac", once(h.wf, 4)); w.setAttribute("nrm", once(h.wn, 4, true)); w.setIndex(once(h.wi, 1)); for (const [k, m] of [[r, mat(RVS, RFS, u, { side: T.DoubleSide })], [w, mat(WVS.replaceAll("/ 80.", "/ 32."), WFS, u, { side: T.DoubleSide })]]) { k.computeBoundingSphere(); scene.add(cast(mesh(k, m, x, y), plainDepth)); } }
@@ -115,13 +118,23 @@ class Block {
     this.pic = D.pic; this.px = this.ga.image.width; this.top = D.kit ? 2048 : 1024; g.p = g.nr = g.ix = D.ga = D.mid = D.lampMap = D.t.cover = D.m = null; if (D.w) D.w = { wl: D.w.wl }; if (D.h) D.h = { n: D.h.n };
     this.late = () => { this.take(() => { const m = D.meta, bed = (u, v) => this.ground.bed(u, v) ?? 0; if (m.piers.length || m.bridges.length) structures(m); if (D.signals) signals(D.signals, x, y, bed); if (D.lamps) { const L = D.lamps, n = L.length / 3, q = instanced(lampGeo ||= pole(), n, () => [1, 1, 1, 0]); for (let i = 0; i < n; i++) { const u = x + L[i * 3], v = y + L[i * 3 + 1]; place(q, i, u, v, bed(u, v), L[i * 3 + 2]); } bound(q, 420); } if (D.kit) { const P = D.kit, unit = (hex, k) => { const b = new Builder(); b.color(hex, k).box(0, .5, 0, 1, 1, 1); return b.geo(); }, put = (g, n, a, t, reach) => { if (!n) return; const q = instanced(g, n, (i) => t.subarray(i * 4, i * 4 + 4)); q.instanceMatrix.array.set(a); q.instanceMatrix.needsUpdate = true; bound(q, reach); }; put(boxGeo ||= unit(0xffffff, M.tint), P.n, P.m, P.t, 260); put(brickGeo ||= unit(0x8d5a4a, M.brick), P.bn, P.bm, P.bt, 900); D.kit = null; } }); this.late = null; };
   }
+  // The raised kerbs of the block, from the worker's arrays, and their removal once the camera is far away.
+  raise(K) {
+    const g = new T.BufferGeometry(); for (const [n, a, norm] of [["position", K.p], ["nrm", K.nr, true], ["up", K.up, true]]) g.setAttribute(n, attr(a, 4, norm)); g.setIndex(attr(K.ix, 1)); g.boundingSphere = new T.Sphere(new T.Vector3(), 1e6); const m = mesh(g, [stripMat(...this.look)], this.x0 + HALF, this.y0 + HALF, K.mid); m.scale.set(1 / 64, 1 / 64, 1 / 128); m.updateMatrix(); m.updateMatrixWorld(true); m.renderOrder = -1; m.visible = false; this.g.add(m); this.strips = { K, m, at: null }; this.ground.strips = K;
+  }
+  lower() { const s = this.strips; if (!s) return; this.g.remove(s.m); s.m.geometry.dispose(); s.m.material[0].dispose(); this.strips = undefined; this.ground.strips = null; this.own.uUp.value = 0; }
+  // Draw only the squares in sight of the camera. The strips rise once when they arrive.
+  sight(p, on, dt) {
+    const s = this.strips, u = this.own.uUp, x = p.x - this.x0 - HALF, y = p.y - this.y0 - HALF; s.m.visible = on; if (!on) return; u.value = Math.min(1, u.value + dt * 3); if (s.at && Math.hypot(x - s.at[0], y - s.at[1]) < 10) { s.m.visible = s.m.geometry.groups.length > 0; return; }
+    const { sq, each } = s.K, G = s.m.geometry; s.at = [x, y]; G.clearGroups(); squares(x, y, riseU.uRise.value.y + 12, (a, b) => { if (sq[b + 1] > sq[a]) G.addGroup(sq[a] * each, (sq[b + 1] - sq[a]) * each, 0); }); s.m.visible = G.groups.length > 0;
+  }
   ball(p) { let lo = 1e9, hi = -1e9; for (let i = 2; i < p.length; i += 4) { lo = Math.min(lo, p[i]); hi = Math.max(hi, p[i]); } return new T.Sphere(new T.Vector3(0, 0, (lo + hi) / 2), Math.hypot(HALF * 32, HALF * 32, (hi - lo) / 2)); }
   // The picture of the ground in another size: a block some way off does with a quarter of the pixels.
   async sharpen(px) { if (this.busy || this.px === px) return; this.busy = true; try { const b = await bitmap(this.pic, null, px); if (this.gone) { b.close(); return; } this.ga.dispose(); this.ga.image = b; this.ga.needsUpdate = true; this.px = px; } catch { this.px = px; } finally { this.busy = false; } }
   show(v) { if (this.shown !== v) { this.shown = v; this.g.visible = this.s.visible = v; } }
   thin(eye, k) { for (const q of this.trees) { const d = Math.max(1, Math.hypot(q.x - eye.x, q.y - eye.y, q.z - eye.z) - 210); q.f.instanceCount = Math.ceil(q.n * Math.min(1, (900 * k / d) ** 1.4)); } }
   drop() {
-    this.gone = true; if (this.ground) decks.drop(this.ground.own);
+    this.gone = true; if (this.ground) { decks.drop(this.ground.own); this.lower(); }
     this.show(false); scene.remove(this.g); shadowScene.remove(this.s); const mine = new Set(); this.g.traverse((o) => { if (!o.geometry) return; const g = o.geometry; mine.add(o); if (g.attributes.position === puff.p) { g.deleteAttribute("position"); g.index = null; } g.dispose(); if (![pm, wm, sm].includes(o.material) && o.material.uniforms?.uCore === this.own.uCore) o.material.dispose(); if (o.isInstancedMesh) { o.dispose(); o.twin?.dispose(); } }); for (let i = fine.length - 1; i >= 0; i--) if (mine.has(fine[i][0])) fine.splice(i, 1); for (const t of this.tex) { t.image?.close?.(); t.dispose(); } this.D = this.ground = this.late = this.paint = null;
   }
 }
@@ -149,7 +162,7 @@ function homes(D) {
 // ---- everything together --------------------------------------------------------------------------------------------
 export class Region {
   constructor({ index, crew, sat, small, log, base }) {
-    Object.assign(this, { crew, sat, small, log, base, places: index.places, index: index.cells, tag: index.tag, ids: Object.keys(index.cells).map((k) => [k, ...k.split("_").map((v) => v * C)]), all: new Map(), coming: new Map(), ready: [], busy: 0, wide: new Map(), patch: new Set(), homes: null, traffic: null, R: small ? 900 : 2300, full: small ? 250 : 900, eye: tu.uEye.value, failed: new Map() }); this.grove = new Grove(small); tu.uThin.value = small ? 520 : 900; this.home = { uCore: U.uCore.value, uGB: U.uGB.value, uLamp: U.uLamp.value };
+    Object.assign(this, { crew, sat, small, log, base, places: index.places, index: index.cells, lines: index.edges || {}, tag: index.tag, ids: Object.keys(index.cells).map((k) => [k, ...k.split("_").map((v) => v * C)]), all: new Map(), coming: new Map(), ready: [], busy: 0, wide: new Map(), patch: new Set(), homes: null, traffic: null, R: small ? 900 : 2300, full: small ? 250 : 900, eye: tu.uEye.value, failed: new Map() }); this.grove = new Grove(small); tu.uThin.value = small ? 520 : 900; this.home = { uCore: U.uCore.value, uGB: U.uGB.value, uLamp: U.uLamp.value };
   }
   // The coarse land is drawn in squares of eight by eight blocks. Where a detailed block shows, its triangles are left out.
   setWide({ blocks, hills, box, w, h }) {
@@ -175,9 +188,11 @@ export class Region {
   roof(x, y) { const c = this.cell(x, y); return c ? c.ground.roof(x, y) : this.hill(x, y) + 25; }
   // What someone at height z stands on: a deck at or below them, else the ground.
   top(x, y, z) { const g = this.at(x, y), d = decks.under(x, y, z + 2); return d !== undefined && d > g - 1 ? d : g; }
+  // How much higher the land lies there behind a raised kerb; nothing on a deck.
+  lift(x, y, z) { const c = this.cell(x, y); if (!c?.strips) return 0; const d = decks.under(x, y, z + 2); return d !== undefined && d > c.ground.at(x, y) + .2 ? 0 : c.ground.lift(x, y); }
   // The same between the squares of a deck, for wheels.
   over(x, y, z) { return planks((u, v) => decks.near(u, v, z), x, y, z); }
-  step(x, y, z) { const c = this.cell(x, y); if (!c) return null; const d = decks.near(x, y, z); if (d !== undefined && Math.abs(d - z) < 1.6) return d; return c.ground.built(x, y) || c.ground.water(x, y) !== null ? null : c.ground.bed(x, y); }
+  step(x, y, z) { const c = this.cell(x, y); if (!c) return null; const d = decks.near(x, y, z); if (d !== undefined && Math.abs(d - z) < 1.6) return d; const b = c.ground.built(x, y) || c.ground.water(x, y) !== null ? null : c.ground.bed(x, y); return b === null ? null : b + c.ground.lift(x, y); }
   // The road or path at a place: how far its middle line lies to the left of someone heading (hx, hy), its width, and whether it is one-way. Without a heading any road counts, and `least` leaves out the narrower ones.
   way(x, y, hx = 0, hy = 0, reach = 9, least = 0) {
     const c = this.cell(x, y); let best = null, score = 1e9; if (!c) return null; for (const r of c.ground.ways) { if (r.w < least || x < r.b[0] - reach || x > r.b[2] + reach || y < r.b[1] - reach || y > r.b[3] + reach) continue; for (let i = 2; i < r.p.length; i += 2) { const ax = r.p[i - 2], ay = r.p[i - 1], u = r.p[i] - ax, v = r.p[i + 1] - ay, l = Math.hypot(u, v) || 1, t = Math.max(0, Math.min(1, ((x - ax) * u + (y - ay) * v) / (l * l))), dx = ax + u * t - x, dy = ay + v * t - y, d = Math.hypot(dx, dy), along = hx || hy ? Math.abs(u * hx + v * hy) / l : 1; if (d > reach || along < .82) continue; const s = d - r.w * .15 + (1 - along) * 12; if (s < score) { score = s; best = { d, w: r.w, one: r.one, left: dy * hx - dx * hy, x: x + dx, y: y + dy, a: Math.atan2(v, u) }; } } } return best;
@@ -205,6 +220,14 @@ export class Region {
     this.attach(); this.reveal(); const L = [...this.all.values()]; for (const c of L) { if (!c.shown) continue; c.thin(p, k * tu.uThin.value / 900); const d = Math.hypot(gap(c.x0, c.y0, p.x, p.y), Math.max(0, p.z - 500)); if (c.paint) c.paint.visible = d < 330; if (d < this.full ? c.px < c.top : d > this.full + 200 && c.px > 512) c.sharpen(d < this.full ? c.top : 512); } const changed = this.fresh; this.grove.fill(L, p.x, p.y, this.fresh, Math.min(1, k)); this.fresh = false; this.traffic?.update(t, p, this.riders);
     // Lamplight on cars and people comes from the block the camera is in.
     const o = this.cell(p.x, p.y)?.own; for (const n of ["uCore", "uGB", "uLamp"]) U[n].value = o ? o[n].value : this.home[n]; return changed;
+  }
+  // Kerbs stand up around the camera. Their strips are made for the blocks within reach; `on` says whether the outlines they follow are drawn here.
+  raise(p, on, dt) {
+    const far = riseU.uRise.value.y; for (const [k, c] of this.all) {
+      if (!c.shown) continue; const d = gap(c.x0, c.y0, p.x, p.y); if (c.strips) { if (d > far + 700) c.lower(); else c.sight(p, on && d < far + 12, dt); } else if (on && d < far + 150 && c.strips === undefined && this.lines[k]) {
+        c.strips = null; this.rising = (this.rising || 0) + 1; const t = performance.now(); this.crew.ask("kerb", { url: `${this.base}${k}-${this.index[k]}.bin.gz`, edges: new URL(`${this.base}edges/${k}-${this.lines[k]}.bin.gz`, document.baseURI).href }).then((K) => { if (K && !c.gone) { c.raise(K); this.kerbStat = { k, ms: Math.round(performance.now() - t), km: +K.km.toFixed(1) }; } })
+          .catch((e) => { this.log?.("kerbs failed", { k, e: String(e?.message || e).slice(0, 200) }); setTimeout(() => { if (!c.gone) c.strips = undefined; }, 15000); }).finally(() => { this.rising--; });
+      } }
   }
   // The camera is on its way to p: the blocks there are fetched before it arrives.
   head(p, dur) { this.goal = { x: p[0], y: p[1], z: p[2], until: performance.now() + (dur || 0) * 1000 + 3000 }; this.tick = 0; }

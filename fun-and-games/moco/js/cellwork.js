@@ -2,6 +2,7 @@
 // Positions are in 1/32 m from the middle of the cell, heights in 1/32 m from 480 m above the sea.
 import Delaunator from "../vendor/delaunator.js";
 import { unpack, join16, join32, cumsum } from "./data.js";
+import { raise } from "./raised.js";
 const Q = 32, Z0 = 480, C = 1000, H = C / 2 * Q, G = 401, STEP = 80, SEA = (-60 - Z0) * Q;     // height grid: 401 x 401 points, 2.5 m apart; SEA marks a place without a height
 const sq = (v) => (v / 255) ** 2, hash = (a, b) => { let h = Math.imul(a, 374761393) + Math.imul(b, 668265263) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
 const image = (a, width) => createImageBitmap(a instanceof Blob ? a : new Blob([a], { type: "image/webp" }), { colorSpaceConversion: "none", premultiplyAlpha: "none", ...(width ? { resizeWidth: width, resizeHeight: width, resizeQuality: "medium" } : {}) });
@@ -28,16 +29,28 @@ export function outline(D) {
   let x = 0, y = 0, z = 0; for (let i = 0; i < ni; i++) { X[2 * (no + i)] = (x += V[i]) * 8; X[2 * (no + i) + 1] = (y += V[i + ni]) * 8; Z[no + i] = (z += V[i + 2 * ni]) * 2; }
   return { X, Z, no, ni };
 }
-function ground(D) {
-  const { X, Z, no, ni } = outline(D), n = no + ni, tri = onLand(new Delaunator(X).triangles, X, no, D.on), nt = tri.length, extra = no * 2 * 2;
-  const p = new Int16Array((n + extra) * 4), N = new Float32Array(n * 3), nr = new Int8Array((n + extra) * 4), ix = new Uint32Array(nt + no * 6), hg = new Int16Array(G * G).fill(SEA); ix.set(tri);
-  for (let i = 0; i < n; i++) { p[i * 4] = Math.max(-H, Math.min(H, X[i * 2])); p[i * 4 + 1] = Math.max(-H, Math.min(H, X[i * 2 + 1])); p[i * 4 + 2] = Z[i]; }
-  for (let i = 0; i < nt; i += 3) {
+// The sheet of the ground: its points, its triangles, and the direction it faces at each point.
+function surface(D) {
+  const { X, Z, no, ni } = outline(D), n = no + ni, all = new Delaunator(X), tri = onLand(all.triangles, X, no, D.on), N = new Float32Array(n * 3), nr = new Int8Array(n * 2);
+  for (let i = 0; i < tri.length; i += 3) {
     const a = tri[i], b = tri[i + 1], c = tri[i + 2], ax = X[a * 2], ay = X[a * 2 + 1], bx = X[b * 2], by = X[b * 2 + 1], cx = X[c * 2], cy = X[c * 2 + 1], za = Z[a], zb = Z[b] - za, zc = Z[c] - za, x = (by - ay) * zc - zb * (cy - ay), y = zb * (cx - ax) - (bx - ax) * zc, z = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
     for (const q of [a, b, c]) { N[q * 3] += x; N[q * 3 + 1] += y; N[q * 3 + 2] += z; }
-    raster((ax + H) / STEP, (ay + H) / STEP, (bx + H) / STEP, (by + H) / STEP, (cx + H) / STEP, (cy + H) / STEP, G, (c, r, u, v) => { hg[r * G + c] = za + zb * u + zc * v; });
   }
-  for (let i = 0; i < n; i++) { const l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1; nr[i * 4] = N[i * 3] / l * 127; nr[i * 4 + 1] = N[i * 3 + 1] / l * 127; }
+  for (let i = 0; i < n; i++) { const l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1; nr[i * 2] = N[i * 3] / l * 127; nr[i * 2 + 1] = N[i * 3 + 1] / l * 127; } return { X, Z, no, n, all, tri, nr };
+}
+// Reads the sheet at any place, in metres from the middle of the block: walks from triangle to triangle, starting where the last answer was.
+export function probe({ X, Z, nr, all }) {
+  const T = all.triangles, E = all.halfedges, side = (a, b, x, y) => (X[b * 2] - X[a * 2]) * (y - X[a * 2 + 1]) - (X[b * 2 + 1] - X[a * 2 + 1]) * (x - X[a * 2]), way = Math.sign(side(T[0], T[1], X[T[2] * 2], X[T[2] * 2 + 1])) || 1; let t = 0;
+  return (x, y, o) => {
+    x = Math.max(-H + 1, Math.min(H - 1, x * Q)); y = Math.max(-H + 1, Math.min(H - 1, y * Q)); for (let k = 0; k < 5000; k++) { let go = -1; for (let e = 0; e < 3; e++) if (side(T[t + e], T[t + (e + 1) % 3], x, y) * way < 0 && E[t + e] >= 0) { go = E[t + e]; break; } if (go < 0) break; t = go - go % 3; }
+    const a = T[t], b = T[t + 1], c = T[t + 2], A = side(a, b, X[c * 2], X[c * 2 + 1]) || 1, u = Math.max(0, side(b, c, x, y) / A), v = Math.max(0, side(c, a, x, y) / A), w = Math.max(0, side(a, b, x, y) / A), s = u + v + w || 1, mix = (f) => (f(a) * u + f(b) * v + f(c) * w) / s; o.z = mix((i) => Z[i]) / Q + Z0; o.x = mix((i) => nr[i * 2]) / 127; o.y = mix((i) => nr[i * 2 + 1]) / 127;
+  };
+}
+function ground(D) {
+  const { X, Z, no, n, tri, nr: flat } = surface(D), nt = tri.length, extra = no * 2 * 2;
+  const p = new Int16Array((n + extra) * 4), nr = new Int8Array((n + extra) * 4), ix = new Uint32Array(nt + no * 6), hg = new Int16Array(G * G).fill(SEA); ix.set(tri);
+  for (let i = 0; i < n; i++) { p[i * 4] = Math.max(-H, Math.min(H, X[i * 2])); p[i * 4 + 1] = Math.max(-H, Math.min(H, X[i * 2 + 1])); p[i * 4 + 2] = Z[i]; nr[i * 4] = flat[i * 2]; nr[i * 4 + 1] = flat[i * 2 + 1]; }
+  for (let i = 0; i < nt; i += 3) { const a = tri[i], b = tri[i + 1], c = tri[i + 2], za = Z[a], zb = Z[b] - za, zc = Z[c] - za; raster((X[a * 2] + H) / STEP, (X[a * 2 + 1] + H) / STEP, (X[b * 2] + H) / STEP, (X[b * 2 + 1] + H) / STEP, (X[c * 2] + H) / STEP, (X[c * 2 + 1] + H) / STEP, G, (c, r, u, v) => { hg[r * G + c] = za + zb * u + zc * v; }); }
   // Along the borders a narrow strip hangs down behind the neighbour, against hairline gaps.
   let v = n, t = nt, k = 0; for (const m of D.on) { for (let i = 0; i < m; i++) { const a = k + i, b = k + (i + 1) % m, dx = X[b * 2] - X[a * 2], dy = X[b * 2 + 1] - X[a * 2 + 1], L = Math.hypot(dx, dy); if (L < .5) continue; const q = v; for (const e of [a, b]) for (const low of [0, 1]) { p[v * 4] = p[e * 4]; p[v * 4 + 1] = p[e * 4 + 1]; p[v * 4 + 2] = low ? Z[e] - 2 * Q : Z[e]; nr[v * 4] = nr[e * 4]; nr[v * 4 + 1] = nr[e * 4 + 1]; v++; } ix[t++] = q; ix[t++] = q + 1; ix[t++] = q + 3; ix[t++] = q; ix[t++] = q + 3; ix[t++] = q + 2; } k += m; }
   return { p: p.slice(0, v * 4), nr: nr.slice(0, v * 4), ix: v < 65536 ? new Uint16Array(ix.subarray(0, t)) : ix.slice(0, t), hg, tris: t / 3 };
@@ -133,6 +146,14 @@ function stripes(D, hg) {
   }
   return { mp: new Float32Array(p), mi: p.length / 4 < 65536 ? new Uint16Array(ix) : new Uint32Array(ix), ways: new Float32Array(ways) };
 }
+// The paths and crosswalks of a block as [x, y, x, y, half the width], in metres from its middle. A crosswalk is only painted on the road, so it is made longer to reach the kerbs.
+function paths(D) {
+  const out = []; if (!D.mp) return out; const P = join16(D.mp), n = P.length / 2, L = D.mn.length; let o = 0;
+  for (let l = 0; l < L; l++) { const k = D.mk[l], w = D.mk[2 * L + l] / 8; let x = 0, y = 0; for (let i = 0; i < D.mn[l]; i++, o++) { const a = x, b = y; x += P[o] / 16; y += P[o + n] / 16; if (!i || !(k & (CROSS | WAY))) continue; const d = Math.hypot(x - a, y - b) || 1, u = k & CROSS ? (x - a) / d * 4 : 0, v = k & CROSS ? (y - b) / d * 4 : 0; out.push([a - u, b - v, x + u, y + v, k & CROSS ? .75 : Math.min(3, w / 2)]); } }
+  return out;
+}
+// The raised kerbs of a block, asked for once the camera is near.
+async function kerb({ url, edges }) { const [D, E] = await Promise.all([unpack(url), unpack(edges)]), K = raise(E, paths(D), probe(surface(D))); return [K, K ? [K.p, K.nr, K.up, K.ix, K.sq].map((a) => a.buffer) : []]; }
 async function cell({ url, px }) {
   const D = await unpack(url), t0 = performance.now(), pic = new Blob([D.g], { type: "image/webp" }), [ga, mid] = await Promise.all([image(pic, px), image(D.c)]), [i, j] = D.meta.cell, g = ground(D), t = trees(D, g.hg, i, j), h = houses(D), l = glow(D), kt = kit(D, g.hg);
   const w = water(D), m = stripes(D, g.hg);
@@ -154,5 +175,5 @@ async function wide({ url }) {
   }
   return [{ blocks: B, hills, box: D.meta.box, w, h }, tr];
 }
-if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) self.onmessage = async ({ data }) => { try { const [out, tr] = await { cell, wide }[data.kind](data); self.postMessage({ id: data.id, out }, tr); } catch (e) { self.postMessage({ id: data.id, error: String(e?.stack || e).slice(0, 500) }); } };
-export { ground, houses, trees, glow, wide };
+if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) self.onmessage = async ({ data }) => { try { const [out, tr] = await { cell, wide, kerb }[data.kind](data); self.postMessage({ id: data.id, out }, tr); } catch (e) { self.postMessage({ id: data.id, error: String(e?.stack || e).slice(0, 500) }); } };
+export { ground, houses, trees, glow, wide, surface, paths };
