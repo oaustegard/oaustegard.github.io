@@ -13,6 +13,7 @@ import { Lands, FLATOY, TOWN, flatoy, nearFlatoy, nearTown, gather, use, Store }
 import { YEARS } from "./past.js";
 import { SAILINGS, TRIP } from "./ferries.js";
 import { Crew, Region } from "./cells.js";
+import { Crossings } from "./crossings.js";
 import { weatherNow } from "./weather.js";
 import { landmarks, REPLACED, RECOLOUR, CLEAR } from "./landmarks.js";
 import { movers, portals } from "./movers.js";
@@ -72,7 +73,7 @@ async function start() {
     try {
       const far = () => nearFlatoy(cam.position.x, cam.position.y) > 5500; let q = year ? null : present; if (!year && !q && far()) { const old = past; dropNorth(); past = null; old.drop(); region.dated(null); if (why) say(why); ui(); return true; } if (nav.ride && (year || nav.ride.year)) nav.leave(true); if (year) { codes ||= await fetch(D("flatoy/past/cells.json")).then((r) => { if (!r.ok) throw new Error("cells.json: HTTP " + r.status); return r.json(); }); if (late()) return false; }
       if (!q) { if (small) { if (past) { const old = past; past = null; if (present) putNorth(present); else dropNorth(); old.drop(); } else if (north) { north.show(false, false); north.store.rest(); } region.north = false; } q = await makeNorth(year); if (late()) { q.drop(); return false; } if (!year) present = q; }
-      const old = past; past = year ? q : null; putNorth(q); if (!q.store.awake && !far()) { await q.store.wake(); if (late()) return false; region.north = true; } old?.drop(); region.dated(era ? { old: era.old, max: YEARS.indexOf(era) + 1, codes } : null); settleDown(); state.toast.value = ""; if (why) say(why); log("year", { year }); ui(); return true;
+      const old = past; past = year ? q : null; putNorth(q); if (!q.store.awake && !far()) { await q.store.wake(); if (late()) return false; region.north = true; } old?.drop(); region.dated(era ? { year, old: era.old, max: YEARS.indexOf(era) + 1, codes } : null); settleDown(); state.toast.value = ""; if (why) say(why); log("year", { year }); ui(); return true;
     } catch (e) { log("year failed", { year, e: String(e?.stack || e).slice(0, 600) }); if (!late()) { state.year.value = past?.year || 0; if (north && !north.store.awake) fetchNorth(); say("That year could not be fetched. Try again in a moment."); } return false; }
   };
   // Rides, tours and places that came later belong to today.
@@ -174,6 +175,7 @@ async function start() {
   frame(performance.now(), .016); state.progress.value = 1; state.ready.value = true; ui(); report(log); if (small && crashed) say("The page closed by itself last time, so it starts with less detail. Reload it for full detail."); log("ready", { ms: Math.round(performance.now() - t0), calls: pf.calls, mtris: +(pf.tris / 1e6).toFixed(2), trees: trees.n });
   // Houses in the distance and moving traffic come last.
   unpack(D("region/rail.bin.gz")).then((d) => { rails = keep(() => tracks(d, city)); sm2 = null; }).catch((e) => log("rail failed", { e: String(e?.stack || e).slice(0, 300) }));
+  fetch(D("region/crossings.json")).then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then((d) => { region.crossings = new Crossings(d, ground, region); region.crossings.dated(region.era?.year || 0); sm2 = null; }).catch((e) => log("crossings failed", { e: String(e?.stack || e).slice(0, 300) }));
   late("homes", "setHomes");
   if (!Q.has("still")) R.setAnimationLoop((t) => { try { frame(t); } catch (e) { R.setAnimationLoop(null); fail(e); } });
 }

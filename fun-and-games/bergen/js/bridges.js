@@ -7,7 +7,7 @@ import { scene } from "./world.js";
 const TAU = Math.PI * 2, CONC = 0xb4b0a6, WHITE = 0xdfe2e2, STEEL = 0x6a7176, ROAD = 0x3b3d41, PATH = 0x55565a, clamp = (x, a, b) => Math.max(a, Math.min(b, x)), mix = (a, b, k) => a + (b - a) * k, sm = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
 
 // The surveyed line of a bridge, measured along the ground. `at(s, off, up)` is a point `off` metres to the left of the line and `up` above the road.
-class Line {
+export class Line {
   constructor(p) { this.p = p; this.s = [0]; for (let i = 1; i < p.length; i++) this.s.push(this.s[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1])); this.L = this.s.at(-1); }
   k(s) { s = clamp(s, 0, this.L); let a = 0, b = this.s.length - 1; while (b - a > 1) { const m = (a + b) >> 1; this.s[m] <= s ? a = m : b = m; } return [a, (s - this.s[a]) / (this.s[b] - this.s[a] || 1)]; }
   raw(s) { const [i, t] = this.k(s), a = this.p[i], b = this.p[i + 1]; return [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)]; }
@@ -20,14 +20,14 @@ function near(m, reach) { m.geometry.computeBoundingSphere(); const c = m.geomet
 const cuts = (L, n) => Array.from({ length: Math.ceil(L / n) }, (_, i) => [i * n, Math.min(L, (i + 1) * n)]);
 // Road surface as strips side by side: asphalt, edge lines, the yellow centre line, the foot and cycle path, and the kerbs between them.
 function surface(b, l, s0, s1, edge, path) {
-  const [R, L] = edge, left = path > 0, inner = left ? path - 1.75 : path + 1.75, outer = left ? L : R, road = left ? [R + .35, inner - .3] : [inner + .3, L - .35];
+  const [R, L] = edge, left = path > 0, inner = left ? path - 1.75 : path + 1.75, outer = left ? L : R, road = !path ? [R + .35, L - .35] : left ? [R + .35, inner - .3] : [inner + .3, L - .35];
   const strips = [[R, R + .35, CONC, .12], [road[0], -3.62, ROAD, 0], [-3.62, -3.48, 0xd8d8d4, 0], [-3.48, -.07, ROAD, 0], [-.07, .07, 0xc9a02a, 0], [.07, 3.48, ROAD, 0], [3.48, 3.62, 0xd8d8d4, 0], [3.62, road[1], ROAD, 0], [L - .35, L, CONC, .12]];
-  if (left) strips.push([road[1], inner, CONC, .14], [inner, L - .35, PATH, .02]); else strips.push([inner, road[0], CONC, .14], [R + .35, inner, PATH, .02]);
+  if (!path) ; else if (left) strips.push([road[1], inner, CONC, .14], [inner, L - .35, PATH, .02]); else strips.push([inner, road[0], CONC, .14], [R + .35, inner, PATH, .02]);
   for (let s = s0; s < s1 - .01; s += 6) { const e = Math.min(s1, s + 6); for (const [a, c, col, up] of strips) { if (c - a < .02) continue; b.color(col === 0xc9a02a && Math.floor(s / 6) % 3 === 2 ? ROAD : col, col === CONC ? 0 : M.road); b.quad(l.at(s, a, up), l.at(e, a, up), l.at(e, c, up), l.at(s, c, up)); } }
   return outer;
 }
 // A girder swept along the line: `ring(s)` gives [offset, height] corners, left to right underneath. `flat` counts heights from the sea.
-function sweep(b, l, s0, s1, step, ring, flat = false) {
+export function sweep(b, l, s0, s1, step, ring, flat = false) {
   const n = Math.max(1, Math.round((s1 - s0) / step)), S = Array.from({ length: n + 1 }, (_, i) => { const s = mix(s0, s1, i / n); return ring(s).map(([o, h]) => { const q = l.at(s, o, h); if (flat) q[2] = h; return q; }); });
   for (let i = 1; i <= n; i++) for (let j = 1; j < S[0].length; j++) b.quad(S[i - 1][j - 1], S[i][j - 1], S[i][j], S[i - 1][j]);
   for (const e of [S[0], S[n]]) for (let j = 2; j < e.length; j++) b.tri(e[0], e[j - 1], e[j]); return b;
@@ -38,9 +38,9 @@ const guard = (b, l, s0, s1, off) => { for (let s = s0; s < s1 - .1; s += 6) { c
 // A post set beside the road, its arm reaching out over it.
 function lamp(b, l, s, off, up) { const f = l.at(s, off), h = l.at(s, off - Math.sign(off) * 2.1, up), m = [f[0], f[1], f[2] + up - 1.1], k = [mix(f[0], h[0], .35), mix(f[1], h[1], .35), f[2] + up - .25]; b.color(STEEL, M.gloss).tube(f, m, .09, .06, 6).tube(m, k, .06, .05, 5).tube(k, h, .05, .05, 5); const y = l.yaw(s); b.push(h[0], h[1], h[2], y).color(0x8d9498).box(0, 0, -.02, .32, .8, .14).color(0xffd9a0, M.glow).box(0, 0, -.06, .24, .6, .05).pop(); }
 // A rectangular leg from z0 to z1, `a` long along the road and `c` across it.
-const leg = (b, x, y, yaw, z0, z1, a0, c0, a1 = a0, c1 = c0, n = 1) => { b.push(x, y, 0, yaw); const S = [z0, z1].map((z, i) => { const a = (i ? a1 : a0) / 2, c = (i ? c1 : c0) / 2, m = .22; return [[a, -c + m], [a, c - m], [a - m, c], [-a + m, c], [-a, c - m], [-a, -c + m], [-a + m, -c], [a - m, -c]].map((q) => [q[0], q[1], z]); }); b.loft(S, { close: true, flat: true }); b.prism(S[1].map((q) => [q[0], q[1]]), z1 - .01, z1, [], false).pop(); return b; };
-const along = (l, x, y) => { let best = 1e9, s = 0; for (let t = 0; t <= l.L; t += .5) { const q = l.raw(t), d = Math.hypot(q[0] - x, q[1] - y); if (d < best) { best = d; s = t; } } return s; };
-const offset = (l, s, x, y) => { const q = l.raw(s), d = l.dir(s); return (y - q[1]) * d[0] - (x - q[0]) * d[1]; };
+export const leg = (b, x, y, yaw, z0, z1, a0, c0, a1 = a0, c1 = c0, n = 1) => { b.push(x, y, 0, yaw); const S = [z0, z1].map((z, i) => { const a = (i ? a1 : a0) / 2, c = (i ? c1 : c0) / 2, m = .22; return [[a, -c + m], [a, c - m], [a - m, c], [-a + m, c], [-a, c - m], [-a, -c + m], [-a + m, -c], [a - m, -c]].map((q) => [q[0], q[1], z]); }); b.loft(S, { close: true, flat: true }); b.prism(S[1].map((q) => [q[0], q[1]]), z1 - .01, z1, [], false).pop(); return b; };
+export const along = (l, x, y) => { let best = 1e9, s = 0; for (let t = 0; t <= l.L; t += .5) { const q = l.raw(t), d = Math.hypot(q[0] - x, q[1] - y); if (d < best) { best = d; s = t; } } return s; };
+export const offset = (l, s, x, y) => { const q = l.raw(s), d = l.dir(s); return (y - q[1]) * d[0] - (x - q[0]) * d[1]; };
 
 const cable = lineMat([.045, .047, .05], .85, 520);
 function nordhordland(S, g) {
@@ -90,7 +90,7 @@ function hagelsund(S, g) {
   finish(l, E, 4.86, S.lamps, 9.2, 0, l.L, 1); return { l, edge: () => E, end: l.L, lamps: S.lamps };
 }
 // Surface, railings and lamps for a bridge of constant width.
-function finish(l, E, path, lamps, up, a0, a1, side) { for (const [a, c] of cuts(a1 - a0, 210)) { const f = new Builder(), d = new Builder(); for (let s = a; s < c - .1; s += 12) { const e = Math.min(c, s + 12); surface(f, l, s, e, E, path); d.color(0x596065); for (const o of [E[0] + .16, E[1] - .16]) rail(d, l, s, e, o, { up: .1, gap: 2.4 }); d.color(0x9aa0a3); guard(d, l, s, e, path > 0 ? path - 1.9 : path + 1.9); guard(d, l, s, e, path > 0 ? E[0] + .5 : E[1] - .5); } prop(f, [1, 1, 1], 0, false); near(prop(d, [1, 1, 1], 0, false), 480); } const b = new Builder(); for (const q of lamps) lamp(b, l, q[3], side > 0 ? E[1] - .3 : E[0] + .3, up); if (lamps.length) near(prop(b), 2200); }
+export function finish(l, E, path, lamps, up, a0, a1, side) { for (const [a, c] of cuts(a1 - a0, 210)) { const f = new Builder(), d = new Builder(); for (let s = a; s < c - .1; s += 12) { const e = Math.min(c, s + 12); surface(f, l, s, e, E, path); d.color(0x596065); for (const o of [E[0] + .16, E[1] - .16]) rail(d, l, s, e, o, { up: .1, gap: 2.4 }); d.color(0x9aa0a3); for (const o of path > 0 ? [path - 1.9, E[0] + .5] : path < 0 ? [path + 1.9, E[1] - .5] : [E[0] + .5, E[1] - .5]) guard(d, l, s, e, o); } prop(f, [1, 1, 1], 0, false); near(prop(d, [1, 1, 1], 0, false), 480); } const b = new Builder(); for (const q of lamps) lamp(b, l, q[3], side > 0 ? E[1] - .3 : E[0] + .3, up); if (lamps.length) near(prop(b), 2200); }
 
 function krossnes(S, g) {
   const l = new Line(S.p), E = [-5.5, 5.25], b = new Builder(), a = 137.5, c = 312.5, mid = (a + c) / 2, depth = (s) => { const d = Math.min(Math.abs(s - a), Math.abs(s - c)); return 2.9 + 6.6 * (1 - clamp(d / 87.5, 0, 1)) ** 1.9; };
