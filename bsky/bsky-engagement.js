@@ -185,6 +185,7 @@ const WIDGET_CSS = `
 
   .bsky-comment-header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
     margin-bottom: 0.25rem;
@@ -199,6 +200,8 @@ const WIDGET_CSS = `
   }
 
   .bsky-comment-author {
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-size: 0.875rem;
     font-weight: 600;
     color: var(--bsky-text);
@@ -208,6 +211,8 @@ const WIDGET_CSS = `
   .bsky-comment-author:hover { color: var(--bsky-accent); }
 
   .bsky-comment-handle {
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-size: 0.8rem;
     color: var(--bsky-text-secondary);
   }

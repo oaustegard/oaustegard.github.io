@@ -9,6 +9,7 @@
    No WebGPU: readout only. No data: calm default, no readout. prefers-reduced-motion: one still frame.
    ?wx=ws:12,wd:200,cl:90,pr:2,fog:0,t:8,sym:rain previews any weather (values as MET Norway gives them). */
 (function () {
+  var here = document.currentScript ? document.currentScript.src : location.href;   /* the map lies beside this script; experiments.austegard.com loads it too */
   var d = document, b = d.body, mode = b.getAttribute('data-sheet');
   if (mode !== 'full' && mode !== 'band') return;
   var home = mode === 'full', KEY = 'wx2', LAT = 60.5377, LON = 5.2608,
@@ -718,7 +719,7 @@ fn fjaera(m: vec2f, sea: f32, t: f32) -> vec4f {
     if (!navigator.gpu || (navigator.connection && navigator.connection.saveData)) return;
     if (!home) {
       /* the band is the 2400 x 600 SVG drawn with background-size: cover, centred */
-      paint(p, b.firstChild, '/images/map/austegarden-band.svg', 2400, 600, function (W, H) {
+      paint(p, b.firstChild, new URL('/images/map/austegarden-band.svg', here).href, 2400, 600, function (W, H) {
         var s = Math.max(W / 2400, H / 600);
         return { x: -(W - 2400 * s) / 2 / s, y: -(H - 600 * s) / 2 / s, scale: 1 / s };
       }, [2.5, 852.9, 1796.3]);

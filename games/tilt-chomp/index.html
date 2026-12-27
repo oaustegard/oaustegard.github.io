@@ -77,7 +77,8 @@ body {
 }
 @keyframes rise { to { transform: translate(-50%, -140%); opacity: 0; } }
 #menu {
-  position: absolute; inset: 0; display: grid; place-items: center; padding: 12px;
+  position: absolute; inset: 0; display: grid; place-items: safe center; padding: 12px;
+  overflow-y: auto; touch-action: pan-y;
   background: color-mix(in srgb, var(--bg) 72%, transparent); backdrop-filter: blur(3px);
 }
 .card {
@@ -91,6 +92,13 @@ h1 {
 }
 h1 span { display: block; color: var(--maze); text-shadow: 0 0 18px #2b3dffaa; transform: rotate(-4deg); transform-origin: left; }
 .card p { margin: 0; line-height: 1.45; color: var(--ink); }
+/* a phone on its side: the menu takes the whole screen and the card gets shorter */
+@media (max-height: 480px) {
+  #menu { position: fixed; z-index: 5; }
+  .card { width: min(560px, 100%); padding: 14px 18px; gap: 10px; }
+  .card h1 { font-size: 34px; }
+  .card h1 span { display: inline-block; }
+}
 .card .fine { font-size: 13px; color: var(--muted); }
 .legend { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; font-size: 12px; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
 .legend b { display: block; font-family: var(--display); font-weight: 400; font-size: 15px; color: #7ff3ff; }
@@ -346,7 +354,7 @@ window.addEventListener('keydown', e => {
 });
 const stage = document.getElementById('stage');
 let touch0 = null;
-stage.addEventListener('touchstart', e => { const t = e.touches[0]; touch0 = { x: t.clientX, y: t.clientY }; }, { passive: true });
+stage.addEventListener('touchstart', e => { if (e.target.closest('#menu')) return; const t = e.touches[0]; touch0 = { x: t.clientX, y: t.clientY }; }, { passive: true });
 stage.addEventListener('touchmove', e => {
   if (!touch0) return; e.preventDefault();
   const t = e.touches[0], dx = t.clientX - touch0.x, dy = t.clientY - touch0.y;
