@@ -11,7 +11,7 @@ import { Ways } from "../../fun-and-games/shared/ways.js";
 import { sight } from "../../fun-and-games/shared/fleet.js";
 import * as Sky from "../../fun-and-games/moco/js/sky.js";
 import { Nav, EYE } from "../../fun-and-games/moco/js/nav.js";
-import { landmarks, floor } from "./landmarks.js";
+import { landmarks, floor, bowl } from "./landmarks.js";
 
 const DATA = new URL("./data/", import.meta.url).href, RAD = Math.PI / 180, clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 // ---- longitude and latitude ↔ metres in the scene: UTM zone 17N, counted from a corner south-west of the city ----
@@ -46,7 +46,7 @@ export async function build(canvas, hooks, at) {
   const ways = region.ways = new Ways({ base: DATA + "ways/", load: unpack, kerbs, reach: small ? 700 : 1200, log }), W = await wide, [bx0, by0, bx1, by1] = W.box; U.uFarB.value.set(bx0, by1, bx1 - bx0, by1 - by0); region.setWide(W); hooks.step(.25); scene.add(Sky.skyDome());
 
   // The reading room of the Law Library is a scene of its own (reading-room.js). `inner` is that room while the camera is in it.
-  const DOOR = [1098.9, -166.5], ROOMS = { x0: 1062.1, x1: 1135.3, y0: -189.9, y1: -176.5, z0: 268.4, z1: 282.4 }, within = (x, y, z) => x > ROOMS.x0 && x < ROOMS.x1 && y > ROOMS.y0 && y < ROOMS.y1 && z > ROOMS.z0 && z < ROOMS.z1; let inner = null, reading = null;
+  const DOOR = [1098.9, -166.5], ROOMS = { x0: 1062.1, x1: 1135.3, y0: -189.9, y1: -176.5, z0: 268.4, z1: 282.4 }, within = (x, y, z) => x > ROOMS.x0 && x < ROOMS.x1 && y > ROOMS.y0 && y < ROOMS.y1 && z > ROOMS.z0 && z < ROOMS.z1; let inner = null, reading = null, game = null;
 
   // ---- light: the sun over Ann Arbor at an hour of a day in each season ----
   Sky.here?.(42.28, -83.745); let sm2 = null, leaves = "";
@@ -91,7 +91,7 @@ export async function build(canvas, hooks, at) {
   function frame(now, dtFix) {
     const dt = dtFix ?? Math.min(.1, (now - last) / 1000 || .016); last = now; simT += dt; U.uTime.value = simT; resize();
     if (inner) { nav.update(dt); inner.keep(nav.p); cam.position.copy(nav.p); cam.near = .08; cam.updateProjectionMatrix(); cam.updateMatrixWorld(true); R.info.reset(); R.setRenderTarget(null); R.clear(); R.render(inner.scene, cam); frames++; pf.tris = R.info.render.triangles; pf.calls = R.info.render.calls; hooks.frame?.(); pace(dt, dtFix); if (now - seen > 400) { seen = now; hooks.view?.(); } return; }
-    region.riders = nav.mode === "walk" ? [nav.p] : null; nav.update(dt);
+    region.riders = nav.mode === "walk" ? [nav.p] : null; nav.update(dt); game?.update(simT, cam.position);
     if (region.update(cam.position, simT, tiers[tier].tree, now)) { sm2 = null; for (const id of lines.keys()) draw(id); } nearby(cam.position, tiers[tier].tree); const p = cam.position, clr = Math.max(.5, p.z - region.at(p.x, p.y)); cam.near = nav.mode === "walk" ? .2 : clamp(clr * .08, .3, 6); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true); sight.look(cam); ways.update(p.x, p.y); kerbs.update(R, p.x, p.y, clr < 220);
     R.info.reset(); const day = sun.z > .004; U.uShadowOn.value = day ? 1 : 0;
     if (day) {
@@ -120,6 +120,9 @@ export async function build(canvas, hooks, at) {
     visit(lon, lat, spot) { town.out(); const [x, y] = toXY(lon, lat), w = region.way(x, y, 0, 0, 90, 4.7); nav.visit({ x, y, stand: w && { x: w.x, y: w.y }, view: spot ? [170, 120] : null }, nav.mode === "walk" && !spot ? "walk" : "fly"); },
     // Where a spot on the ground shows in the window, a little above the roofs; null when it is behind you or far away.
     screen(lon, lat, up = 9) { if (inner) return null; const [x, y] = toXY(lon, lat); q.set(x, y, region.at(x, y) + up); const d = q.distanceTo(cam.position); if (d > 5000) return null; q.project(cam); return q.z < 1 && Math.abs(q.x) < 1.1 && Math.abs(q.y) < 1.1 ? { x: (q.x + 1) / 2 * canvas.clientWidth, y: (1 - q.y) / 2 * canvas.clientHeight, d } : null; },
+    // Fill Michigan Stadium for a game, or empty it.
+    get playing() { return !!game?.on; }, nearStadium: () => !inner && !!bowl.S && Math.hypot(nav.p.x - bowl.S.centre[0], nav.p.y - bowl.S.centre[1]) < 480 && nav.p.z < 520,
+    async play(on = true) { try { game ||= on ? new (await import("./gameday.js")).Game(small) : null; } catch (e) { log("game failed", { e: String(e.stack || e).slice(0, 300) }); hooks.say("The game could not be started."); return; } game?.set(on, simT); if (on) log("game", { fans: game.fans }); hooks.view?.(); },
     // Into the reading room, at a given spot or inside its west end, and out again in front of its door.
     get indoors() { return !!inner; }, nearDoor: () => !inner && Math.hypot(nav.p.x - DOOR[0], nav.p.y - DOOR[1]) < 45 && nav.p.z < 300,
     async go(at) {

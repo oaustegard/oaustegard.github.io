@@ -111,5 +111,18 @@ module.exports = {
       await page.locator('#indoors').click();
       await expect(page.locator('#indoors')).toHaveText('Go inside the Law Library');
     },
+  }, {
+    name: 'the game day landmark fills Michigan Stadium, and the button ends the game',
+    url: '/deepzoom/ann-arbor-real-estate.html?detail=low#17.00/42.26587/-83.74872/osm/c', viewport: { width: 640, height: 420 }, timeout: 90000,
+    before: async ({ ctx, mock }) => { await noTiles(ctx); await noRecords(mock); await mock('https://geocode.arcgis.com/**', { json: { candidates: [] } }); await ctx.route(/\/maps\/annarbor\//, (r) => r.abort()); },
+    async run({ page, expect }) {
+      await page.waitForFunction(() => window.__map);
+      await page.fill('#q', 'game day');
+      await expect(page.locator('#results li').first()).toContainText('Game day at the Big House', { timeout: 6000 });
+      await page.press('#q', 'Enter');
+      await expect(page.locator('#indoors')).toHaveText('End the game', { timeout: 60000 });
+      await page.locator('#indoors').click();
+      await expect(page.locator('#indoors')).toHaveText('Game day');
+    },
   }],
 };

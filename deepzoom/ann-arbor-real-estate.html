@@ -11,9 +11,9 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <script src="https://experiments.austegard.com/gpu-bridge/web/relay.js"></script>
 <script>
-globalThis.Relay && Relay.start({ page: "ann-arbor-real-estate", build: "2026-12-27-b" });
+globalThis.Relay && Relay.start({ page: "ann-arbor-real-estate", build: "2026-12-27-c" });
 // A copy of this page from the browser's cache reloads itself once when a newer one is out.
-fetch("ann-arbor-3d/build.json", { cache: "no-store" }).then((r) => r.json()).then(({ build }) => { const k = "a2:build:" + build; if (build !== "2026-12-27-b" && !sessionStorage.getItem(k)) { sessionStorage.setItem(k, "1"); location.reload(); } }).catch(() => {});
+fetch("ann-arbor-3d/build.json", { cache: "no-store" }).then((r) => r.json()).then(({ build }) => { const k = "a2:build:" + build; if (build !== "2026-12-27-c" && !sessionStorage.getItem(k)) { sessionStorage.setItem(k, "1"); location.reload(); } }).catch(() => {});
 </script>
 <script src="https://cdn.jsdelivr.net/npm/openseadragon@6.1.1/build/openseadragon/openseadragon.min.js"></script>
 <style>
@@ -966,12 +966,12 @@ body:not(.three) #indoors,#indoors[hidden]{display:none}
     document.body.classList.toggle("walking", walk);
     $("gait").textContent = walk ? "Fly" : "Walk"; $("gait").title = walk ? "Take off" : deep.town.indoors ? "Stand on the floor" : "Stand on the street"; doors();
   }
-  // The one building that can be entered: the button shows near its door and, inside, leads out again.
+  // One button for what a place offers: near the Law Library it leads in and out, near Michigan Stadium it starts and ends a game.
   function doors() {
-    const b = $("indoors"), t = deep.town, inside = t.indoors; document.body.classList.toggle("indoors", inside); b.hidden = !(inside || t.nearDoor());
-    b.textContent = inside ? "Go outside" : "Go inside the Law Library";
+    const b = $("indoors"), t = deep.town, inside = t.indoors; document.body.classList.toggle("indoors", inside); b.hidden = !(inside || t.nearDoor() || t.nearStadium());
+    b.textContent = inside ? "Go outside" : t.nearDoor() ? "Go inside the Law Library" : t.playing ? "End the game" : "Game day";
   }
-  $("indoors").onclick = async () => { if (deep.town.indoors) deep.town.out(); else { say("Opening the reading room…", 0); await deep.town.go(); say(""); } doors(); saveHash(); };
+  $("indoors").onclick = async () => { const t = deep.town; if (t.indoors) t.out(); else if (!t.nearDoor()) await t.play(!t.playing); else { say("Opening the reading room…", 0); await deep.town.go(); say(""); } doors(); saveHash(); };
   $("gait").onclick = () => deep.town.nav.setMode(deep.town.nav.mode === "walk" ? "fly" : "walk");
   async function enter() {
     if (deep.on || deep.busy) return;
@@ -1149,6 +1149,7 @@ body:not(.three) #indoors,#indoors[hidden]{display:none}
   // name, other words that find it, latitude, longitude, and where the 3D view stands: heading, metres away, metres up, and the height it looks at
   const SIGHTS = [
     ["Michigan Stadium", "big house football", 42.26587, -83.748722, 40, 330, 150, 14],
+    ["Game day at the Big House", "michigan stadium football crowd teams", 42.26587, -83.748722, "game"],
     ["Burton Memorial Tower", "bell carillon", 42.279437, -83.738713, 15, 150, 42, 34],
     ["Hill Auditorium", "", 42.279078, -83.73905, 8, 125, 34, 10],
     ["Angell Hall", "", 42.276766, -83.740089, 82, 150, 62, 9],
@@ -1171,6 +1172,7 @@ body:not(.three) #indoors,#indoors[hidden]{display:none}
   const sight = async (s) => {
     pin = null; shapes = []; drawOverlay(); $("info").classList.remove("open");
     if (s[4] === "inside") { if (!deep.on) { setView(s[3], s[2], 18, true); await enter(); } if (deep.on) await deep.town.go(); return; }
+    if (s[4] === "game") { if (!deep.on) { setView(s[3], s[2], 18, true); await enter(); } if (deep.on) { deep.town.sight(s[3], s[2], 62, 150, 62, 4); await deep.town.play(); } return; }
     if (!deep.on) setView(s[3], s[2], 17.4); else deep.town.sight(s[3], s[2], ...s.slice(4));
   };
   $("sights").innerHTML = SIGHTS.map((s, i) => `<button class="btn" data-i="${i}">${esc(s[0])}</button>`).join("");
