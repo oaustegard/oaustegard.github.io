@@ -50,5 +50,5 @@ To run the page locally, serve the root of this repository (`python3 -m http.ser
 Every published change needs a new build id, such as `2027-01-15-a`, in `build.json` and in the two places in `index.html` that contain the old one. A cached copy of the page reloads itself when its build id
 differs from the one in `build.json`.
 
-The sharp road edges near the camera and the moving cars are drawn by code that this page shares with the map of Bergen, described in [`../shared/README.md`](../shared/README.md).
+The sharp road edges and raised kerbs near the camera and the moving cars are drawn by code that this page shares with the map of Bergen, described in [`../shared/README.md`](../shared/README.md).
 `js/turf.js` grows the blades of grass on lawns near the camera. The number of blades follows the level of detail, which the page sets from the frame rate. `?detail=low` in the address fixes the lowest level, with a coarser picture, fewer distant trees and no blades, and `?detail=high` the highest.

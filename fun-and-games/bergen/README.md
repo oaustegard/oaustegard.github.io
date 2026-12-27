@@ -2,7 +2,7 @@
 
 This page shows Bergen, Norway, with its seven mountains, and the coast north of it, with the municipality of Alver as far as the refinery at Mongstad, in 3D, to walk, fly, cycle or ski
 through. The ground, roofs and trees come from the laser survey
-by Kartverket, the national mapping authority. The streets and building outlines come from OpenStreetMap, and the weather from MET Norway. Live at https://austegard.com/fun-and-games/bergen/
+by Kartverket, the national mapping authority. The streets and building outlines come from OpenStreetMap, surveyed kerbs from the national road database NVDB, and the weather from MET Norway. Live at https://austegard.com/fun-and-games/bergen/
 
 It needs a browser with WebGL 2. W, A, S and D move, E and Q go up and down, dragging looks around, and F switches between
 walking and flying. A touch screen gets an on-screen stick for the right thumb, or for the left one if that is chosen in the Speed or Bike menu. The Tours menu has guided tours and four bus trips to and from Flatøy, an island 15 km north of the city. The Ride menu has the
@@ -24,4 +24,4 @@ To run the page locally, serve the root of this repository (`python3 -m http.ser
 Every published change needs a new build id, such as `2026-12-23-b`, in `build.json` and in the two places in `index.html` that hold the old one. A cached copy of the page reloads itself when its build id
 differs from the one in `build.json`.
 
-The sharp road edges and raised kerbs near the camera and the moving cars are drawn by code that both 3D maps use, described in [`../shared/README.md`](../shared/README.md). `js/strips.js` puts the raised kerbs on this page's ground.
+The sharp road edges and raised kerbs near the camera and the moving cars are drawn by code that this page shares with the map of Montgomery County and Washington, described in [`../shared/README.md`](../shared/README.md). `js/strips.js` decides which kerbs stand at the moment and lifts walkers, riders and parked cars with them.

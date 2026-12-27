@@ -34,15 +34,15 @@ The boats, ferries, steps and boathouses at Flatøy, the white farmhouse, the ba
 
 The folder `region/` has the rest of the land on the page, as far north as Mongstad, cut into squares of 2 km. A file such as `-7_14.bin.gz` holds one
 square, named by its column and row counted from the centre of Bergen: ground, roofs, trees, lakes, bridges, street lamps and boats. `wide.bin.gz` has the hills beyond them, `homes.bin.gz` the houses
-as seen from far away, `roads.bin.gz` the main roads, `ways/` the lines of all roads and footpaths in squares of 4 km, and `index.json` the list of squares and the place names.
-`edges/` has the outlines of the roads in squares of 1 km, worked out from OpenStreetMap and NVDB, and is a derived database under the ODbL.
+as seen from far away, `roads.bin.gz` the main roads, `ways/` the lines of all roads and footpaths in squares of 4 km, and `index.json` the list of squares, the files in `edges/` and the place names.
+`edges/` has the outlines of the roads in squares of 1 km, named by column and row and a hash of the content. They are worked out from OpenStreetMap and NVDB. The folder is a derived database under the ODbL, and anyone reusing it should credit Statens vegvesen for NVDB too.
 `crossings.json` has the decks, towers and cables of Sotra Bridge and Askøy Bridge, measured on the surface model of Kartverket along the roads of OpenStreetMap and NVDB.
 `mongstad.json` has the refinery at Mongstad, which `js/refinery.js` draws: tanks, columns, chimneys, pipe bridges, machinery, jetty and tankers. Their places and heights are from the surface model of Kartverket, partly traced by hand on a picture of it, and the positions of the tanks and the tallest chimneys are from OpenStreetMap. No photograph is in the file; a published one was looked at to tell the red tanks from the white.
 `rail.bin.gz` has the railway and light rail tracks from OpenStreetMap, with the wagons, containers and coaches that the survey shows on them.
 `trips.bin.gz` has the roads and stops of four bus trips from Entur, laid on the roads of OpenStreetMap at the heights of the survey, or of NVDB at the twelve places linked in the table.
 `runs.json` has the routes of the two ski runs and of the path down Håøy, worked out from the survey and from the buildings, water, paths and railway of OpenStreetMap.
 In all the files of `region/`, terrain, roofs and
-trees are from Kartverket; footprints, roads, water, lamps and place names are from OpenStreetMap, except for the road heights and the piece of road listed under NVDB in the table; ground colours are
+trees are from Kartverket; footprints, roads, water, lamps and place names are from OpenStreetMap, except for the road heights, the piece of road and the kerbs, traffic islands and crosswalks listed under NVDB in the table; ground colours are
 from Copernicus Sentinel, and so is whether a tree is leafy, spruce or pine, together with the forest map. Each file in `region/` carries the licences that the table gives for its sources. In `region/`, too, the colours of some houses
 near the centre of Bergen were sampled from "View of Bergen from Fløyen", and those of the 145 buildings at Flatøy in `homes.bin.gz` from the aerial photographs of 1996.
 
