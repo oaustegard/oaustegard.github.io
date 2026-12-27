@@ -36,6 +36,7 @@ The folder `region/` has the rest of the land on the page, as far north as Mongs
 square, named by its column and row counted from the centre of Bergen: ground, roofs, trees, lakes, bridges, street lamps and boats. `wide.bin.gz` has the hills beyond them, `homes.bin.gz` the houses
 as seen from far away, `roads.bin.gz` the main roads, `ways/` the lines of all roads and footpaths in squares of 4 km, and `index.json` the list of squares and the place names.
 `crossings.json` has the decks, towers and cables of Sotra Bridge and Askøy Bridge, measured on the surface model of Kartverket along the roads of OpenStreetMap and NVDB.
+`mongstad.json` has the tanks, columns, stacks, pipe racks, plant, jetty and berthed ships of the refinery at Mongstad, measured on the surface model of Kartverket, with the tanks and the tallest stacks located by OpenStreetMap.
 `rail.bin.gz` has the railway and light rail tracks from OpenStreetMap, with the wagons, containers and coaches that the survey shows on them.
 `trips.bin.gz` has the roads and stops of four bus trips from Entur, laid on the roads of OpenStreetMap at the heights of the survey, or of NVDB at the twelve places linked in the table.
 `runs.json` has the routes of the two ski runs and of the path down Håøy, worked out from the survey and from the buildings, water, paths and railway of OpenStreetMap.
