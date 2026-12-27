@@ -3,10 +3,11 @@
 import * as T from "../../fun-and-games/moco/vendor/three-lite.js";
 import { U, mat } from "../../fun-and-games/moco/js/glsl.js";
 import { unpack, bitmap } from "../../fun-and-games/moco/js/data.js";
-import { scene, shadowScene, texture, kerbU } from "../../fun-and-games/moco/js/world.js";
+import { scene, shadowScene, texture, kerbU, edgeU, riseU } from "../../fun-and-games/moco/js/world.js";
 import { nearby } from "../../fun-and-games/moco/js/props.js";
 import { Crew, Region } from "../../fun-and-games/moco/js/cells.js";
 import { Kerbs } from "../../fun-and-games/shared/kerbs.js";
+import { Edges } from "../../fun-and-games/shared/edges.js";
 import { Ways } from "../../fun-and-games/shared/ways.js";
 import { sight } from "../../fun-and-games/shared/fleet.js";
 import * as Sky from "../../fun-and-games/moco/js/sky.js";
@@ -43,6 +44,8 @@ export async function build(canvas, hooks, at) {
   const wide = crew.ask("wide", { url: `${DATA}wide.bin.gz?${index.tag}` }); wide.catch(() => {}); const sat = texture(await bitmap(`${DATA}sat.webp?${index.tag}`)); hooks.step(.15);
   U.uNoise.value = Sky.noiseTexture(); const dot = (v) => Object.assign(new T.DataTexture(new Uint8Array(v), 1, 1, T.RGBAFormat), { needsUpdate: true }); U.uGB.value = dot([0, 0, 255, 255]); U.uLamp.value = dot([0, 0, 0, 0]);
   const region = new Region({ index, crew, sat, small, log, base: index.base }), kerbs = region.kerbs = new Kerbs(T, small ? { half: 128, size: 1024 } : { half: 256, size: 2048 }); for (const k in kerbU) kerbU[k].value = kerbs.uniforms[k].value;
+  // the city's own lines along its streets, and the kerbs that stand up along them; where a block has none, the width in OpenStreetMap decides, as before
+  const edges = region.edges = new Edges(T, { ...(small ? { half: 128, size: 1024 } : { half: 256, size: 2048 }), base: index.base + "edges/", cells: index.edges, load: unpack, log }); for (const k in edgeU) edgeU[k].value = edges.uniforms[k].value; if (small) riseU.uRise.value.set(60, 105);
   const ways = region.ways = new Ways({ base: DATA + "ways/", load: unpack, kerbs, reach: small ? 700 : 1200, log }), W = await wide, [bx0, by0, bx1, by1] = W.box; U.uFarB.value.set(bx0, by1, bx1 - bx0, by1 - by0); region.setWide(W); hooks.step(.25); scene.add(Sky.skyDome());
 
   // The reading room of the Law Library is a scene of its own (reading-room.js). `inner` is that room while the camera is in it.
@@ -92,7 +95,7 @@ export async function build(canvas, hooks, at) {
     const dt = dtFix ?? Math.min(.1, (now - last) / 1000 || .016); last = now; simT += dt; U.uTime.value = simT; resize();
     if (inner) { nav.update(dt); inner.keep(nav.p); cam.position.copy(nav.p); cam.near = .08; cam.updateProjectionMatrix(); cam.updateMatrixWorld(true); R.info.reset(); R.setRenderTarget(null); R.clear(); R.render(inner.scene, cam); frames++; pf.tris = R.info.render.triangles; pf.calls = R.info.render.calls; hooks.frame?.(); pace(dt, dtFix); if (now - seen > 400) { seen = now; hooks.view?.(); } return; }
     region.riders = nav.mode === "walk" ? [nav.p] : null; nav.update(dt); game?.update(simT, cam.position);
-    if (region.update(cam.position, simT, tiers[tier].tree, now)) { sm2 = null; for (const id of lines.keys()) draw(id); } nearby(cam.position, tiers[tier].tree); const p = cam.position, clr = Math.max(.5, p.z - region.at(p.x, p.y)); cam.near = nav.mode === "walk" ? .2 : clamp(clr * .08, .3, 6); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true); sight.look(cam); ways.update(p.x, p.y); kerbs.update(R, p.x, p.y, clr < 220);
+    if (region.update(cam.position, simT, tiers[tier].tree, now)) { sm2 = null; for (const id of lines.keys()) draw(id); } nearby(cam.position, tiers[tier].tree); const p = cam.position, clr = Math.max(.5, p.z - region.at(p.x, p.y)); cam.near = nav.mode === "walk" ? .2 : clamp(clr * .08, .3, 6); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true); sight.look(cam); ways.update(p.x, p.y); { const low = clr < 220 && !Q.has("plain"), known = edges.update(R, p.x, p.y, low); region.raise(p, known, dt); kerbs.update(R, p.x, p.y, low && !known); }
     R.info.reset(); const day = sun.z > .004; U.uShadowOn.value = day ? 1 : 0;
     if (day) {
       const e = cam.matrixWorld.elements, fx = -e[8], fy = -e[9], gz = region.at(p.x, p.y); if (clr < 160) shade(SM[0], p.x + fx * 55, p.y + fy * 55, gz + 6); else if (frames < 2 || SM[0].u.value.elements[15] !== 0) SM[0].u.value.set(0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -134,6 +137,6 @@ export async function build(canvas, hooks, at) {
   };
   const late = (name, f) => unpack(`${DATA}${name}.bin.gz?${index.tag}`).then((d) => region[f](d)).catch((e) => log(name + " failed", { e: String(e).slice(0, 200) }));
   const marks = fetch(`${DATA}landmarks.json?${index.tag}`).then((r) => r.json()).then((d) => { landmarks(d, small, (x, y) => region.at(x, y)); const h = floor(d), land = region.at.bind(region), foot = region.step.bind(region); region.at = (x, y) => h(x, y) ?? land(x, y); region.step = (x, y, z) => h(x, y) ?? foot(x, y, z); }).catch((e) => log("landmarks failed", { e: String(e.stack || e).slice(0, 300) }));
-  const [x, y] = toXY(at.lon, at.lat), edges = Promise.all([late("roads", "setRoads"), ways.ready.then(() => Promise.all(ways.update(x, y)))]);
-  await region.settle({ x, y, z: 100 }, small ? 500 : 1100, (k) => hooks.step(.25 + .75 * k)); await edges; await marks; log("ready", { ms: Math.round(performance.now() - t0), blocks: region.all.size }); late("homes", "setHomes"); return town;
+  const [x, y] = toXY(at.lon, at.lat), linework = Promise.all([late("roads", "setRoads"), ways.ready.then(() => Promise.all(ways.update(x, y))), ...edges.fetch(x, y)]);
+  await region.settle({ x, y, z: 100 }, small ? 500 : 1100, (k) => hooks.step(.25 + .75 * k)); await linework; await marks; log("ready", { ms: Math.round(performance.now() - t0), blocks: region.all.size }); late("homes", "setHomes"); return town;
 }
