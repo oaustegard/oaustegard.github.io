@@ -2,6 +2,7 @@
 import * as T from "../vendor/three-lite.js";
 import { U, mat, depthMat } from "./glsl.js";
 import { KERBS } from "../../shared/kerbs.js";
+import { EDGES } from "../../shared/edges.js";
 
 export const scene = new T.Scene(), shadowScene = new T.Scene(); scene.matrixWorldAutoUpdate = true; shadowScene.matrixWorldAutoUpdate = false;
 // Every caster gets a twin in the shadow scene that shares its geometry and world matrix.
@@ -12,7 +13,7 @@ export function shed(t) { t.onUpdate = () => { const i = t.image; if (i?.close) 
 
 // ---- ground ---------------------------------------------------------------------------------------------------------
 const GVS = /* glsl */`in vec3 position; in vec2 nrm; out vec3 vR; out vec3 vN; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vR = w.xyz - cameraPosition; vN = vec3(nrm, sqrt(max(1. - dot(nrm, nrm), .02))); gl_Position = project(vR); }`;
-const GFS = KERBS + /* glsl */`
+const GFS = KERBS + EDGES + /* glsl */`
 in vec3 vR; in vec3 vN; uniform sampler2D uGA, uMid, uFar; uniform float uLevel, uPlain; uniform vec4 uMidB, uFarB;
 vec3 img(sampler2D t, vec2 u){ vec3 c = texture(t, u).rgb; return c * c * .25; }
 void main(){
@@ -28,9 +29,9 @@ void main(){
   vec2 ce = min(cu, 1. - cu); float core = step(-.0005, min(ce.x, ce.y));
   if (core > 0.) {
     vec3 a = (texture(uGA, cu).rgb - .50196) * 10.625, b = texture(uGB, cu).rgb; float wide = max(fwidth(w.x) + fwidth(w.y), .02), px = min(wide, 4.);   // the maps only know the first five metres from an edge
-    float curb = uPlain < .5 ? roadEdge(w.xy, a.r, a.g, a.b) : 0.;
+    float curb, sure = surveyed(w.xy, a.r, a.g, a.b, curb); if (sure <= 0. && uPlain < .5) curb = roadEdge(w.xy, a.r, a.g, a.b);
     #define M(v) smoothstep(-px - .12, px + .12, v)
-    float road = smoothstep(-px * .5 - .02, px * .5 + .02, a.r), paved = M(a.g), green = M(a.b), sett = smoothstep(.35, .65, b.r), forest = smoothstep(.35, .65, b.g); ao = b.b * b.b * .15 + b.b * .85;
+    float road = smoothstep(-px * .5 - .02, px * .5 + .02, a.r), paved = mix(M(a.g), smoothstep(-px * .5 - .02, px * .5 + .02, a.g), sure), green = M(a.b), sett = smoothstep(.35, .65, b.r), forest = smoothstep(.35, .65, b.g); ao = b.b * b.b * .15 + b.b * .85;
     float near = exp(-d / 90.);
     vec3 grit = vec3(.165, .16, .15) * (.72 + .5 * g2 + .25 * g1 * near);
     vec3 c = mix(grit, alb * 1.05, 1.);
@@ -48,7 +49,7 @@ void main(){
     // The edge of the road: a kerb with its gutter where there is a pavement within three metres, else a worn strip between the asphalt and the grass.
     if (d < 260. && a.r > -1. && a.r < 1.4) {
       vec2 wx = dFdx(w.xy), wy = dFdy(w.xy); float rx = dFdx(a.r), ry = dFdy(a.r), dt = wx.x * wy.y - wx.y * wy.x; vec2 o = -vec2(rx * wy.y - ry * wx.y, ry * wx.x - rx * wy.x) / (abs(dt) < 1e-7 ? 1e-7 : dt); o /= max(length(o), .5); float e = -a.r, aa = px * .5 + .008;
-      float g0 = (textureLod(uGA, coreUV(w.xy + o * (.9 - e)), 0.).g - .50196) * 10.625, g1b = (textureLod(uGA, coreUV(w.xy + o * (2.8 - e)), 0.).g - .50196) * 10.625, town = max(curb, smoothstep(-.5, .1, max(g0, g1b))) * exp(-d / 200.);
+      float g0 = (textureLod(uGA, coreUV(w.xy + o * (.9 - e)), 0.).g - .50196) * 10.625, g1b = (textureLod(uGA, coreUV(w.xy + o * (2.8 - e)), 0.).g - .50196) * 10.625, town = max(curb, smoothstep(-.5, .1, max(g0, g1b)) * (1. - sure)) * exp(-d / 200.);
       float kb = smoothstep(-aa, aa, e) * smoothstep(.17 + aa, .17 - aa, e), pan = smoothstep(-.42 - aa, -.42 + aa, e) * smoothstep(aa, -aa, e), lip = smoothstep(.035 + aa, .02, abs(e + .02)) * min(1., .05 / max(px, .02));
       c = mix(c, vec3(.2, .197, .19) * (.8 + .35 * g2), pan * town * .75); c = mix(c, vec3(.33, .325, .31) * (.85 + .25 * g2), kb * town); c *= 1. - .55 * lip * town;
       float worn = smoothstep(-aa, aa, e) * smoothstep(.55, .2, e + (g1 - .5) * .35) * green * (1. - town); c = mix(c, vec3(.15, .135, .105) * (.7 + .5 * g1), worn * .7);
@@ -69,7 +70,8 @@ const DVS = /* glsl */`in vec3 position; void main(){ gl_Position = project((mod
 export const plainDepth = depthMat(DVS);
 // The ground's material. Level 1 is the detailed ground of a block, 2 the coarse land around; `box` is what tex.mid covers, `more` replaces uniforms.
 export const kerbU = { uKerb: { value: null }, uKerbB: { value: new T.Vector4() } };     // filled in by main.js
-export const groundMat = (tex, level, box, more = {}) => mat(GVS, GFS, { ...kerbU, uGA: { value: tex.ga }, uMid: { value: tex.mid }, uFar: { value: tex.far }, uLevel: { value: level }, uPlain: { value: 0 }, uMidB: { value: new T.Vector4(box[0], box[3], box[2] - box[0], box[3] - box[1]) }, ...more });
+export const edgeU = { uEdge: { value: null }, uEdgeB: { value: new T.Vector4() } };     // also filled in by main.js, where surveyed outlines exist
+export const groundMat = (tex, level, box, more = {}) => mat(GVS, GFS, { ...kerbU, ...edgeU, uGA: { value: tex.ga }, uMid: { value: tex.mid }, uFar: { value: tex.far }, uLevel: { value: level }, uPlain: { value: 0 }, uMidB: { value: new T.Vector4(box[0], box[3], box[2] - box[0], box[3] - box[1]) }, ...more });
 
 // ---- buildings ------------------------------------------------------------------------------------------------------
 const BHEAD = /* glsl */`uniform highp sampler2D uB; vec4 bt(int b, int k){ return texelFetch(uB, ivec2((b % 512) * 4 + k, b / 512), 0); }`;
