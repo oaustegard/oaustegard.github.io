@@ -1,7 +1,8 @@
-// Sun position over Bethesda, an atmosphere computed on the CPU into a small lookup texture, clouds, exposure.
+// Sun position over Bethesda, or wherever here() puts it, an atmosphere computed on the CPU into a small lookup texture, clouds, exposure.
 import * as T from "../vendor/three-lite.js";
 import { U, mat } from "./glsl.js";
-const LAT = 38.98 * Math.PI / 180, LON = -77.1;
+let LAT = 38.98 * Math.PI / 180, LON = -77.1;
+export function here(lat, lon) { LAT = lat * Math.PI / 180; LON = lon; }
 // Direction to the sun in scene axes (x east, y north, z up) for a UTC time.
 // Norwegian flags go up at 8, from November to February at 9, and come down at sunset, at 21 at the latest. Here they also wait for sunrise.
 // Returns 0 when the flag is down, 1 when it flies, and values between while it is on its way, which takes about four minutes.

@@ -66,5 +66,50 @@ module.exports = {
       await sleep(400);
       expect(await page.evaluate(() => window.__xss)).toBeUndefined();
     },
+  }, {
+    name: 'searching for the Big House finds Michigan Stadium and goes there',
+    before: async ({ ctx, mock }) => { await noTiles(ctx); await noRecords(mock); await mock('https://geocode.arcgis.com/**', { json: { candidates: [] } }); },
+    async run({ page, expect, sleep }) {
+      await page.waitForFunction(() => window.__map);
+      await page.fill('#q', 'the big house');
+      await expect(page.locator('#results li').first()).toContainText('Michigan Stadium', { timeout: 6000 });
+      await page.press('#q', 'Enter');
+      await page.waitForFunction(() => /^#17\.40\/42\.2658\d\/-83\.7487\d/.test(location.hash), null, { timeout: 15000 });
+    },
+  }, {
+    // The blocks come from a public bucket and are left out here: this is the way in and out, over the ground and the landmark models that the site itself holds.
+    name: 'the 3D button opens the city, a landmark button flies to it, and 2D goes back to that spot on the map',
+    url: '/deepzoom/ann-arbor-real-estate.html?detail=low#17.00/42.28080/-83.74830/osm/c', viewport: { width: 900, height: 520 },
+    before: async ({ ctx, mock }) => { await noTiles(ctx); await noRecords(mock); await ctx.route(/\/maps\/annarbor\//, (r) => r.abort()); },
+    async run({ page, expect, sleep }) {
+      await page.waitForFunction(() => window.__map);
+      await page.click('#deep');
+      await expect(page.locator('body')).toHaveClass(/three/, { timeout: 60000 });
+      await page.waitForFunction(() => location.hash.includes('/3d,'), null, { timeout: 15000 });
+      if (await page.locator('#layersToggle').isVisible()) await page.click('#layersToggle');
+      await page.locator('#sights button', { hasText: 'Michigan Stadium' }).click();
+      await page.waitForFunction(() => Math.abs(+location.hash.split('/')[1] - 42.2636) < .002, null, { timeout: 30000 });
+      await page.click('#deep');
+      await sleep(600);
+      const [, lat, lon] = await page.evaluate(() => location.hash.slice(1).split('/').map(Number));
+      expect(Math.hypot(lat - 42.2658, (lon + 83.7487) * .74)).toBeLessThan(.0015);
+    },
+  }, {
+    name: 'searching for the reading room leads into the Law Library, its link leads back there, and the button leads out',
+    url: '/deepzoom/ann-arbor-real-estate.html?detail=low#17.00/42.27420/-83.73930/osm/c', viewport: { width: 640, height: 420 }, timeout: 90000,
+    before: async ({ ctx, mock }) => { await noTiles(ctx); await noRecords(mock); await mock('https://geocode.arcgis.com/**', { json: { candidates: [] } }); await ctx.route(/\/maps\/annarbor\//, (r) => r.abort()); },
+    async run({ page, expect, sleep }) {
+      await page.waitForFunction(() => window.__map);
+      await page.fill('#q', 'reading room');
+      await expect(page.locator('#results li').first()).toContainText('Law Library reading room', { timeout: 6000 });
+      await page.press('#q', 'Enter');
+      await expect(page.locator('#indoors')).toHaveText('Go outside', { timeout: 60000 });
+      await sleep(1200);
+      const link = page.url(); expect(link).toContain('/3d,');
+      await page.goto('about:blank'); await page.goto(link);
+      await expect(page.locator('#indoors')).toHaveText('Go outside', { timeout: 60000 });
+      await page.locator('#indoors').click();
+      await expect(page.locator('#indoors')).toHaveText('Go inside the Law Library');
+    },
   }],
 };

@@ -9,6 +9,12 @@
 <meta name="twitter:card" content="summary_large_image">
 <title>Ann Arbor Real Estate</title>
 <link rel="icon" href="/favicon.ico" sizes="any">
+<script src="https://experiments.austegard.com/gpu-bridge/web/relay.js"></script>
+<script>
+globalThis.Relay && Relay.start({ page: "ann-arbor-real-estate", build: "2026-12-27-a" });
+// A copy of this page from the browser's cache reloads itself once when a newer one is out.
+fetch("ann-arbor-3d/build.json", { cache: "no-store" }).then((r) => r.json()).then(({ build }) => { const k = "a2:build:" + build; if (build !== "2026-12-27-a" && !sessionStorage.getItem(k)) { sessionStorage.setItem(k, "1"); location.reload(); } }).catch(() => {});
+</script>
 <script src="https://cdn.jsdelivr.net/npm/openseadragon@6.1.1/build/openseadragon/openseadragon.min.js"></script>
 <style>
 :root{--bg:#eef0f2;--ink:#1f2630;--muted:#646d78;--line:#c5ccd3;--accent:#00274c;--gold:#c99700;--hl:#d9480f;
@@ -42,7 +48,8 @@ button,input,select{font:inherit;color:inherit}
 #results .msg{color:var(--muted);cursor:default}
 
 /* layers */
-#layers{position:absolute;right:12px;top:12px;z-index:25;width:270px;padding:10px 12px;max-height:calc(100% - 240px);overflow:auto}
+#layers{position:absolute;right:12px;top:12px;z-index:25;width:270px;padding:10px 12px;max-height:calc(100% - 268px);overflow:auto}     /* ends above #ctrl */
+.three #layers{max-height:calc(100% - 312px)}
 #layers h2{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:2px 0 6px;font-weight:600}
 #layers h2+div{margin-bottom:10px}
 #layers label{display:flex;align-items:center;gap:7px;padding:2px 0;cursor:pointer}
@@ -107,6 +114,31 @@ button,input,select{font:inherit;color:inherit}
 #hl path.auc.sel{stroke:var(--hl);stroke-width:3}
 #hl g.ls text{font-size:11px;font-weight:600;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:3px}
 
+/* the 3D view: a canvas over the map, which keeps its size and place underneath */
+#town{position:absolute;inset:0;z-index:3;width:100%;height:100%;display:block;outline:none;touch-action:none;opacity:0;visibility:hidden;transition:opacity .35s,visibility .35s}
+.three #town{opacity:1;visibility:visible}
+.three :is(#fade,#scale,#hl .geo,.flat),body:not(.three) .deep{display:none!important}
+#ctrl button.txt{font-size:13px;font-weight:650;letter-spacing:-.02em;padding:0}
+#ctrl button[aria-busy=true]{color:var(--muted);cursor:progress}
+#layers select{border:1px solid var(--line);background:transparent;border-radius:5px;padding:3px 4px;font-size:12px;margin-left:auto}
+#sights{display:flex;flex-wrap:wrap;gap:5px}
+#layers output{font-size:12px;color:var(--muted);margin-left:auto;font-variant-numeric:tabular-nums}
+#say{position:absolute;left:50%;bottom:44px;translate:-50% 0;z-index:24;margin:0;padding:7px 13px;max-width:calc(100vw - 24px);width:max-content;text-align:center;pointer-events:none}
+#say:empty{display:none}
+#indoors{position:absolute;left:50%;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 34px);translate:-50% 0;z-index:23;padding:10px 16px;min-height:44px;font:inherit;font-weight:650;color:var(--ink);cursor:pointer}
+body:not(.three) #indoors,#indoors[hidden]{display:none}
+@media (pointer:coarse){#indoors{bottom:calc(max(12px,env(safe-area-inset-bottom)) + 162px)}.indoors #say{bottom:224px}}
+.indoors #say{bottom:96px}
+#stick,#lift{position:absolute;z-index:20;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 34px);display:none;-webkit-user-select:none;user-select:none;touch-action:none}
+#stick{right:max(16px,env(safe-area-inset-right));width:112px;height:112px;border-radius:50%;border:1px solid rgb(255 255 255/.55);background:rgb(20 28 36/.32)}
+#stick i{position:absolute;inset:34px;border-radius:50%;background:rgb(255 255 255/.72)}
+#lift{left:max(16px,env(safe-area-inset-left));gap:10px}
+#lift button{width:50px;height:50px;border-radius:50%;border:1px solid rgb(255 255 255/.55);background:rgb(20 28 36/.42);color:#fff;touch-action:none}
+@media (pointer:coarse){.three #stick{display:block}.three:not(.walking) #lift{display:grid}.three #ctrl{bottom:auto;top:70px}.three #layers{max-height:calc(100% - 100px)}.three:has(#info.open) :is(#stick,#lift){display:none}.three #say{bottom:178px}}
+@media (pointer:coarse) and (min-width:641px){.three #ctrl{top:auto;bottom:160px}.three #layers{max-height:calc(100% - 438px)}}
+@media (pointer:coarse) and (min-width:641px) and (max-height:620px){.three #ctrl{flex-direction:row;top:64px;right:294px;bottom:auto}.three #layers{max-height:calc(100% - 182px)}}     /* a phone held sideways */
+@media (prefers-reduced-motion:reduce){#town{transition:none}}
+
 @media (max-width:640px){
   #top{width:calc(100vw - 70px)}
   #top h1{display:none}
@@ -124,6 +156,7 @@ button,input,select{font:inherit;color:inherit}
 </head>
 <body>
 <div id="map" aria-label="Map"></div>
+<canvas id="town" tabindex="0" aria-label="Ann Arbor in 3D. Use W, A, S and D to move and the arrow keys to turn. Click a house for its records."></canvas>
 <svg id="fade" aria-hidden="true"><defs><radialGradient id="fg" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1">
   <stop offset="0" stop-color="var(--fade)" stop-opacity="0"/><stop offset=".78" stop-color="var(--fade)" stop-opacity="0"/>
   <stop offset=".86" stop-color="var(--fade)" stop-opacity=".45"/><stop offset="1" stop-color="var(--fade)" stop-opacity=".88"/>
@@ -144,17 +177,26 @@ button,input,select{font:inherit;color:inherit}
 <button id="layersToggle" aria-controls="layers" aria-expanded="false" title="Layers">&#9776;</button>
 <div id="layers" class="card">
   <button class="x" aria-label="Close layers">&times;</button>
-  <h2>Base map</h2>
-  <div id="bases"></div>
-  <h2>On top of the base map</h2>
-  <div id="mix"></div>
-  <h2>Records</h2>
-  <div id="records"></div>
-  <h2>Environment and safety</h2>
-  <div id="env"></div>
-  <h2>Boundaries</h2>
-  <div id="bounds"></div>
-  <p class="hint" id="zoomHint"></p>
+  <h2 class="deep">Landmarks</h2>
+  <div class="deep" id="sights"></div>
+  <h2 class="deep">Light</h2>
+  <div class="deep">
+    <label>Season <select id="season"><option value="spring">Spring</option><option value="summer" selected>Summer</option><option value="autumn">Autumn</option><option value="winter">Winter, bare trees</option></select></label>
+    <label>Time of day <output id="hourTxt" for="hour"></output></label>
+    <input type="range" id="hour" min="5" max="22" step="0.25" value="15.5" aria-label="Time of day">
+    <p class="hint">Roofs and large buildings have the colors in the city's aerial photos of 2015 to 2026. About 850 houses have the colors in a street photo of that house. Every other house has guessed colors, borrowed from a similar photographed house. Doors, windows and shutters are guessed too.</p>
+  </div>
+  <h2 class="flat">Base map</h2>
+  <div id="bases" class="flat"></div>
+  <h2 class="flat">On top of the base map</h2>
+  <div id="mix" class="flat"></div>
+  <h2 class="flat">Records</h2>
+  <div id="records" class="flat"></div>
+  <h2 class="flat">Environment and safety</h2>
+  <div id="env" class="flat"></div>
+  <h2 class="flat">Boundaries</h2>
+  <div id="bounds" class="flat"></div>
+  <p class="hint flat" id="zoomHint"></p>
   <h2>Listings</h2>
   <div id="listings">
     <label><input type="checkbox" id="aucOn">Tax-foreclosure auction <span class="note">Washtenaw County</span></label>
@@ -174,7 +216,14 @@ button,input,select{font:inherit;color:inherit}
 
 <div id="info" class="card" aria-live="polite"></div>
 
+<p id="say" class="card" role="status"></p>
+<button id="indoors" class="card" hidden></button>
+<div id="stick" aria-hidden="true"><i></i></div>
+<div id="lift"><button data-v="1" aria-label="Up">&#9650;</button><button data-v="-1" aria-label="Down">&#9660;</button></div>
+
 <div id="ctrl">
+  <button id="deep" class="txt" title="See the city in 3D" aria-pressed="false">3D</button>
+  <button id="gait" class="txt deep" title="Stand on the street">Walk</button>
   <button id="zin" title="Zoom in" aria-label="Zoom in">+</button>
   <button id="zout" title="Zoom out" aria-label="Zoom out">&minus;</button>
   <button id="locate" title="Go to my location" aria-label="Go to my location">&#9678;</button>
@@ -367,13 +416,17 @@ button,input,select{font:inherit;color:inherit}
   ];
   const ALL = [...BASES, ...OVERLAYS];
 
-  // ── state from the URL hash: #z/lat/lon/base/overlays ─────────────────
-  const state = { base: "osm", on: new Set(OVERLAYS.filter((o) => o.on).map((o) => o.id)), view: null };
+  // ── state from the URL hash: #z/lat/lon/base/overlays, and in 3D also /3d,height,heading,pitch[,walk] ──
+  const deep = { on: false, busy: false, town: null, outline() {}, go: () => false };     // the 3D view, further down
+  const state = { base: "osm", on: new Set(OVERLAYS.filter((o) => o.on).map((o) => o.id)), view: null, cam: null };
   function readHash() {
     const h = location.hash.slice(1).split("/");
     state.view = h.length >= 3 && h.slice(0, 3).every((v) => isFinite(parseFloat(v))) ? h.slice(0, 3).map(Number) : null;
     if (h[3] && BASES.some((b) => b.id === h[3])) state.base = h[3];
     if (h.length >= 5) state.on = new Set(h[4].split("").filter((c) => OVERLAYS.some((o) => o.id === c)));
+    const c = (h[5] || "").split(",");
+    state.cam = state.view && c[0] === "3d" && c.slice(1, 4).length === 3 && c.slice(1, 4).every((v) => v !== "" && isFinite(v))
+      ? { lat: state.view[1], lon: state.view[2], z: +c[1], yaw: +c[2], pitch: Math.max(-85, Math.min(80, +c[3])), walk: c[4] === "walk" } : null;
   }
   readHash();
 
@@ -415,6 +468,7 @@ button,input,select{font:inherit;color:inherit}
   };
 
   function setView(lon, lat, z, immediately = false) {
+    if (deep.on && deep.go(lon, lat, z)) return;
     vp().zoomTo(Math.max(zoomFor(Math.min(z, MAX_Z)), vp().minZoomLevel || 0), null, immediately);
     vp().panTo(toVp(lon, lat), immediately);
   }
@@ -487,9 +541,9 @@ button,input,select{font:inherit;color:inherit}
   }
 
   function attribution() {
-    const parts = [BASES.find((b) => b.id === state.base).attr].filter(Boolean);
+    const parts = deep.on ? [DEEP_ATTR] : [BASES.find((b) => b.id === state.base).attr].filter(Boolean);
     const z = displayZ();
-    for (const o of OVERLAYS) if (state.on.has(o.id) && z >= o.minZ && !parts.includes(o.attr)) parts.push(o.attr);
+    if (!deep.on) for (const o of OVERLAYS) if (state.on.has(o.id) && z >= o.minZ && !parts.includes(o.attr)) parts.push(o.attr);
     if (auction.length) parts.push("Auction parcels <a href='https://www.washtenaw.org/'>Washtenaw County</a>");
     if (listings.length) parts.push("Listings <a href='https://www.rentcast.io/'>RentCast</a>");
     parts.push("Search <a href='https://www.esri.com/'>Esri</a>");
@@ -526,8 +580,8 @@ button,input,select{font:inherit;color:inherit}
   document.querySelector("#layers .x").onclick = () => layersPanel(false);
 
   // ── controls, hash, scale, coordinates ─────────────────────────────────
-  $("zin").onclick = () => vp().zoomBy(2);
-  $("zout").onclick = () => vp().zoomBy(0.5);
+  $("zin").onclick = () => (deep.on ? deep.town.nudge(1) : vp().zoomBy(2));
+  $("zout").onclick = () => (deep.on ? deep.town.nudge(-1) : vp().zoomBy(0.5));
   $("home").onclick = () => home(false);
   $("locate").onclick = () => {
     if (!navigator.geolocation) return;
@@ -543,8 +597,9 @@ button,input,select{font:inherit;color:inherit}
     clearTimeout(hashTimer);
     hashTimer = setTimeout(() => {
       if (!viewer.world.getItemCount()) return;
-      const [lon, lat] = fromVp(vp().getCenter(false));
-      const h = `#${displayZ(false).toFixed(2)}/${lat.toFixed(5)}/${lon.toFixed(5)}/${state.base}/${[...state.on].join("")}`;
+      const c = deep.on && deep.town.get(), [lon, lat] = c ? [c.lon, c.lat] : fromVp(vp().getCenter(false)), k = c ? 6 : 5;
+      const h = `#${(c ? 18 : displayZ(false)).toFixed(2)}/${lat.toFixed(k)}/${lon.toFixed(k)}/${state.base}/${[...state.on].join("")}` +
+        (c ? `/3d,${c.z.toFixed(1)},${c.yaw.toFixed(0)},${c.pitch.toFixed(0)}${c.walk ? ",walk" : ""}` : "");
       if (h !== location.hash) history.replaceState(null, "", h);
       portalLinks();
     }, 300);
@@ -662,6 +717,7 @@ button,input,select{font:inherit;color:inherit}
     const q = (sel) => document.querySelector(`#hl ${sel}`);
     q(".aucs").innerHTML = auction.map((f, i) => `<path class="auc${f === selAuction ? " sel" : ""}" data-a="${i}" d="${f.d ||= ringsD(f.rings)}"/>`).join("");
     q(".shapes").innerHTML = shapes.map((rings) => `<path d="${ringsD(rings)}"/>`).join("");
+    deep.outline();
     placeOverlay();
   }
   function placeOverlay() {
@@ -670,13 +726,13 @@ button,input,select{font:inherit;color:inherit}
     document.querySelector("#hl .aucs").style.display = z >= 11 ? "" : "none";
     const pts = document.querySelector("#hl .pts");
     if (!pin && !listings.length) { if (pts.firstChild) pts.innerHTML = ""; return; }
-    const pt = (lon, lat) => vp().pixelFromPoint(toVp(lon, lat), true);
+    const pt = (lon, lat) => deep.on ? deep.town.screen(lon, lat) || { x: -999, y: -999 } : vp().pixelFromPoint(toVp(lon, lat), true);
     const size = vp().getContainerSize();
     let out = "";
     listings.forEach((l, i) => {
       const p = pt(l.longitude, l.latitude);
       if (p.x < -40 || p.y < -40 || p.x > size.x + 40 || p.y > size.y + 40) return;
-      const label = z >= 15 && l.price ? `<text x="${(p.x + 8).toFixed(1)}" y="${(p.y + 4).toFixed(1)}">${esc(money(l.price, true))}</text>` : "";
+      const label = (deep.on ? p.d < 900 : z >= 15) && l.price ? `<text x="${(p.x + 8).toFixed(1)}" y="${(p.y + 4).toFixed(1)}">${esc(money(l.price, true))}</text>` : "";
       out += `<g class="ls${l === selListing ? " sel" : ""}" data-i="${i}"><circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${z >= 14 ? 6 : 4.5}"/>${label}</g>`;
     });
     if (pin) { const p = pt(...pin); out += `<circle class="pin" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="6"/>`; }
@@ -890,6 +946,104 @@ button,input,select{font:inherit;color:inherit}
   });
   viewer.addHandler("canvas-double-click", () => clearTimeout(clickTimer));
 
+  // ── the city in 3D ──────────────────────────────────────────────────────
+  // ann-arbor-3d/town.js is loaded when it is first asked for. It draws on its own canvas over the map, which stays where it was underneath.
+  const DEEP_ATTR = "3D: buildings © <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a> contributors, <a href='https://docs.overturemaps.org/attribution/'>Overture Maps</a> and " +
+    "<a href='https://www.a2gov.org/'>City of Ann Arbor</a> GIS; heights <a href='https://www.usgs.gov/3d-elevation-program'>USGS 3DEP</a>; colors from City of Ann Arbor aerial photos and from Steve Jensen's street photos at the <a href='https://aadl.org/'>Ann Arbor District Library</a>; land cover Copernicus Sentinel-2";
+  const note = (name, data) => globalThis.Relay?.log?.(name, data);
+  let sayTimer = 0;
+  const say = (text, ms = 4500) => { $("say").textContent = text; clearTimeout(sayTimer); if (text && ms) sayTimer = setTimeout(() => ($("say").textContent = ""), ms); };
+  const coarse = matchMedia("(pointer: coarse)").matches;
+  const spanOf = (z, lat) => vp().getContainerSize().y * CIRC * Math.cos(lat * Math.PI / 180) / (256 * 2 ** z);     // metres of ground from top to bottom of the window
+  function lightUp() {
+    const h = +$("hour").value, m = Math.round(h % 1 * 60);
+    $("hourTxt").textContent = `${(Math.floor(h) + 11) % 12 + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
+    deep.town?.light(h, $("season").value);
+  }
+  $("hour").oninput = $("season").onchange = lightUp;
+  function gait() {
+    const walk = deep.town.nav.mode === "walk";
+    document.body.classList.toggle("walking", walk);
+    $("gait").textContent = walk ? "Fly" : "Walk"; $("gait").title = walk ? "Take off" : deep.town.indoors ? "Stand on the floor" : "Stand on the street"; doors();
+  }
+  // The one building that can be entered: the button shows near its door and, inside, leads out again.
+  function doors() {
+    const b = $("indoors"), t = deep.town, inside = t.indoors; document.body.classList.toggle("indoors", inside); b.hidden = !(inside || t.nearDoor());
+    b.textContent = inside ? "Go outside" : "Go inside the Law Library";
+  }
+  $("indoors").onclick = async () => { if (deep.town.indoors) deep.town.out(); else { say("Opening the reading room…", 0); await deep.town.go(); say(""); } doors(); saveHash(); };
+  $("gait").onclick = () => deep.town.nav.setMode(deep.town.nav.mode === "walk" ? "fly" : "walk");
+  async function enter() {
+    if (deep.on || deep.busy) return;
+    let cam = state.cam, at = cam, span = 0; state.cam = null;
+    if (!at) {
+      // A selected property in view is what the 3D view turns to; otherwise the middle of the map.
+      const c = fromVp(vp().getCenter(true)), b = shapes[0] ? bboxOfRings(shapes[0]) : null, s = b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : pin;
+      const [lon, lat] = s && vp().getBounds(true).containsPoint(toVp(...s)) ? s : c;
+      at = { lon, lat }; span = spanOf(displayZ(), lat);
+    }
+    deep.busy = true; $("deep").setAttribute("aria-busy", "true"); layersPanel(false);
+    try {
+      if (!deep.town) {
+        say("Loading the city in 3D…", 0);
+        const { build, INDEX, inside } = await import("./ann-arbor-3d/town.js");
+        if (!inside(await INDEX, at.lon, at.lat)) { say("The 3D view covers the city of Ann Arbor. Move the map there first."); return; }
+        const town = await build($("town"), { log: note, say, fail: broke, change: () => deep.town && gait(), moved: () => { if (deep.on && hinted < 2) { hinted = 2; say(""); } },
+          step: (k) => say(`Loading the city in 3D… ${Math.round(k * 100)}%`, 0), frame: () => { if (pin || listings.length) placeOverlay(); }, view: () => { saveHash(); coordsDeep(); doors(); },
+          pick: (lon, lat) => { closeResults(); identify(lon, lat); setQuery(`ll=${lat.toFixed(6)},${lon.toFixed(6)}`); } }, at);
+        deep.town = town; lightUp();
+      } else if (!deep.town.covers(at.lon, at.lat)) { say("The 3D view covers the city of Ann Arbor. Move the map there first."); return; }
+      const t = deep.town; deep.on = true; document.body.classList.add("three"); $("deep").textContent = "2D"; $("deep").title = "Back to the map"; $("deep").setAttribute("aria-pressed", "true");
+      if (cam) t.set(cam); else { t.look(at.lon, at.lat, span, 0, -1.5); if (matchMedia("(prefers-reduced-motion: reduce)").matches) t.look(at.lon, at.lat, span); }
+      t.frame(performance.now(), .016); t.start(); drawOverlay(); attribution(); saveHash();
+      if (!cam && t.nav.pitch < -1.4) setTimeout(() => deep.on && !t.indoors && t.look(at.lon, at.lat, span, 1.8), 250);
+      if (!hinted) { hinted = 1; say(coarse ? "Drag to look around, move with the stick, tap a house for its records." : "Drag to look, W A S D to move, Q and E for down and up. Click a house for its records.", 9000); } else say("");
+      if (!coarse) $("town").focus({ preventScroll: true });
+      note("3d on", { ms: t.pf.ms });
+    } catch (e) { broke(e); } finally { deep.busy = false; $("deep").removeAttribute("aria-busy"); }
+  }
+  let hinted = 0;
+  // Back to the map, over the spot the 3D view looked at. With a place given, the map goes there instead.
+  function leave(to) {
+    if (!deep.on) return;
+    const f = deep.town.focus(), z = Math.log2(vp().getContainerSize().y * CIRC * Math.cos(f.lat * Math.PI / 180) / (256 * f.span));
+    deep.on = false; deep.town.stop(); document.body.classList.remove("three", "walking"); $("deep").textContent = "3D"; $("deep").title = "See the city in 3D"; $("deep").setAttribute("aria-pressed", "false"); say("");
+    if (to) setView(...to); else setView(f.lon, f.lat, Math.max(13, Math.min(20, z)), true);
+    drawOverlay(); attribution(); saveHash();
+  }
+  function broke(e) {
+    console.error(e); note("3d failed", { e: String(e?.stack || e).slice(0, 400) });
+    if (deep.on) leave();
+    say(""); showInfo(`<p class="warn">The 3D view could not start: ${esc(e?.message || e)}</p>`);
+  }
+  $("deep").onclick = () => (deep.on ? leave() : enter());
+  function coordsDeep() {
+    const c = deep.town.get(), up = (c.z - deep.town.region.at(deep.town.nav.p.x, deep.town.nav.p.y)) * 3.28084;
+    $("coords").textContent = `${fmt(c.lat, "N", "S")} ${fmt(c.lon, "E", "W")} · ${nf.format(up)} ft up`;
+  }
+  // Selected lots and auction parcels stand on the ground as low outlines.
+  function outlineDeep() {
+    if (!deep.town) return;
+    deep.town.outline("lot", shapes.flat(), [.98, .36, .1], 1.8);
+    deep.town.outline("auction", auction.filter((f) => f !== selAuction).flatMap((f) => f.rings), [.55, .28, .72], 1.2);
+    if (selAuction) deep.town.outline("lot", selAuction.rings, [.98, .36, .1], 1.8);
+  }
+  deep.outline = outlineDeep;
+  // The app's own "go there": an address is seen from its street, a place or a wider view from above. False when 3D does not reach it, and then the map takes over.
+  deep.go = (lon, lat, z) => {
+    if (!deep.town.covers(lon, lat)) { leave([lon, lat, z]); say("The 3D view ends at the city limits."); return true; }
+    if (z >= 17.5) deep.town.visit(lon, lat); else deep.town.look(lon, lat, spanOf(z, lat), 2.5);
+    return true;
+  };
+  { // the thumb stick, and the two buttons that go up and down
+    const el = $("stick"), knob = el.firstElementChild; let id = null;
+    const move = (e) => { if (e.pointerId !== id) return; const b = el.getBoundingClientRect(), x = (e.clientX - b.left) / b.width * 2 - 1, y = 1 - (e.clientY - b.top) / b.height * 2, l = Math.max(1, Math.hypot(x, y)); deep.town.nav.stick = [x / l, y / l]; knob.style.translate = `${x / l * 34}px ${-y / l * 34}px`; };
+    const up = (e) => { if (e.pointerId !== id) return; id = null; deep.town.nav.stick = [0, 0]; knob.style.translate = "0 0"; };
+    el.addEventListener("pointerdown", (e) => { id = e.pointerId; el.setPointerCapture(id); move(e); }); el.addEventListener("pointermove", move);
+    for (const n of ["pointerup", "pointercancel"]) el.addEventListener(n, up);
+    for (const b of $("lift").children) { b.addEventListener("pointerdown", (e) => { b.setPointerCapture(e.pointerId); deep.town.nav.lift = +b.dataset.v; }); for (const n of ["pointerup", "pointercancel"]) b.addEventListener(n, () => { deep.town.nav.lift = 0; }); }
+  }
+
   // ── tax-foreclosure auction parcels: Washtenaw County publishes this year's list as an open layer ──
   async function loadAuction() {
     $("aucMsg").hidden = false; $("aucMsg").textContent = "Loading…";
@@ -980,6 +1134,7 @@ button,input,select{font:inherit;color:inherit}
 
   // Portal searches for the current view. Zillow takes map bounds in its URL; Redfin and Realtor.com take a place.
   function portalLinks() {
+    if (deep.on) return;
     const b = vp().getBounds(false);
     const [w, n] = fromVp(new OSD.Point(b.x, b.y)), [e, s] = fromVp(new OSD.Point(b.x + b.width, b.y + b.height));
     const zs = { mapBounds: { west: +w.toFixed(5), east: +e.toFixed(5), south: +s.toFixed(5), north: +n.toFixed(5) }, isMapVisible: true,
@@ -989,6 +1144,37 @@ button,input,select{font:inherit;color:inherit}
       `<a href="https://www.redfin.com/city/782/MI/Ann-Arbor" target="_blank" rel="noopener">Redfin</a>` +
       `<a href="https://www.realtor.com/realestateandhomes-search/Ann-Arbor_MI" target="_blank" rel="noopener">Realtor.com</a>`;
   }
+
+  // ── well-known places, listed in the 3D panel and found by the search box ──
+  // name, other words that find it, latitude, longitude, and where the 3D view stands: heading, metres away, metres up, and the height it looks at
+  const SIGHTS = [
+    ["Michigan Stadium", "big house football", 42.26587, -83.748722, 40, 330, 150, 14],
+    ["Burton Memorial Tower", "bell carillon", 42.279437, -83.738713, 15, 150, 42, 34],
+    ["Hill Auditorium", "", 42.279078, -83.73905, 8, 125, 34, 10],
+    ["Angell Hall", "", 42.276766, -83.740089, 82, 150, 62, 9],
+    ["Michigan Union", "student union", 42.27521, -83.741113, -62, 120, 36, 16],
+    ["Law Quadrangle", "law quad library school", 42.274423, -83.739418, 20, 190, 80, 10],
+    ["Law Library reading room", "inside interior cook legal research", 42.273856, -83.739373, "inside"],
+    ["The Diag", "", 42.276946, -83.738217, 180, 170, 70, 2],
+    ["Hatcher Graduate Library", "", 42.276199, -83.738185, 180, 130, 26, 16],
+    ["West Hall and the Engineering Arch", "engin arch", 42.275381, -83.736246, -48, 88, 27, 8],
+    ["Rackham Building", "graduate school", 42.280843, -83.738289, 0, 150, 36, 12],
+    ["Wolverine Village", "residence halls dorm elbel", 42.27068, -83.745282, -35, 270, 120, 8],
+    ["Crisler Center", "basketball arena", 42.265046, -83.746662, -12, 190, 72, 8],
+    ["Yost Ice Arena", "yost field house hockey", 42.267585, -83.741013, -40, 150, 60, 8],
+    ["Detroit Observatory", "judy and stanley frankel", 42.281973, -83.731681, 160, 75, 38, 5],
+    ["Lurie Tower", "north campus bell", 42.291995, -83.716213, 60, 120, 34, 26],
+    ["Michigan Theater", "liberty street", 42.279463, -83.741758, 72, 40, 7, 7],
+    ["State Theatre", "", 42.279444, -83.74069, 75, 46, 9, 9],
+    ["Main Street", "downtown", 42.279611, -83.748374, 0, 130, 48, 4],
+    ["Kerrytown", "farmers market", 42.284106, -83.746835, -65, 150, 62, 2]];
+  const sight = async (s) => {
+    pin = null; shapes = []; drawOverlay(); $("info").classList.remove("open");
+    if (s[4] === "inside") { if (!deep.on) { setView(s[3], s[2], 18, true); await enter(); } if (deep.on) await deep.town.go(); return; }
+    if (!deep.on) setView(s[3], s[2], 17.4); else deep.town.sight(s[3], s[2], ...s.slice(4));
+  };
+  $("sights").innerHTML = SIGHTS.map((s, i) => `<button class="btn" data-i="${i}">${esc(s[0])}</button>`).join("");
+  $("sights").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { layersPanel(false); sight(SIGHTS[b.dataset.i]); } });
 
   // ── search: addresses and places (Esri geocoder), parcel numbers (city parcels) ──
   const q = $("q"), list = $("results");
@@ -1013,6 +1199,9 @@ button,input,select{font:inherit;color:inherit}
       const r = await getJSON(`${GEOCODE}?SingleLine=${encodeURIComponent(text)}&searchExtent=${AREA.join(",")}` +
         `&location=${CENTER.join(",")}&maxLocations=8&outFields=Addr_type,City,Region,Type&forStorage=false&f=json`);
       if (my !== searchSeq) return;
+      const words = text.toLowerCase().replace(/^the\s+/, "");
+      for (const s of SIGHTS) if (`${s[0].toLowerCase()} ${s[1]}`.replace(/^the /, "").split(" ").some((_, i, a) => a.slice(i).join(" ").startsWith(words)))
+        out.push({ kind: "Landmark", label: s[0], sub: "Ann Arbor", go: (linked) => { if (!(linked && shown(s[3], s[2]))) sight(s); } });
       for (const c of r?.candidates || []) {
         const { x: lon, y: lat } = c.location;
         if (milesFrom(lon, lat) > MILES) continue;
@@ -1077,7 +1266,9 @@ button,input,select{font:inherit;color:inherit}
     scaleBar();
     drawFade();
     portalLinks();
+    lightUp();
     lookupFromQuery();
+    if (state.cam) enter();
   });
 
   // ?q=315 E Liberty St (address, place or parcel number), ?pin=09-09-29-123-004, or ?ll=42.2794,-83.7448
@@ -1108,10 +1299,12 @@ button,input,select{font:inherit;color:inherit}
       i.checked = state.on.has(i.value);
       document.querySelector(`[data-o="${i.value}"]`).hidden = !i.checked;
     });
-    if (state.view) setView(state.view[2], state.view[1], state.view[0]);
+    if (state.cam && deep.on) { const c = state.cam; state.cam = null; if (deep.town.covers(c.lon, c.lat)) deep.town.set(c); }
+    else if (state.cam) enter();
+    else if (state.view) { if (deep.on) leave(); setView(state.view[2], state.view[1], state.view[0]); }
     applyLayers();
   });
-  window.__map = { viewer, setView, identify, displayZ, fromVp, toVp, state, milesFrom };
+  window.__map = { deep, enter, leave, viewer, setView, identify, displayZ, fromVp, toVp, state, milesFrom };
 })();
 </script>
 </body>

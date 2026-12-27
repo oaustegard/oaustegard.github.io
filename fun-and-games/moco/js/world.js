@@ -85,15 +85,15 @@ void main(){
   vec2 f = max(vec2(fwidth(u), fwidth(z)), 1e-4); vec3 vt = vec3(dot(V, Tn), V.z, max(dot(V, N), .12));
   float g1 = texture(uNoise, vec2(u, z) * .35 + seed).g, g2 = texture(uNoise, vec2(u * .05 + seed, z * .021)).r; vec3 base = vCol, a = base; float gl = 0.; vec3 em = vec3(0);
   vec3 trim = mix(vec3(.72, .71, .68), base * .55, step(.86, fract(seed * 7.3)));
-  // wall finish. Where the records tell the material: 1 brick, 2 boards, 3 brick below and boards above, 4 stucco, 5 stone
+  // wall finish. Where the records tell the material: 1 brick, 2 boards, 3 brick below and boards above, 4 stucco, 5 stone, 6 boards in one colour below and another above, 7 boards with the gables in a second colour
   int mk = int(vO.x + .5), mt = mk & 7; bool own = mt > 0; float eaves = fh * floor((H - .4) / fh + .25) + .4, split = H > fh * 1.75 + .4 ? fh + .4 : 1.25;
   if (own) {
-    if (mt == 3) { base = z < split ? vCol : vTwo; a = base; trim = vec3(.72, .71, .68); } if (mt == 1 || mt == 5) { trim = vec3(.72, .71, .68); if (z > min(eaves, split * 2.2) + .15 && fract(seed * 23.) < .55) { base = vTwo; a = base; } }
-    bool boards = mt == 2 || base != vCol;
+    if (mt == 3 || mt == 6) { base = z < split ? vCol : vTwo; a = base; trim = vec3(.72, .71, .68); } if (mt == 7 && abs(vSl) > .15 && z > vTop - (vSl > 0. ? vSl * u : -vSl * (vW - u)) - .1) { base = vTwo; a = base; trim = vec3(.72, .71, .68); } if (mt == 1 || mt == 5) { trim = vec3(.72, .71, .68); if (z > min(eaves, split * 2.2) + .15 && fract(seed * 23.) < .55) { base = vTwo; a = base; } }
+    bool boards = mt == 2 || mt >= 6 || base != vCol;
     if (boards) { float q = fract(z / .18), fd = 1. - smoothstep(.25, .9, f.y / .18); a *= 1. - .3 * smoothstep(.8, .97, q) * fd; N = normalize(N + vec3(0, 0, -.14 * fd * (q - .3))); float e = min(u, vW - u); a = mix(a, trim, clamp((.1 - e) / f.x + .5, 0., 1.) * step(2., vW)); }
     else if (mt == 1 || mt == 3) { vec2 q = vec2(u, z) / vec2(.215, .075); q.x += .5 * floor(mod(q.y, 2.)); vec2 e = abs(fract(q) - .5); float fd = 1. - smoothstep(.02, .1, f.y), pale = smoothstep(.35, .55, base.g); a *= mix(1., (.72 + .5 * hash(floor(q))) , fd * (1. - .8 * pale)); a = mix(a, mix(vec3(.38, .33, .29), a * .82, pale), fd * .6 * smoothstep(.40, .47, max(e.x * 1.02, e.y * .92))); a = mix(a, mix(a, vec3(.33, .28, .25), .13 * (1. - pale)), 1. - fd); a *= .82 + .34 * g1; }
     else if (mt == 5) { vec2 b = vec2(u, z) / vec2(.62, .27); b.x += .5 * floor(mod(b.y, 2.)); vec2 bf = abs(fract(b) - .5); float fd = 1. - smoothstep(.1, .4, f.y); a *= mix(1., (.68 + .6 * hash(floor(b))) * (1. - .35 * smoothstep(.41, .5, max(bf.x, bf.y))), fd); }
-    if (mt == 3) a = mix(a, trim, clamp((.07 - abs(z - split)) / f.y + .5, 0., 1.)); a = mix(a, trim, clamp((.2 - (vTop - z)) / f.y + .5, 0., 1.));
+    if (mt == 3 || mt == 6) a = mix(a, trim, clamp((.07 - abs(z - split)) / f.y + .5, 0., 1.)); a = mix(a, trim, clamp((.2 - (vTop - z)) / f.y + .5, 0., 1.));
   }
   else if (st == 0 || st == 5) { float q = fract(z / .16), fd = 1. - smoothstep(.25, .9, f.y / .16); a *= 1. - .34 * smoothstep(.78, .97, q) * fd; N = normalize(N + vec3(0, 0, -.16 * fd * (q - .3))); if (st == 0) { float e = min(u, vW - u); a = mix(a, trim, clamp((.13 - e) / f.x + .5, 0., 1.) * step(2., vW)); } }
   else if (st == 3) { float q = fract(u / .3); a *= 1. - .25 * smoothstep(.6, .9, q) * (1. - smoothstep(.2, .8, f.x / .3)); }

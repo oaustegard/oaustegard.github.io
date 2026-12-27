@@ -2,21 +2,22 @@
 // They stand in place of the surveyed shapes, which pipeline/cells.py marks as gone, and are drawn at any distance. Local axes: x east, y north, z up from the foot, turned by `a` degrees.
 import { Builder, M } from "./build.js";
 import { prop } from "./props.js";
+// The small tools below are also used by deepzoom/ann-arbor-3d/landmarks.js.
 const MARBLE = 0xf0ece2, LIME = 0xd8cfbb, GOLD = 0xd9a83a, DARK = 0x20242a, tau = Math.PI * 2;
-const ring = (x, y, r, n, t0 = 0, t1 = tau) => Array.from({ length: n }, (_, i) => { const t = t0 + (t1 - t0) * i / (t1 - t0 === tau ? n : n - 1); return [x + Math.cos(t) * r, y + Math.sin(t) * r]; });
-const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-const block = (b, x0, y0, x1, y1, z0, z1) => b.box((x0 + x1) / 2, (y0 + y1) / 2, z0, x1 - x0, y1 - y0, z1 - z0, "b");
+export const ring = (x, y, r, n, t0 = 0, t1 = tau) => Array.from({ length: n }, (_, i) => { const t = t0 + (t1 - t0) * i / (t1 - t0 === tau ? n : n - 1); return [x + Math.cos(t) * r, y + Math.sin(t) * r]; });
+export const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+export const block = (b, x0, y0, x1, y1, z0, z1) => b.box((x0 + x1) / 2, (y0 + y1) / 2, z0, x1 - x0, y1 - y0, z1 - z0, "b");
 // A surface of revolution: rows of [radius, height].
-const turn = (b, x, y, rows, n = 32) => b.loft(rows.map(([r, z]) => ring(x, y, Math.max(r, .01), n).map((q) => [...q, z])), { close: true });
-const dome = (b, x, y, z, r, h, n = 32, k = 9, open = 0) => turn(b, x, y, Array.from({ length: k + 1 }, (_, i) => { const t = i / k * (Math.PI / 2 - open); return [r * Math.cos(t), z + h * Math.sin(t)]; }), n);
-const column = (b, x, y, z0, z1, r, n = 9) => { b.box(x, y, z0, r * 2.7, r * 2.7, r * .5, "b"); b.tube([x, y, z0 + r * .5], [x, y, z1 - r * .6], r, r * .84, n); b.box(x, y, z1 - r * .6, r * 2.5, r * 2.5, r * .6); };
-const row = (b, [x0, y0], [x1, y1], n, z0, z1, r) => { for (let i = 0; i < n; i++) { const t = n > 1 ? i / (n - 1) : .5; column(b, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, z0, z1, r); } };
+export const turn = (b, x, y, rows, n = 32) => b.loft(rows.map(([r, z]) => ring(x, y, Math.max(r, .01), n).map((q) => [...q, z])), { close: true });
+export const dome = (b, x, y, z, r, h, n = 32, k = 9, open = 0) => turn(b, x, y, Array.from({ length: k + 1 }, (_, i) => { const t = i / k * (Math.PI / 2 - open); return [r * Math.cos(t), z + h * Math.sin(t)]; }), n);
+export const column = (b, x, y, z0, z1, r, n = 9) => { b.box(x, y, z0, r * 2.7, r * 2.7, r * .5, "b"); b.tube([x, y, z0 + r * .5], [x, y, z1 - r * .6], r, r * .84, n); b.box(x, y, z1 - r * .6, r * 2.5, r * 2.5, r * .6); };
+export const row = (b, [x0, y0], [x1, y1], n, z0, z1, r) => { for (let i = 0; i < n; i++) { const t = n > 1 ? i / (n - 1) : .5; column(b, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, z0, z1, r); } };
 // Openings along a wall from p to q, the outside on the right: n of them, w wide, one row for each [foot, head]; `arch` gives them pointed or round tops.
-const holes = (b, [x0, y0], [x1, y1], n, w, rows, arch = 0, off = .07) => { const L = Math.hypot(x1 - x0, y1 - y0), u = [(x1 - x0) / L, (y1 - y0) / L], o = [u[1] * off, -u[0] * off], P = (s, z) => [x0 + u[0] * s + o[0], y0 + u[1] * s + o[1], z]; for (let i = 0; i < n; i++) { const s = L * (i + .5) / n; for (const [a, c] of rows) { b.quad(P(s - w / 2, a), P(s + w / 2, a), P(s + w / 2, c), P(s - w / 2, c)); if (arch) { b.tri(P(s - w / 2, c), P(s + w / 2, c), P(s, c + w * arch)); if (arch < .8) { b.tri(P(s - w / 2, c), P(s, c + w * arch), P(s - w * .36, c + w * arch * .72)); b.tri(P(s + w / 2, c), P(s + w * .36, c + w * arch * .72), P(s, c + w * arch)); } } } } };
-const round = (b, x0, y0, x1, y1, f) => { f([x0, y0], [x1, y0], x1 - x0); f([x1, y0], [x1, y1], y1 - y0); f([x1, y1], [x0, y1], x1 - x0); f([x0, y1], [x0, y0], y1 - y0); };
+export const holes = (b, [x0, y0], [x1, y1], n, w, rows, arch = 0, off = .07) => { const L = Math.hypot(x1 - x0, y1 - y0), u = [(x1 - x0) / L, (y1 - y0) / L], o = [u[1] * off, -u[0] * off], P = (s, z) => [x0 + u[0] * s + o[0], y0 + u[1] * s + o[1], z]; for (let i = 0; i < n; i++) { const s = L * (i + .5) / n; for (const [a, c] of rows) { b.quad(P(s - w / 2, a), P(s + w / 2, a), P(s + w / 2, c), P(s - w / 2, c)); if (arch) { b.tri(P(s - w / 2, c), P(s + w / 2, c), P(s, c + w * arch)); if (arch < .8) { b.tri(P(s - w / 2, c), P(s, c + w * arch), P(s - w * .36, c + w * arch * .72)); b.tri(P(s + w / 2, c), P(s + w * .36, c + w * arch * .72), P(s, c + w * arch)); } } } } };
+export const round = (b, x0, y0, x1, y1, f) => { f([x0, y0], [x1, y0], x1 - x0); f([x1, y0], [x1, y1], y1 - y0); f([x1, y1], [x0, y1], x1 - x0); f([x0, y1], [x0, y0], y1 - y0); };
 // Roof with a ridge along x or y, gables closed.
-const gable = (b, x0, y0, x1, y1, z0, z1, ax, roof, wall) => { const m = ax === "x" ? (y0 + y1) / 2 : (x0 + x1) / 2, a = ax === "x" ? [[x0, m, z1], [x1, m, z1]] : [[m, y0, z1], [m, y1, z1]], c = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]]; b.color(...roof); if (ax === "x") b.quad(c[0], c[1], a[1], a[0]).quad(c[2], c[3], a[0], a[1]); else b.quad(c[1], c[2], a[1], a[0]).quad(c[3], c[0], a[0], a[1]); b.color(...wall); if (ax === "x") b.tri(c[3], c[0], a[0]).tri(c[1], c[2], a[1]); else b.tri(c[0], c[1], a[0]).tri(c[2], c[3], a[1]); };
-const spike = (b, x, y, z, w, h, n = 4, t = Math.PI / 4) => { const R = ring(x, y, w, n, t, t + tau); for (let i = 0; i < n; i++) b.tri([...R[i], z], [...R[(i + 1) % n], z], [x, y, z + h]); };
+export const gable = (b, x0, y0, x1, y1, z0, z1, ax, roof, wall) => { const m = ax === "x" ? (y0 + y1) / 2 : (x0 + x1) / 2, a = ax === "x" ? [[x0, m, z1], [x1, m, z1]] : [[m, y0, z1], [m, y1, z1]], c = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]]; b.color(...roof); if (ax === "x") b.quad(c[0], c[1], a[1], a[0]).quad(c[2], c[3], a[0], a[1]); else b.quad(c[1], c[2], a[1], a[0]).quad(c[3], c[0], a[0], a[1]); b.color(...wall); if (ax === "x") b.tri(c[3], c[0], a[0]).tri(c[1], c[2], a[1]); else b.tri(c[0], c[1], a[0]).tri(c[2], c[3], a[1]); };
+export const spike = (b, x, y, z, w, h, n = 4, t = Math.PI / 4) => { const R = ring(x, y, w, n, t, t + tau); for (let i = 0; i < n; i++) b.tri([...R[i], z], [...R[(i + 1) % n], z], [x, y, z + h]); };
 
 function temple(b) {      // Washington D.C. Temple: a hexagon of white marble with six gilded spires
   const H = 37.5, W = [[-31, 0], [-15.5, -15.5], [15.5, -15.5], [32, 0], [15.5, 15.5], [-15.5, 15.5]]; b.color(MARBLE, M.plaster).prism(W, -8, H);
