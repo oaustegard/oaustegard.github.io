@@ -666,8 +666,8 @@ FACET_PAGE = """<!DOCTYPE html>
 
 
 def facet_spread(f, model):
-    """One line under a facet's heading: how many pages it holds and which districts they
-    sit in, so the page says plainly that a facet cuts across districts."""
+    """One line under a facet's heading: how many pages it holds and which grid squares
+    they sit in, so the page says plainly that a facet cuts across them."""
     order = [d["slug"] for d in model]
     titles = {d["slug"]: d["title"] for d in model}
     seen = [k for k in order if any(t["district"] == k for t in f["tools"])]
@@ -675,7 +675,7 @@ def facet_spread(f, model):
                       for k in seen)
     n = len(f["tools"])
     return '<p class="measure">%d %s in %d %s: %s</p>' % (
-        n, "page" if n == 1 else "pages", len(seen), "district" if len(seen) == 1 else "districts", names)
+        n, "page" if n == 1 else "pages", len(seen), "grid square" if len(seen) == 1 else "grid squares", names)
 
 
 def facet_page(f, model):
@@ -689,8 +689,8 @@ def facet_page(f, model):
 
 def facets_index_page(fmodel, total):
     n = len(fmodel)
-    lede = ("What the %d pages are about, across the districts they live in: a page has one district and "
-            "any number of facets" % total)
+    lede = ("What the %d pages are about, across the grid squares they live in: a page has one "
+            "grid square and any number of facets" % total)
     body = ['    <ul class="districts">' + home_cards(fmodel, "pages", 6).rstrip("\n") + "\n    </ul>"]
     return FACET_PAGE.format(
         title="Facets", description=esc_attr("Cross-cutting subjects on austegard.com: %d facets over %d pages." % (n, total)),
@@ -758,7 +758,7 @@ def sort_control(list_ids, label):
 
 def hub_region(model, notes=None, fmodel=()):
     ind = "    "
-    lines = ['<nav class="jump" aria-label="Districts"><span class="kicker"><b lang="nb">Distrikter</b> &middot; Districts</span><ul>']
+    lines = ['<nav class="jump" aria-label="Grid squares"><span class="kicker"><b lang="nb">Ruter</b> &middot; Grid squares</span><ul>']
     for d in model:
         lines.append('  <li><a href="#%s">%s <i>%d</i></a></li>' % (esc_attr(d["slug"]), esc(d["title"]), len(d["tools"])))
     lines.append("</ul></nav>")
@@ -767,7 +767,7 @@ def hub_region(model, notes=None, fmodel=()):
         for f in fmodel:
             lines.append('  <li><a href="%s">%s <i>%d</i></a></li>' % (esc_attr(href(f["path"])), esc(f["title"]), len(f["tools"])))
         lines.append("</ul></nav>")
-    lines.append(sort_control(["list-" + d["slug"] for d in model], "Order of the tools in each district"))
+    lines.append(sort_control(["list-" + d["slug"] for d in model], "Order of the tools in each grid square"))
     lines.append('<div id="hub">')
     inner = []
     for d in model:
