@@ -655,7 +655,7 @@ FACET_PAGE = """<!DOCTYPE html>
     <header class="page-head">
       <p class="kicker"><b lang="nb">{kicker_nb}</b> &middot; {kicker}</p>
       <h1>{title}</h1>
-      <p class="lede">{lede}</p>
+      {lede}
     </header>
 {body}
   </div>
@@ -666,52 +666,38 @@ FACET_PAGE = """<!DOCTYPE html>
 """
 
 
-def facet_spread(f, model):
-    """One line under a facet's heading: how many pages it holds and which grid squares
-    they sit in, so the page says plainly that a facet cuts across them."""
+def facet_lede(f, model):
+    """The whole of a facet page's preamble in one line: how many pages, what they are,
+    which squares they sit in, and the way through to the search. It was three paragraphs
+    (blurb, count and spread, a note about the search) saying one thing each."""
     order = [d["slug"] for d in model]
     titles = {d["slug"]: d["title"] for d in model}
-    off = {d["slug"] for d in model if d.get("offSheet")}
     seen = [k for k in order if any(t["district"] == k for t in f["tools"])]
     link = lambda k: '<a href="%s">%s</a>' % (
         esc_attr(href(next(d["path"] for d in model if d["slug"] == k))), esc(titles[k]))
-    sq = [k for k in seen if k not in off]
-    sh = [k for k in seen if k in off]
+    places = [link(k) for k in seen]
+    where = places[0] if len(places) == 1 else ", ".join(places[:-1]) + " and " + places[-1]
+
     n = len(f["tools"])
-    where = []
-    if sq:
-        where.append("in %d %s: %s" % (len(sq), "grid square" if len(sq) == 1 else "grid squares",
-                                       ", ".join(link(k) for k in sq)))
-    if sh:
-        where.append("on the %s %s" % (", ".join(link(k) for k in sh),
-                                       "sheet" if len(sh) == 1 else "sheets"))
-    return '<p class="measure">%d %s %s</p>' % (
-        n, "page" if n == 1 else "pages", ", and ".join(where))
+    blurb = f["blurb"]
+    # "Pages that run their own shader code: ..." -> "96 pages that run ..."; the rest are
+    # noun phrases, which take a colon: "26 pages: Viewers, cost tables and tooling ..."
+    if blurb.startswith("Pages that "):
+        head = "%d pages that %s" % (n, esc(blurb[len("Pages that "):]))
+    else:
+        head = "%d %s: %s" % (n, "page" if n == 1 else "pages", esc(blurb))
 
-
-def facet_wider(f):
-    """A facet is the strict read of labels.yml: a page reaches it only when one of its own
-    tags matches a label's name or alias. The search reads the whole text, so it finds pages
-    whose tags never said so. Say that, and link it.
-
-    The link is a query, not /search/?label=. That filter takes one label and covers its
-    subtree, but a facet is carried by up to nine labels: for `documents` one label reaches 9
-    of its 23 pages, and the only label whose subtree covers `maps` is `biking`. A query
-    ranks, so its head is on topic and its tail is loose, which is the honest shape here."""
-    return ('<p class="measure">Listed from each page\'s own tags. '
-            '<a href="/search/?q=%s&amp;kind=tool">The search looks wider</a>: '
-            'it reads the whole text, so it also finds pages whose tags never said so.</p>'
-            % quote(f["title"], safe=""))
+    return ('<p class="lede">%s &mdash; across %s. '
+            '<a href="/search/?q=%s&amp;kind=tool">Wider full-text search</a></p>'
+            % (head, where, quote(f["title"], safe="")))
 
 
 def facet_page(f, model):
-    body = ["    " + facet_spread(f, model), "    " + facet_wider(f),
-            district_tools_region(f).lstrip("\n").rstrip()]
     return FACET_PAGE.format(
         title=esc(f["title"]), description=esc_attr(f["blurb"]),
         crumb='<span class="sep" aria-hidden="true">/</span><a href="/facets/">Facets</a>',
-        kicker_nb="Lei", kicker="Facet", lede=esc(f["blurb"]),
-        body="\n".join(body), foot=FACET_FOOT)
+        kicker_nb="Lei", kicker="Facet", lede=facet_lede(f, model),
+        body=district_tools_region(f).lstrip("\n").rstrip(), foot=FACET_FOOT)
 
 
 def facets_index_page(fmodel, total):
@@ -721,7 +707,7 @@ def facets_index_page(fmodel, total):
     body = ['    <ul class="districts">' + home_cards(fmodel, "pages", 6).rstrip("\n") + "\n    </ul>"]
     return FACET_PAGE.format(
         title="Facets", description=esc_attr("Cross-cutting subjects on austegard.com: %d facets over %d pages." % (n, total)),
-        crumb="", kicker_nb="Leier", kicker="Facets", lede=esc(lede),
+        crumb="", kicker_nb="Leier", kicker="Facets", lede='<p class="lede">%s</p>' % esc(lede),
         body="\n".join(body), foot=FACET_FOOT)
 
 
