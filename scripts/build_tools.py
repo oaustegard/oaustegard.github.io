@@ -683,7 +683,7 @@ def facet_page(f, model):
     return FACET_PAGE.format(
         title=esc(f["title"]), description=esc_attr(f["blurb"]),
         crumb='<span class="sep" aria-hidden="true">/</span><a href="/facets/">Facets</a>',
-        kicker_nb="Fasett", kicker="Facet", lede=esc(f["blurb"]),
+        kicker_nb="Lei", kicker="Facet", lede=esc(f["blurb"]),
         body="\n".join(body), foot=FACET_FOOT)
 
 
@@ -694,7 +694,7 @@ def facets_index_page(fmodel, total):
     body = ['    <ul class="districts">' + home_cards(fmodel, "pages", 6).rstrip("\n") + "\n    </ul>"]
     return FACET_PAGE.format(
         title="Facets", description=esc_attr("Cross-cutting subjects on austegard.com: %d facets over %d pages." % (n, total)),
-        crumb="", kicker_nb="Fasetter", kicker="Facets", lede=esc(lede),
+        crumb="", kicker_nb="Leier", kicker="Facets", lede=esc(lede),
         body="\n".join(body), foot=FACET_FOOT)
 
 
@@ -763,7 +763,7 @@ def hub_region(model, notes=None, fmodel=()):
         lines.append('  <li><a href="#%s">%s <i>%d</i></a></li>' % (esc_attr(d["slug"]), esc(d["title"]), len(d["tools"])))
     lines.append("</ul></nav>")
     if fmodel:
-        lines.append('<nav class="jump" aria-label="Facets"><span class="kicker"><b lang="nb">Fasetter</b> &middot; <a href="/facets/">Facets</a></span><ul>')
+        lines.append('<nav class="jump" aria-label="Facets"><span class="kicker"><b lang="nb">Leier</b> &middot; <a href="/facets/">Facets</a></span><ul>')
         for f in fmodel:
             lines.append('  <li><a href="%s">%s <i>%d</i></a></li>' % (esc_attr(href(f["path"])), esc(f["title"]), len(f["tools"])))
         lines.append("</ul></nav>")
