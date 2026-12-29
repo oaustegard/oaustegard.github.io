@@ -13,12 +13,27 @@ Discovery, per district directory (see "dirs" in the notes file):
   *.html except index.html, plus subdirectories that contain an index.html.
   /found/generator.html belongs to the etc district (dirs: etc, found).
   A district may also list pages hosted elsewhere under "external" (href, title,
-  blurb, optional featured, kind, source, image), or name a JSON file of them in
+  blurb, optional featured, kind, source, image, tags), or name a JSON file of them in
   "externalFile" ({"pages": [...]}, same fields). The Experiments district reads
   data/experiments.json, which scripts/sync_experiments.py copies from
   experiments.austegard.com/pages.json; its page is that generated index in the
   oaustegard/experiments repo, so "pageElsewhere": true tells this script not to
   write a district page. No network access at build time.
+
+Facets, the cross-cutting half of the catalogue: a district is where a page lives
+(one per page, a directory on disk), a facet is what it is about (any number per
+page). A page declares its own subjects in <meta name="tags" content="a, b, c">,
+an experiment page in the experiments repo's pages.json. The facets themselves are
+declared in scripts/site-search/labels.yml, the search's own curated vocabulary: a
+label with a "facet" key surfaces as a facet, and a page's tag reaches it by matching
+that label's name or one of its aliases, or a label under it. There is no second
+vocabulary to keep in step, and no model at build time: the match is the declarative
+half of what catalog.py does, exact on the tag text alone. A tag that matches no label
+is still a search tag, not an error; --tags lists the ones worth an alias. Every facet
+with at least one page gets /facets/<key>/, written whole by this script, and /facets/
+lists them, in order of how many pages they hold. With no label carrying a facet,
+nothing here changes: the facet fields are left out of data/tools.json and no facet
+page is written.
 
 Dates: "added" in the notes is the date of the page's first commit (renames
 followed, copies not; see git_added). A page without one gets its git date, with a warning; in a shallow
@@ -28,12 +43,15 @@ and sorts as the newest. --stamp-dates writes the git dates of every page that
 has none into data/tool-notes.json; run it in a full clone (git fetch --unshallow).
 
 Writes:
-  data/tools.json       compact list for search: districts and tools
+  data/tools.json       compact list for search: districts, facets and tools
   index.html            <!--gen:districts--> (district cards), <!--gen:total-->
   tools.html            <!--gen:hub--> (jump list and districts), <!--gen:total-->
   <district>/index.html <!--gen:blurb-->, <!--gen:tools--> (place-list rows),
                         <!--gen:readmes--> (links to the READMEs on GitHub)
-Only the text between a marker pair changes.
+  facets/index.html     whole file: a card per facet
+  facets/<key>/index.html  whole file: the pages carrying that facet
+Only the text between a marker pair changes in the files that have markers; the
+facet pages have none and are written whole, as blog/index.html is.
 
 Usage (from the repo root):
   python3 scripts/build_tools.py            write everything
@@ -55,6 +73,8 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
 NOTES = ROOT / "data" / "tool-notes.json"
+LABELS = ROOT / "scripts" / "site-search" / "labels.yml"
+FACET_DIR = ROOT / "facets"
 OUT_JSON = ROOT / "data" / "tools.json"
 REPO_BLOB = "https://github.com/oaustegard/oaustegard.github.io/blob/main/"
 SITE_SUFFIX = " | Oskar Austegard"
@@ -103,13 +123,14 @@ def trim_blurb(text, limit=110):
 
 
 class HeadMeta(HTMLParser):
-    """<title>, meta description and og:image of a page."""
+    """<title>, meta description, og:image and meta tags of a page."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.title = ""
         self.description = ""
         self.image = ""
+        self.tags = ""
         self._in_title = False
         self._done = False
 
@@ -127,6 +148,8 @@ class HeadMeta(HTMLParser):
                 self.description = a["content"]
             elif name == "og:image" and a.get("content") and not self.image:
                 self.image = a["content"]
+            elif name == "tags" and a.get("content") and not self.tags:
+                self.tags = a["content"]
 
     def handle_endtag(self, tag):
         if tag == "title":
@@ -138,6 +161,7 @@ class HeadMeta(HTMLParser):
 
 
 def read_page_meta(file):
+    """Title, description, local og:image and declared tags of a page."""
     p = HeadMeta()
     try:
         p.feed(file.read_text(encoding="utf-8", errors="replace"))
@@ -146,7 +170,19 @@ def read_page_meta(file):
     title = re.sub(r"\s+", " ", p.title).strip()
     if title.endswith(SITE_SUFFIX):
         title = title[: -len(SITE_SUFFIX)].strip()
-    return title, re.sub(r"\s+", " ", p.description).strip(), local_image(p.image)
+    return title, re.sub(r"\s+", " ", p.description).strip(), local_image(p.image), clean_tags(p.tags)
+
+
+def clean_tags(value):
+    """A <meta name="tags"> content string as a list: comma-separated, lowercased, in order,
+    no repeats. A list (from a JSON file) is cleaned the same way."""
+    parts = value if isinstance(value, list) else str(value or "").split(",")
+    out = []
+    for t in parts:
+        t = re.sub(r"\s+", " ", str(t)).strip().lower()
+        if t and t not in out:
+            out.append(t)
+    return out
 
 
 def local_image(url):
@@ -202,6 +238,127 @@ def load_notes():
     if not data.get("districts"):
         sys.exit("build_tools: %s has no districts" % NOTES)
     return data
+
+
+LABEL_WORD = re.compile(r"[a-z0-9]+(?:[-\'][a-z0-9]+)*")
+LABEL_SCALAR = re.compile(r'"([^"\\\\]*)"$|([A-Za-z0-9][\w.\'&/+-]*(?: [\w.\'&/+-]+)*)$')
+LABEL_FLOW = re.compile(r'\[\s*(".*")?\s*\]$')
+
+
+def label_norm(s):
+    """A tag or label text as catalog.py normalises it, so both match the same strings."""
+    return " ".join(LABEL_WORD.findall(s.lower().replace("\u2019", "'")))
+
+
+def read_labels():
+    """labels.yml as a list of dicts, in file order.
+
+    A deliberately small reader for the one shape that file has: `labels:` and then a
+    `- id: <slug>` block per label whose other lines are `  key: <scalar>` or
+    `  key: ["one", "two"]`. Anything else stops the build instead of being guessed at,
+    so a new kind of line there is a loud failure and never a silently dropped label.
+    catalog.py reads the same file with a real YAML parser; this one is the stdlib half,
+    because the listing build has no third-party dependencies."""
+    def fail(n, line, why):
+        sys.exit("build_tools: %s line %d: %s\n  %s" % (LABELS, n, why, line))
+    out, started = [], False
+    for n, raw in enumerate(LABELS.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.rstrip()
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line == "labels:":
+            started = True
+            continue
+        if not started:
+            fail(n, line, "expected the file to open with `labels:`")
+        if line.startswith("- id: "):
+            out.append({"id": line[6:].strip(), "aliases": [], "parent": None})
+            continue
+        m = re.match(r"  ([a-z_]+): (.*)$", line)
+        if not m or not out:
+            fail(n, line, "expected `- id: <slug>` or `  <key>: <value>`")
+        key, val = m.group(1), m.group(2).strip()
+        flow = LABEL_FLOW.match(val)
+        if flow:
+            if not re.fullmatch(r'("[^"\\\\]*")(, "[^"\\\\]*")*', flow.group(1) or ""):
+                fail(n, line, 'a list must read ["one", "two"], of double-quoted strings')
+            out[-1][key] = re.findall(r'"([^"]*)"', flow.group(1) or "")
+            continue
+        scalar = LABEL_SCALAR.match(val)
+        if not scalar:
+            fail(n, line, 'a value must be "quoted", a plain word, or a list')
+        v = scalar.group(1) if scalar.group(1) is not None else scalar.group(2)
+        out[-1][key] = {"true": True, "false": False}.get(v, v)
+    return out
+
+
+def load_facets(warn):
+    """The facet vocabulary read off labels.yml: the facets and the tag -> facet keys map.
+
+    A label with `facet: <key>` surfaces as a facet and so does every label under it, up
+    to a label that names a facet of its own; `facet_title` and `facet_blurb` say how it
+    reads, once, on whichever label declares the key first. The map is from a normalised
+    tag to the facet keys it reaches, built from each label's name (unless `match:
+    aliases`) and its aliases, first label in the file winning a text, exactly as
+    catalog.py's exact pass does.
+
+    labels.yml is optional and so is every facet in it. With no facets the site has none
+    and every output is what it was before facets existed."""
+    if not LABELS.is_file():
+        return [], {}
+    labels = read_labels()
+    by_id, order = {}, []
+    for lab in labels:
+        if lab["id"] in by_id:
+            sys.exit("build_tools: label %s is listed twice in %s" % (lab["id"], LABELS))
+        by_id[lab["id"]] = lab
+    for lab in labels:
+        if lab["parent"] and lab["parent"] not in by_id:
+            sys.exit("build_tools: label %s has parent %s, which is not a label" % (lab["id"], lab["parent"]))
+
+    def facet_of(lid):
+        seen = set()
+        while lid and lid not in seen:
+            seen.add(lid)
+            if by_id[lid].get("facet"):
+                return by_id[lid]["facet"]
+            lid = by_id[lid]["parent"]
+        return None
+
+    facets = {}
+    for lab in labels:
+        key = lab.get("facet")
+        if not key:
+            continue
+        if not re.fullmatch(r"[a-z0-9-]+", str(key)):
+            sys.exit("build_tools: facet key %r on label %s is not a lowercase slug" % (key, lab["id"]))
+        if key not in facets:
+            check_blurb("facet " + key, lab.get("facet_blurb"), warn)
+            facets[key] = {"key": key, "title": lab.get("facet_title") or humanize(key),
+                           "blurb": lab.get("facet_blurb", ""), "index": "/facets/%s/" % key}
+            order.append(facets[key])
+        elif lab.get("facet_title") or lab.get("facet_blurb"):
+            sys.exit("build_tools: label %s joins facet %s, which another label already names; "
+                     "drop its facet_title and facet_blurb" % (lab["id"], key))
+
+    of_tag, claimed = {}, {}
+    for lab in labels:
+        texts = ([] if lab.get("match") == "aliases" else [lab.get("name", "")]) + list(lab["aliases"])
+        key = facet_of(lab["id"])
+        for text in texts:
+            n = label_norm(text)
+            if not n or n in claimed:
+                continue
+            claimed[n] = lab["id"]
+            if key:
+                of_tag.setdefault(n, []).append(key)
+    return order, of_tag
+
+
+def facets_of(tags, of_tag, order):
+    """The facet keys a page's tags roll up to, in the vocabulary's order."""
+    hit = {k for t in tags for k in of_tag.get(label_norm(t), ())}
+    return [f["key"] for f in order if f["key"] in hit]
 
 
 def is_redirect(file):
@@ -327,23 +484,25 @@ def external_tools(district, warn):
             "kind": x.get("kind") or "tool", "featured": bool(x.get("featured")), "district": district["key"],
             "readme": (base + src + "/") if (src and base) else None,
             "added": x.get("added"), "image": local_image(x.get("image")),
+            "tags": clean_tags(x.get("tags", [])),
         })
         if not x.get("added"):
             warn("no added date for external %s" % x["href"])
     return out
 
 
-def build_model(notes, warn):
+def build_model(notes, facets, of_tag, warn):
     districts = sorted(notes["districts"], key=lambda d: (d.get("order", 999), d["key"]))
     known = notes.get("tools", {})
     seen = set()
+    unfaceted = []
     model = []
     for d in districts:
         tools = []
         for e in discover(d):
             seen.add(e["path"])
             note = known.get(e["path"])
-            page_title, page_desc, image = read_page_meta(e["file"])
+            page_title, page_desc, image, page_tags = read_page_meta(e["file"])
             readme = readme_for(e["root_dir"], e)
             added = tool_added(e["path"], e["file"], note, warn)
             if note is not None and "title" not in note and "blurb" not in note:
@@ -366,8 +525,19 @@ def build_model(notes, warn):
                 "slug": e["stem"], "title": title, "blurb": blurb, "path": e["path"],
                 "kind": kind, "featured": featured, "district": d["key"], "added": added, "image": image,
                 "readme": ("/%s/%s" % (e["dir"], readme.relative_to(e["root_dir"]).as_posix())) if readme else None,
+                "tags": page_tags,
             })
         tools += external_tools(d, warn)
+        if facets:
+            for t in tools:
+                t["facets"] = facets_of(t["tags"], of_tag, facets)
+                if not t["tags"]:
+                    warn("no tags for %s; add <meta name=\"tags\" content=\"...\"> to the page" % t["path"]
+                         if not t["path"].startswith("http") else
+                         "no tags for external %s; add \"tags\" to its entry" % t["path"])
+                elif not t["facets"]:
+                    # a page can belong to no facet; that is a note, not something to fix
+                    unfaceted.append(t["path"])
         # newest first (an undated page is one git has not seen yet, so the newest), then A-Z
         tools.sort(key=lambda t: (sort_key(t["title"]), t["path"]))
         tools.sort(key=lambda t: t.get("added") or "9999-99-99", reverse=True)
@@ -379,6 +549,8 @@ def build_model(notes, warn):
     for p in sorted(known):
         if p not in seen:
             warn("note for %s has no file; skipped" % p)
+    if unfaceted:
+        print("note: %d page(s) in no facet: %s" % (len(unfaceted), ", ".join(sorted(unfaceted))), file=sys.stderr)
     return model
 
 
@@ -394,25 +566,138 @@ def place_li(t, indent="", extra=""):
         indent, extra, esc_attr(href(t["path"])), img, esc(t["title"]), sub)
 
 
-def home_cards(model):
+def home_cards(model, noun="tools", indent=6):
     out = []
+    pad = " " * indent
     for d in model:
         n = len(d["tools"])
-        places = ("\n" + " " * 10).join(
+        places = ("\n" + " " * (indent + 4)).join(
             '<li><a href="%s">%s</a></li>' % (esc_attr(href(t["path"])), esc(t["title"]))
             for t in d["tools"][: d["places"]])
-        more = "All %d tools" % n
+        more = "All %d %s" % (n, noun)
         out.append(
-            '      <li class="district" data-slug="{slug}">\n'
-            '        <div class="district__head"><h3><a href="{href}">{title}</a></h3><p class="spot"><b>{n}</b> tools</p></div>\n'
-            '        <p class="blurb">{blurb}</p>\n'
-            '        <ul class="places">\n'
-            '          {places}\n'
-            '        </ul>\n'
-            '        <a class="more arr" href="{href}">{more}</a>\n'
-            '      </li>'.format(slug=esc_attr(d["slug"]), title=esc(d["title"]), n=n, blurb=esc(d["blurb"]),
-                                 places=places, href=esc_attr(href(d["path"])), more=more))
+            '{pad}<li class="district" data-slug="{slug}">\n'
+            '{pad}  <div class="district__head"><h3><a href="{href}">{title}</a></h3><p class="spot"><b>{n}</b> {noun}</p></div>\n'
+            '{pad}  <p class="blurb">{blurb}</p>\n'
+            '{pad}  <ul class="places">\n'
+            '{pad}    {places}\n'
+            '{pad}  </ul>\n'
+            '{pad}  <a class="more arr" href="{href}">{more}</a>\n'
+            '{pad}</li>'.format(pad=pad, slug=esc_attr(d["slug"]), title=esc(d["title"]), n=n, noun=noun,
+                                 blurb=esc(d["blurb"]), places=places, href=esc_attr(href(d["path"])), more=more))
     return "\n" + "\n".join(out) + "\n"
+
+
+def facet_model(model, facets):
+    """One entry per facet that has at least one page, shaped like a district entry so the
+    same markup builds its cards and its list. Biggest facet first, then A-Z: the order
+    is a fact about the pages, so no one has to keep a list in step with them."""
+    out = []
+    for f in facets:
+        tools = [t for d in model for t in d["tools"] if f["key"] in t.get("facets", ())]
+        if not tools:
+            continue
+        tools.sort(key=lambda t: (sort_key(t["title"]), t["path"]))
+        tools.sort(key=lambda t: t.get("added") or "9999-99-99", reverse=True)
+        out.append({"slug": f["key"], "title": f["title"], "blurb": f["blurb"], "path": f["index"],
+                    "places": DEFAULT_PLACES, "tools": tools})
+    out.sort(key=lambda f: (-len(f["tools"]), sort_key(f["title"])))
+    return out
+
+
+# ── facet pages ────────────────────────────────────────────────────
+# These have no hand-written shell: the script writes the whole file, as
+# scripts/build_blog.py writes blog/index.html. The chrome matches a district page
+# (data-sheet="band", so weather.js and the Kartverket credit belong here too).
+
+FACET_FOOT = """<footer class="site-foot">
+  <svg class="oscar" viewBox="0 0 64 40" role="img" aria-label="Scram!"><svg x="0" y="0" width="64" height="64" viewBox="0 0 16 16"><use href="#oscar"/></svg></svg>
+  <div class="in">
+    <div class="foot-row">
+      <p><a href="/">austegard.com</a> &middot; <a href="/tools.html">Tools</a> &middot; <a href="/blog/">Blog</a> &middot; <a href="/feed.xml">Feed</a></p>
+      <p class="attrib">Kartdata &copy; Kartverket (CC BY 4.0)</p>
+    </div>
+  </div>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><symbol id="oscar" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="var(--fur)" d="M4 0h8v1H4zM2 1h12v1H2zM1 2h14v1H1zM0 3h16v6H0zM1 9h14v5H1zM2 14h12v1H2zM4 15h8v1H4z"/><path fill="var(--fur-d)" d="M9 2h1v1H9zM0 5h1v1H0zM15 6h1v1h-1zM2 8h1v1H2zM5 8h6v1H5zM13 8h1v1h-1zM5 14h1v1H5zM10 14h1v1h-1zM12 14h1v1h-1z"/><path fill="var(--fur-l)" d="M4 1h1v1H4zM10 1h1v1h-1zM2 2h1v1H2zM12 2h1v1h-1zM14 13h1v1h-1zM3 14h1v1H3z"/><path fill="var(--brow)" d="M3 3h2v1H3zM11 3h2v1h-2zM4 4h3v1H4zM9 4h3v1H9z"/><path fill="var(--eye)" d="M3 5h4v1H3zM9 5h4v1H9zM3 6h1v2H3zM6 6h1v2H6zM9 6h1v2H9zM12 6h1v2h-1z"/><path fill="var(--dark)" d="M4 6h2v2H4zM10 6h2v2h-2zM2 9h12v1H2zM2 10h3v1H2zM11 10h3v1h-3zM2 11h2v2H2zM12 11h2v2h-2zM3 13h2v1H3zM11 13h2v1h-2zM6 14h4v1H6z"/><path fill="var(--o-tongue)" d="M5 10h6v1H5zM4 11h8v2H4zM5 13h6v1H5z"/></symbol></svg>
+</footer>"""
+
+FACET_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ai-disclosure" content="ai-assisted">
+<title>{title} | Oskar Austegard</title>
+<meta name="description" content="{description}">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f0f1eb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#12140f" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/images/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="preload" href="/fonts/fraunces-roman.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles/style.css">
+<script src="/scripts/weather.js" defer></script>
+</head>
+<body data-sheet="band" style="--band-h:200px">
+<a class="skip" href="#main">Skip to the content</a>
+<header class="sheet-bar">
+  <div class="in">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/"><b lang="nb">Kartblad</b> Flat&oslash;y</a><span class="sep" aria-hidden="true">/</span><a href="/tools.html">Tools</a>{crumb}<span class="sep" aria-hidden="true">/</span><span aria-current="page">{title}</span></nav>
+    <p class="coords">60.537&deg; N 5.269&deg; E</p>
+  </div>
+</header>
+
+<main id="main">
+  <div class="in sec-end">
+    <header class="page-head">
+      <p class="kicker"><b lang="nb">{kicker_nb}</b> &middot; {kicker}</p>
+      <h1>{title}</h1>
+      <p class="lede">{lede}</p>
+    </header>
+{body}
+  </div>
+</main>
+{foot}
+</body>
+</html>
+"""
+
+
+def facet_spread(f, model):
+    """One line under a facet's heading: how many pages it holds and which districts they
+    sit in, so the page says plainly that a facet cuts across districts."""
+    order = [d["slug"] for d in model]
+    titles = {d["slug"]: d["title"] for d in model}
+    seen = [k for k in order if any(t["district"] == k for t in f["tools"])]
+    names = ", ".join('<a href="%s">%s</a>' % (esc_attr(href(next(d["path"] for d in model if d["slug"] == k))), esc(titles[k]))
+                      for k in seen)
+    n = len(f["tools"])
+    return '<p class="measure">%d %s in %d %s: %s</p>' % (
+        n, "page" if n == 1 else "pages", len(seen), "district" if len(seen) == 1 else "districts", names)
+
+
+def facet_page(f, model):
+    body = ["    " + facet_spread(f, model), district_tools_region(f).lstrip("\n").rstrip()]
+    return FACET_PAGE.format(
+        title=esc(f["title"]), description=esc_attr(f["blurb"]),
+        crumb='<span class="sep" aria-hidden="true">/</span><a href="/facets/">Facets</a>',
+        kicker_nb="Fasett", kicker="Facet", lede=esc(f["blurb"]),
+        body="\n".join(body), foot=FACET_FOOT)
+
+
+def facets_index_page(fmodel, total):
+    n = len(fmodel)
+    lede = ("What the %d pages are about, across the districts they live in: a page has one district and "
+            "any number of facets" % total)
+    body = ['    <ul class="districts">' + home_cards(fmodel, "pages", 6).rstrip("\n") + "\n    </ul>"]
+    return FACET_PAGE.format(
+        title="Facets", description=esc_attr("Cross-cutting subjects on austegard.com: %d facets over %d pages." % (n, total)),
+        crumb="", kicker_nb="Fasetter", kicker="Facets", lede=esc(lede),
+        body="\n".join(body), foot=FACET_FOOT)
+
+
 
 
 def blog_entries():
@@ -471,12 +756,17 @@ def sort_control(list_ids, label):
             + "</div>")
 
 
-def hub_region(model, notes=None):
+def hub_region(model, notes=None, fmodel=()):
     ind = "    "
     lines = ['<nav class="jump" aria-label="Districts"><span class="kicker"><b lang="nb">Distrikter</b> &middot; Districts</span><ul>']
     for d in model:
         lines.append('  <li><a href="#%s">%s <i>%d</i></a></li>' % (esc_attr(d["slug"]), esc(d["title"]), len(d["tools"])))
     lines.append("</ul></nav>")
+    if fmodel:
+        lines.append('<nav class="jump" aria-label="Facets"><span class="kicker"><b lang="nb">Fasetter</b> &middot; <a href="/facets/">Facets</a></span><ul>')
+        for f in fmodel:
+            lines.append('  <li><a href="%s">%s <i>%d</i></a></li>' % (esc_attr(href(f["path"])), esc(f["title"]), len(f["tools"])))
+        lines.append("</ul></nav>")
     lines.append(sort_control(["list-" + d["slug"] for d in model], "Order of the tools in each district"))
     lines.append('<div id="hub">')
     inner = []
@@ -531,16 +821,31 @@ def district_readmes_region(d):
     return "\n" + "\n".join(ind + l for l in lines) + "\n" + ind
 
 
-def tools_json(model):
+def tools_json(model, fmodel=()):
+    """The compact list the search and the facet pages read. "tags" and "facets" are left
+    out of a tool that has none, and the "facets" list out of a site that has none, so a
+    build with no facets writes exactly the file it wrote before they existed."""
     total = sum(len(d["tools"]) for d in model)
     dumps = lambda o: json.dumps(o, ensure_ascii=False, separators=(",", ":"))
     ds = [{"slug": d["slug"], "title": d["title"], "blurb": d["blurb"], "path": d["path"], "count": len(d["tools"])}
           for d in model]
-    ts = [{"slug": t["slug"], "title": t["title"], "blurb": t["blurb"], "path": t["path"],
-           "kind": t["kind"], "district": t["district"], "added": t["added"], "image": t.get("image") or None}
-          for d in model for t in d["tools"]]
+    fs = [{"slug": f["slug"], "title": f["title"], "blurb": f["blurb"], "path": f["path"], "count": len(f["tools"])}
+          for f in fmodel]
+    ts = []
+    for d in model:
+        for t in d["tools"]:
+            row = {"slug": t["slug"], "title": t["title"], "blurb": t["blurb"], "path": t["path"],
+                   "kind": t["kind"], "district": t["district"], "added": t["added"], "image": t.get("image") or None}
+            if t.get("tags"):
+                row["tags"] = t["tags"]
+            if t.get("facets"):
+                row["facets"] = t["facets"]
+            ts.append(row)
     out = ['{"total":%d,' % total, '"districts":[']
     out.append(",\n".join(dumps(x) for x in ds))
+    if fs:
+        out.append('],\n"facets":[')
+        out.append(",\n".join(dumps(x) for x in fs))
     out.append('],\n"tools":[')
     out.append(",\n".join(dumps(x) for x in ts))
     out.append("]}\n")
@@ -605,12 +910,36 @@ def stamp_dates():
     return 0
 
 
+def tags_report(model):
+    """Every tag that no label in labels.yml claims, most used first.
+
+    Not a warning: a tag can be too specific to deserve a label, and it is still a search
+    tag. This is the list to read when a page has landed in no facet, or in the wrong one,
+    because the fix is nearly always an alias on the label that should have caught it."""
+    claimed = set()
+    for lab in read_labels():
+        texts = ([] if lab.get("match") == "aliases" else [lab.get("name", "")]) + list(lab["aliases"])
+        claimed.update(n for n in (label_norm(t) for t in texts) if n)
+    use = {}
+    for d in model:
+        for t in d["tools"]:
+            for tag in t["tags"]:
+                if label_norm(tag) not in claimed:
+                    use[tag] = use.get(tag, 0) + 1
+    print("%d tag(s) in %d use(s) match no label in %s" % (
+        len(use), sum(use.values()), LABELS.relative_to(ROOT).as_posix()))
+    for tag, n in sorted(use.items(), key=lambda kv: (-kv[1], kv[0])):
+        print("  %3d  %s" % (n, tag))
+    return 0
+
+
 def main(argv):
     check = "--check" in argv
     dry = "--dry-run" in argv
-    unknown = [a for a in argv if a not in ("--check", "--dry-run", "--stamp-dates")]
+    unknown = [a for a in argv if a not in ("--check", "--dry-run", "--stamp-dates", "--tags")]
     if unknown:
-        sys.exit("usage: build_tools.py [--check | --dry-run | --stamp-dates]  (unknown: %s)" % " ".join(unknown))
+        sys.exit("usage: build_tools.py [--check | --dry-run | --stamp-dates | --tags]  (unknown: %s)"
+                 % " ".join(unknown))
     if "--stamp-dates" in argv:
         return stamp_dates()
 
@@ -621,11 +950,19 @@ def main(argv):
         print("warning: " + msg, file=sys.stderr)
 
     notes = load_notes()
-    model = build_model(notes, warn)
+    facets, of_tag = load_facets(warn)
+    model = build_model(notes, facets, of_tag, warn)
+    if "--tags" in argv:
+        return tags_report(model)
+    fmodel = facet_model(model, facets)
+    for f in facets:
+        if not any(x["slug"] == f["key"] for x in fmodel):
+            warn("facet %s has no page; a label in %s names it but no page's tags reach it"
+                 % (f["key"], LABELS.relative_to(ROOT).as_posix()))
     total = sum(len(d["tools"]) for d in model)
     outputs = {}  # Path -> new text
 
-    outputs[OUT_JSON] = tools_json(model)
+    outputs[OUT_JSON] = tools_json(model, fmodel)
 
     def edit(path, fn):
         if not path.is_file():
@@ -640,10 +977,15 @@ def main(argv):
     edit(ROOT / "index.html", home)
 
     def hub(text, label):
-        text = replace_region(text, "hub", hub_region(model, notes), True, label)
+        text = replace_region(text, "hub", hub_region(model, notes, fmodel), True, label)
         return replace_region(text, "total", str(total), True, label)
 
     edit(ROOT / "tools.html", hub)
+
+    for f in fmodel:
+        outputs[FACET_DIR / f["slug"] / "index.html"] = facet_page(f, model)
+    if fmodel:
+        outputs[FACET_DIR / "index.html"] = facets_index_page(fmodel, total)
 
     elsewhere = {d["key"] for d in notes["districts"] if d.get("pageElsewhere")}
     for d in model:
@@ -660,25 +1002,35 @@ def main(argv):
         old = path.read_text(encoding="utf-8") if path.is_file() else None
         if old != new:
             stale.append(path)
+    # a facet page whose facet is gone (renamed, or its last page lost the tag)
+    gone = sorted(p for p in FACET_DIR.glob("**/index.html") if p not in outputs) if FACET_DIR.is_dir() else []
 
-    rels = [p.relative_to(ROOT).as_posix() for p in stale]
+    rels = [p.relative_to(ROOT).as_posix() for p in stale + gone]
     if check:
-        if stale:
+        if stale or gone:
             print("stale (run python3 scripts/build_tools.py):", file=sys.stderr)
             for r in rels:
                 print("  " + r, file=sys.stderr)
             return 1
-        print("up to date: %d tools in %d districts" % (total, len(model)))
+        print("up to date: %d tools in %d districts, %d facets" % (total, len(model), len(fmodel)))
         return 0
     if dry:
         for r in rels:
             print("would change " + r)
-        print("%d tools in %d districts, %d file(s) would change, %d warning(s)" % (total, len(model), len(rels), len(warnings)))
+        print("%d tools in %d districts, %d facets, %d file(s) would change, %d warning(s)" % (
+            total, len(model), len(fmodel), len(rels), len(warnings)))
         return 0
     for path in stale:
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(outputs[path], encoding="utf-8")
         print("wrote " + path.relative_to(ROOT).as_posix())
-    print("%d tools in %d districts, %d file(s) written, %d warning(s)" % (total, len(model), len(stale), len(warnings)))
+    for path in gone:
+        path.unlink()
+        if not any(path.parent.iterdir()):
+            path.parent.rmdir()
+        print("removed " + path.relative_to(ROOT).as_posix())
+    print("%d tools in %d districts, %d facets, %d file(s) written, %d warning(s)" % (
+        total, len(model), len(fmodel), len(stale) + len(gone), len(warnings)))
     return 0
 
 

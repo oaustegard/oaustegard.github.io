@@ -3,11 +3,21 @@
 # id is permanent (it is a URL). name is shown. aliases are extra spellings/synonyms (a document matches the name OR any alias;
 # a multiword name needs all its words; `match: aliases` means only the aliases match, the name is display only). parent groups a label under one of the parents. district + pin: the label is the austegard.com
 # section of that slug and holds all of its pages at score 0.5. Regenerate suggestions with `catalog.py propose` and review the diff.
+# facet: the label surfaces as a facet on the site, at /facets/<key>/, and so does every label under it, up to one that
+# names a facet of its own; facet_title and facet_blurb go on whichever label names the key first (blurb: one line, no
+# final period, 92 characters at most). scripts/build_tools.py rolls each page's <meta name="tags"> up through the names
+# and aliases here, with no model involved, so a page lands in a facet by carrying a tag a label already claims; when one
+# does not, `python3 scripts/build_tools.py --tags` lists the tags no label claims, and the fix is an alias here.
+# That script reads this file with a small strict parser: keep every line to `key: value`, `key: "quoted value"` or
+# `key: ["one", "two"]`, or the site build stops.
 labels:
 - id: ai-agents
   name: "Agents & Claude Code"
   match: aliases
   aliases: ["agents", "ai agents", "agentic", "claude code", "coding agents"]
+  facet: claude
+  facet_title: "Claude & Agents"
+  facet_blurb: "Viewers, cost tables and tooling for Claude, agent sessions and skills"
 - id: ai-tools
   name: "AI & LLM Tools"
   match: aliases
@@ -17,11 +27,15 @@ labels:
 - id: search
   name: "Search & Retrieval"
   match: aliases
-  aliases: ["retrieval", "search engine", "information retrieval", "search"]
+  aliases: ["retrieval", "search engine", "information retrieval", "search", "semantic search", "exact search", "nearest neighbours", "vector search", "image search", "visual search"]
+  facet: search
+  facet_title: "Search & Retrieval"
+  facet_blurb: "BM25, embeddings and hybrid search, mostly indexed and scored in the page"
 - id: embeddings
   name: "Embeddings & Compression"
   match: aliases
   aliases: ["embedding", "embeddings", "vector compression"]
+  facet: search
 - id: evals
   name: "Experiments & Evaluation"
   match: aliases
@@ -30,12 +44,18 @@ labels:
   name: "WebGPU & Graphics"
   match: aliases
   aliases: ["webgpu", "graphics", "gpu graphics"]
+  facet: webgpu
+  facet_title: "WebGPU & Shaders"
+  facet_blurb: "Pages that run their own shader code: WGSL compute and rendering, WebGL, GPU kernels"
 - id: bsky
   name: "Bluesky & ATProto"
   match: aliases
   aliases: ["bluesky", "atproto", "bsky", "at protocol"]
   district: bsky
   pin: true
+  facet: bluesky
+  facet_title: "Bluesky & ATProto"
+  facet_blurb: "Tools and experiments on Bluesky, the AT Protocol and Tangled"
 - id: games
   name: "Games"
   aliases: ["game", "arcade games", "video games"]
@@ -59,9 +79,16 @@ labels:
 - id: biking
   name: "Biking & Maps"
   match: aliases
-  aliases: ["biking", "bicycle", "cycling"]
+  aliases: ["biking"]
   district: biking
   pin: true
+- id: cycling
+  name: "Cycling"
+  aliases: ["cycling", "bicycle", "bike fit", "cadence", "pedal cadence", "watts estimate", "power estimate", "strava", "group ride"]
+  parent: biking
+  facet: cycling
+  facet_title: "Cycling"
+  facet_blurb: "Ride planning, power and cadence maths, bike fit"
 - id: science
   name: "Science & Society"
   match: aliases
@@ -70,6 +97,7 @@ labels:
   name: "Memory & Muninn"
   match: aliases
   aliases: ["memory", "memories", "muninn", "persistent memory"]
+  facet: claude
 - id: prompts-skills
   name: "Prompts & Skills"
   match: aliases
@@ -89,7 +117,7 @@ labels:
 - id: claude-ai
   name: "Claude.ai & Projects"
   match: aliases
-  aliases: ["claude.ai", "claude projects", "artifacts", "claude in chrome"]
+  aliases: ["claude.ai", "claude projects", "artifacts", "claude in chrome", "claude api", "claude prompt", "claude enterprise"]
   parent: ai-agents
 - id: mcp
   name: "MCP"
@@ -112,14 +140,17 @@ labels:
   name: "Haiku"
   aliases: ["haiku 4.5", "claude haiku"]
   parent: ai-tools
+  facet: claude
 - id: sonnet
   name: "Sonnet"
   aliases: ["claude sonnet", "sonnet 4"]
   parent: ai-tools
+  facet: claude
 - id: opus
   name: "Opus"
   aliases: ["claude opus", "fable"]
   parent: ai-tools
+  facet: claude
 - id: gemini
   name: "Gemini"
   aliases: ["gemini flash", "google gemini", "gemma"]
@@ -129,6 +160,7 @@ labels:
   match: aliases
   aliases: ["llm prices", "token cost", "api pricing", "cost tables", "price per token"]
   parent: ai-tools
+  facet: claude
 - id: reasoning-models
   name: "Reasoning models"
   aliases: ["reasoning model", "extended thinking", "chain of thought", "reasoning traces"]
@@ -153,8 +185,11 @@ labels:
   parent: ai-tools
 - id: model-demos
   name: "Model demos"
-  aliases: ["model demo", "in-browser model", "in-browser models", "chat demo", "webllm"]
+  aliases: ["model demo", "in-browser model", "in-browser models", "chat demo", "webllm", "on-device model", "local llm", "runs on your device"]
   parent: ai-tools
+  facet: browser-ai
+  facet_title: "Models in the Browser"
+  facet_blurb: "A trained model runs on your own device, in the tab, with nothing sent to a server"
 - id: bm25
   name: "BM25 & lexical search"
   match: aliases
@@ -194,7 +229,7 @@ labels:
   parent: embeddings
 - id: embedding-models
   name: "Embedding models"
-  aliases: ["embedding model", "dense embeddings", "sentence embeddings", "ettin", "blink"]
+  aliases: ["embedding model", "dense embeddings", "sentence embeddings", "ettin", "blink", "query embedding"]
   parent: embeddings
 - id: vector-compression
   name: "Compression"
@@ -251,7 +286,7 @@ labels:
   parent: webgpu
 - id: webgl
   name: "WebGL"
-  aliases: ["opengl", "three.js"]
+  aliases: ["opengl", "three.js", "3d scene", "webgl2"]
   parent: webgpu
 - id: shaders
   name: "Shaders"
@@ -259,21 +294,29 @@ labels:
   parent: webgpu
 - id: generative-art
   name: "Generative art"
-  aliases: ["generative", "procedural", "flow field", "noise"]
+  aliases: ["generative", "procedural", "flow field", "noise", "emoji art", "drawing machine", "single line drawing"]
   parent: webgpu
+  facet: generative-art
+  facet_title: "Generative Art"
+  facet_blurb: "Pictures, type and animation a program draws: shaders, flow fields, self-painting SVG"
 - id: fractals
   name: "Fractals"
   aliases: ["fractal", "mandelbrot", "julia set"]
   parent: webgpu
+  facet: generative-art
 - id: canvas
   name: "Canvas & SVG"
   match: aliases
-  aliases: ["canvas", "svg", "svg export", "png export", "vector graphics"]
+  aliases: ["svg", "svg export", "png export", "vector graphics", "animated svg", "image to svg", "svg in browser"]
   parent: webgpu
+  facet: generative-art
 - id: particles
   name: "Particle simulation"
-  aliases: ["particles", "physics simulation", "physics engine"]
+  aliases: ["physics simulation", "physics engine", "fluid simulation", "particle simulation", "rigid bodies", "soft body", "cloth simulation", "wave equation"]
   parent: webgpu
+  facet: simulation
+  facet_title: "Physics & Math"
+  facet_blurb: "Simulations and interactive explainers of a physical or mathematical idea"
 - id: bsky-atproto
   name: "ATProto"
   aliases: ["at protocol", "at uri", "pds", "lexicon", "spaces"]
@@ -323,17 +366,35 @@ labels:
   parent: games
 - id: tilt-controls
   name: "Tilt controls"
-  aliases: ["tilt", "accelerometer", "device motion", "device orientation", "gyroscope"]
+  aliases: ["tilt", "accelerometer", "device motion", "device orientation", "gyroscope", "phone sensors"]
   parent: fun-and-games
+  facet: tilt
+  facet_title: "Tilt & Motion"
+  facet_blurb: "Steered by tilting, shaking or moving the phone itself"
 - id: web-audio
   name: "Web audio"
-  aliases: ["audio", "synth", "music", "beat sync", "acoustic modem", "data over sound"]
+  aliases: ["audio", "synth", "music", "beat sync", "acoustic modem", "data over sound", "generative music", "algorithmic music", "sound synthesis", "strudel", "psychoacoustics", "spatial audio", "chiptune", "spotify", "playlists"]
   parent: fun-and-games
+  facet: audio
+  facet_title: "Sound & Music"
+  facet_blurb: "Synthesis, generative music, speech and psychoacoustics in the browser"
+- id: speech
+  name: "Speech & voice"
+  aliases: ["speech to text", "text to speech", "transcription", "speech synthesis", "voice design", "whisper", "formants"]
+  parent: fun-and-games
+  facet: audio
 - id: webcam
   name: "Camera & webcam"
   match: aliases
-  aliases: ["webcam", "camera", "photo booth", "qr codes", "qr code"]
+  aliases: ["webcam", "camera", "photo booth", "front camera", "getusermedia", "pose estimation", "real-time video"]
   parent: fun-and-games
+  facet: camera
+  facet_title: "Camera & Vision"
+  facet_blurb: "Pages that use the live camera or work on photographs"
+- id: qr-codes
+  name: "QR codes"
+  aliases: ["qr codes", "qr code", "qr labels"]
+  parent: web-utilities
 - id: lab
   name: "Lab"
   aliases: ["prototype", "sandbox"]
@@ -353,21 +414,27 @@ labels:
   parent: fun-and-games
 - id: math-demos
   name: "Math demos"
-  aliases: ["math demo", "calculator", "geometry", "conjecture"]
+  aliases: ["math demo", "calculator", "geometry", "conjecture", "linear algebra", "fourier transform", "symbolic math", "math notes"]
   parent: fun-and-games
+  facet: simulation
 - id: pdf-tools
   name: "PDF tools"
   aliases: ["pdf", "pdfs", "pdf viewer", "pdf merge"]
   parent: web-utilities
+  facet: documents
+  facet_title: "Documents & Files"
+  facet_blurb: "PDF, OCR, spreadsheets and conversion between formats, in the browser"
 - id: csv-json
   name: "CSV & JSON"
   match: aliases
   aliases: ["csv", "json export", "spreadsheet", "tabular"]
   parent: web-utilities
+  facet: documents
 - id: conversion
   name: "File conversion"
   aliases: ["image conversion", "convert", "converter", "zip"]
   parent: web-utilities
+  facet: documents
 - id: file-transfer
   name: "File transfer"
   aliases: ["share files", "send files", "filedrop"]
@@ -375,24 +442,29 @@ labels:
 - id: photo-tools
   name: "Photos & images"
   match: aliases
-  aliases: ["photo scanner", "photos", "image collage", "heic", "photo editing"]
+  aliases: ["photo scanner", "photos", "heic", "photo editing"]
   parent: web-utilities
+  facet: camera
 - id: chat-export
   name: "Chat export"
   aliases: ["export conversations", "conversation log", "claude logs", "session logs"]
   parent: web-utilities
+  facet: claude
 - id: ocr
   name: "OCR"
   aliases: ["optical character recognition", "tesseract", "ppocr", "paddleocr"]
   parent: web-utilities
+  facet: documents
 - id: document-parsing
   name: "Document parsing"
-  aliases: ["nemotron parse", "layout analysis", "parse pages", "text extraction"]
+  aliases: ["nemotron parse", "layout analysis", "parse pages", "text extraction", "markdown conversion", "document layout", "markdown export", "html export", "markdown report", "document editing", "word processor"]
   parent: web-utilities
+  facet: documents
 - id: vision-models
   name: "Vision models"
   aliases: ["vision model", "vision language", "image model", "captioning", "multimodal"]
   parent: web-utilities
+  facet: camera
 - id: python
   name: "Python"
   aliases: ["pykernel", "pyodide"]
@@ -462,16 +534,21 @@ labels:
   name: "Tire pressure"
   aliases: ["bike tire pressure", "tire volume", "pressure", "bicycle"]
   parent: biking
+  facet: cycling
 - id: norway-maps
   name: "Norway & maps"
   match: aliases
-  aliases: ["norway maps", "norway", "maps", "map", "openstreetmap", "leaflet"]
+  aliases: ["norway maps", "maps", "map", "openstreetmap", "leaflet", "kartverket", "gis parcels"]
   parent: biking
+  facet: maps
+  facet_title: "Maps & Places"
+  facet_blurb: "Maps, parcels, satellites and GPS readouts"
 - id: gps
   name: "GPS & tracking"
   match: aliases
   aliases: ["gps", "speed tracking", "hud", "car dashboard", "location", "speedometer"]
   parent: biking
+  facet: maps
 - id: weather
   name: "Weather"
   aliases: ["weather forecast", "forecast", "temperature", "wind"]
@@ -494,6 +571,7 @@ labels:
   name: "Acoustics"
   aliases: ["concert halls", "sound reflections", "spatial impression"]
   parent: science
+  facet: audio
 - id: ai-economy
   name: "AI & work"
   match: aliases
@@ -523,12 +601,14 @@ labels:
   parent: memory
 - id: prompts
   name: "Prompts"
-  aliases: ["prompt", "prompt engineering", "system prompt"]
+  aliases: ["prompt", "prompt engineering", "system prompt", "llm input", "token reduction"]
   parent: prompts-skills
+  facet: claude
 - id: skills
   name: "Skills"
-  aliases: ["skill", "skill bundle", "down-skilled", "skill packager"]
+  aliases: ["skill", "skill bundle", "down-skilled", "skill packager", "claude skills"]
   parent: prompts-skills
+  facet: claude
 - id: writing
   name: "Writing & prose"
   match: aliases
@@ -570,3 +650,9 @@ labels:
   name: "Essays & reflections"
   aliases: ["essay", "reflection", "meditation", "sandwich", "spokes"]
   parent: prompts-skills
+- id: charts
+  name: "Data & Charts"
+  aliases: ["data charts", "charts", "chart", "plots", "sortable table", "trend charts", "linked charts"]
+  facet: charts
+  facet_title: "Data & Charts"
+  facet_blurb: "Charts and tables that answer a question: prices, odds, graphs, measurements"

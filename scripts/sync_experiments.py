@@ -9,6 +9,10 @@ reads that file and writes the entries build_tools.py lists for the district on
 the home page, /tools.html and data/tools.json. build_tools.py itself stays
 offline; the Build site workflow runs this first, daily and on dispatch.
 
+Each entry carries the `tags` its pages.json gives it, which build_tools.py rolls
+up into the facets, so an experiment page reaches a facet without anything about
+it being repeated here.
+
 Kept: the primary link of each entry. Dropped: entries whose page is elsewhere on
 austegard.com (a tool with its own district here), so nothing is counted twice.
 
@@ -39,7 +43,7 @@ def entries(pages):
         if p.get("external") and url.startswith("https://austegard.com/"):
             continue  # listed in its own district on this site
         out.append({"href": url, "title": p["title"], "blurb": p.get("blurb", ""), "source": p.get("experiment") or None,
-                    "added": p.get("added"), "image": p.get("image")})
+                    "added": p.get("added"), "image": p.get("image"), "tags": p.get("tags") or []})
     out.sort(key=lambda e: (e["added"] or "", e["title"]), reverse=True)
     return out
 

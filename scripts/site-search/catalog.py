@@ -11,8 +11,9 @@ Documents are labelled automatically and deterministically against a curated, ve
   catalog.py all      -> build + eval + review
 
 Inputs: corpus.jsonl.gz and docs.json from corpus.py, Shimmer (`--model DIR`, default minishlab/shimmer),
-optionally data/tool-tags.json ({"pages": {url: {"tags": [...]}}}). Requires numpy, scipy, scikit-learn,
-PyYAML, beautifulsoup4 and model2vec[sparse].
+and data/tools.json, which carries each page's own tags (build_tools.py reads them from the page's
+<meta name="tags">, and an experiment page's from the experiments repo's pages.json) as well as its
+district and facets. Requires numpy, scipy, scikit-learn, PyYAML, beautifulsoup4 and model2vec[sparse].
 """
 from __future__ import annotations
 
@@ -224,18 +225,23 @@ def load_links(corp: Corpus, cache: Path | None, clones: Path | None):
 
 
 # ---------------------------------------------------------------------------------------------- tags
-def load_tags(path: Path | None, corp: Corpus):
-    """tool-tags.json -> {doc idx: [tags]} (empty when the file is absent)."""
-    if not path or not Path(path).exists():
-        return {}
-    pages = json.load(open(path)).get("pages", {})
+def load_tags(tools: dict, corp: Corpus):
+    """tools.json -> {doc idx: [tags]}, each page's own tags as it declares them.
+
+    Until 2026-12 these came from data/tool-tags.json, a dated one-time pass that covered
+    128 tool pages and no experiment. They now live in each page's <meta name="tags">, which
+    build_tools.py collects into tools.json, so a new page carries its own."""
     key = {canon(d["url"]): i for i, d in enumerate(corp.docs)}
     base = "https://austegard.com"
     res = {}
-    for u, v in pages.items():
+    for t in tools.get("tools", []):
+        tags = [x.strip() for x in t.get("tags", []) if x.strip()]
+        if not tags:
+            continue
+        u = t["path"]
         i = key.get(canon(u if u.startswith("http") else base + u))
         if i is not None:
-            res[i] = [t.strip() for t in v.get("tags", []) if t.strip()]
+            res[i] = tags
     return res
 
 
@@ -856,7 +862,6 @@ def main():
     ap.add_argument("--model", default="minishlab/shimmer")
     ap.add_argument("--labels", default=str(HERE / "labels.yml"))
     ap.add_argument("--tools", default=str(HERE.parent.parent / "data" / "tools.json"))
-    ap.add_argument("--tags", default=str(HERE.parent.parent / "data" / "tool-tags.json"))
     ap.add_argument("--tags-threshold", type=float, default=0.65)
     ap.add_argument("--cache", help="corpus.py HTTP cache dir (page hrefs for links)")
     ap.add_argument("--clones", help="dir of repo clones (markdown links)")
@@ -869,7 +874,7 @@ def main():
     corp = Corpus(Path(a.corpus), Path(a.docs))
     sc = Scorer(model, corp)
     tools = json.load(open(a.tools))
-    tags = load_tags(Path(a.tags), corp)
+    tags = load_tags(tools, corp)
     print(f"[catalog] {corp.nd} docs, {len(corp.chunk_text)} chunks, tags for {len(tags)} pages", file=sys.stderr)
     links = []
     if a.cache or a.clones:
