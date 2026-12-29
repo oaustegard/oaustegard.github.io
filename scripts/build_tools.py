@@ -689,8 +689,24 @@ def facet_spread(f, model):
         n, "page" if n == 1 else "pages", ", and ".join(where))
 
 
+def facet_wider(f):
+    """A facet is the strict read of labels.yml: a page reaches it only when one of its own
+    tags matches a label's name or alias. The search reads the whole text, so it finds pages
+    whose tags never said so. Say that, and link it.
+
+    The link is a query, not /search/?label=. That filter takes one label and covers its
+    subtree, but a facet is carried by up to nine labels: for `documents` one label reaches 9
+    of its 23 pages, and the only label whose subtree covers `maps` is `biking`. A query
+    ranks, so its head is on topic and its tail is loose, which is the honest shape here."""
+    return ('<p class="measure">Listed from each page\'s own tags. '
+            '<a href="/search/?q=%s&amp;kind=tool">The search looks wider</a>: '
+            'it reads the whole text, so it also finds pages whose tags never said so.</p>'
+            % quote(f["title"], safe=""))
+
+
 def facet_page(f, model):
-    body = ["    " + facet_spread(f, model), district_tools_region(f).lstrip("\n").rstrip()]
+    body = ["    " + facet_spread(f, model), "    " + facet_wider(f),
+            district_tools_region(f).lstrip("\n").rstrip()]
     return FACET_PAGE.format(
         title=esc(f["title"]), description=esc_attr(f["blurb"]),
         crumb='<span class="sep" aria-hidden="true">/</span><a href="/facets/">Facets</a>',
