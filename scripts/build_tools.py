@@ -545,6 +545,7 @@ def build_model(notes, facets, of_tag, warn):
         model.append({
             "slug": d["key"], "title": d["title"], "blurb": d["blurb"], "path": d["index"],
             "places": int(d.get("cardPlaces", DEFAULT_PLACES)), "tools": tools,
+            "offSheet": bool(d.get("offSheet")),
         })
     for p in sorted(known):
         if p not in seen:
@@ -670,12 +671,22 @@ def facet_spread(f, model):
     they sit in, so the page says plainly that a facet cuts across them."""
     order = [d["slug"] for d in model]
     titles = {d["slug"]: d["title"] for d in model}
+    off = {d["slug"] for d in model if d.get("offSheet")}
     seen = [k for k in order if any(t["district"] == k for t in f["tools"])]
-    names = ", ".join('<a href="%s">%s</a>' % (esc_attr(href(next(d["path"] for d in model if d["slug"] == k))), esc(titles[k]))
-                      for k in seen)
+    link = lambda k: '<a href="%s">%s</a>' % (
+        esc_attr(href(next(d["path"] for d in model if d["slug"] == k))), esc(titles[k]))
+    sq = [k for k in seen if k not in off]
+    sh = [k for k in seen if k in off]
     n = len(f["tools"])
-    return '<p class="measure">%d %s in %d %s: %s</p>' % (
-        n, "page" if n == 1 else "pages", len(seen), "grid square" if len(seen) == 1 else "grid squares", names)
+    where = []
+    if sq:
+        where.append("in %d %s: %s" % (len(sq), "grid square" if len(sq) == 1 else "grid squares",
+                                       ", ".join(link(k) for k in sq)))
+    if sh:
+        where.append("on the %s %s" % (", ".join(link(k) for k in sh),
+                                       "sheet" if len(sh) == 1 else "sheets"))
+    return '<p class="measure">%d %s %s</p>' % (
+        n, "page" if n == 1 else "pages", ", and ".join(where))
 
 
 def facet_page(f, model):
@@ -756,12 +767,32 @@ def sort_control(list_ids, label):
             + "</div>")
 
 
+def sheets_region(sheets, indent=8):
+    """A Signposts entry per neighbouring sheet: a site of its own, not a square here."""
+    ind = " " * indent
+    out = []
+    for d in sheets:
+        n = len(d["tools"])
+        out.append('%s<li><a href="%s"><span class="nm">%s</span><span class="sub">%d %s, its own sheet</span></a></li>'
+                   % (ind, esc_attr(href(d["path"])), esc(d["title"]), n, "page" if n == 1 else "pages"))
+    return "\n" + "\n".join(out) + "\n" + " " * (indent - 2)
+
+
 def hub_region(model, notes=None, fmodel=()):
     ind = "    "
+    squares = [d for d in model if not d.get("offSheet")]
+    sheets = [d for d in model if d.get("offSheet")]
+    item = lambda d: '  <li><a href="#%s">%s <i>%d</i></a></li>' % (
+        esc_attr(d["slug"]), esc(d["title"]), len(d["tools"]))
     lines = ['<nav class="jump" aria-label="Grid squares"><span class="kicker"><b lang="nb">Ruter</b> &middot; Grid squares</span><ul>']
-    for d in model:
-        lines.append('  <li><a href="#%s">%s <i>%d</i></a></li>' % (esc_attr(d["slug"]), esc(d["title"]), len(d["tools"])))
+    lines += [item(d) for d in squares]
     lines.append("</ul></nav>")
+    if sheets:
+        # its pages are still listed below: /tools.html is the whole catalogue
+        lines.append('<nav class="jump" aria-label="Neighbouring sheets"><span class="kicker"><b lang="nb">Nabokartblad</b> &middot; Neighbouring sheet%s</span><ul>'
+                     % ("" if len(sheets) == 1 else "s"))
+        lines += [item(d) for d in sheets]
+        lines.append("</ul></nav>")
     if fmodel:
         lines.append('<nav class="jump" aria-label="Facets"><span class="kicker"><b lang="nb">Leier</b> &middot; <a href="/facets/">Facets</a></span><ul>')
         for f in fmodel:
@@ -827,8 +858,13 @@ def tools_json(model, fmodel=()):
     build with no facets writes exactly the file it wrote before they existed."""
     total = sum(len(d["tools"]) for d in model)
     dumps = lambda o: json.dumps(o, ensure_ascii=False, separators=(",", ":"))
-    ds = [{"slug": d["slug"], "title": d["title"], "blurb": d["blurb"], "path": d["path"], "count": len(d["tools"])}
-          for d in model]
+    ds = []
+    for d in model:
+        row = {"slug": d["slug"], "title": d["title"], "blurb": d["blurb"],
+               "path": d["path"], "count": len(d["tools"])}
+        if d.get("offSheet"):
+            row["offSheet"] = True
+        ds.append(row)
     fs = [{"slug": f["slug"], "title": f["title"], "blurb": f["blurb"], "path": f["path"], "count": len(f["tools"])}
           for f in fmodel]
     ts = []
@@ -970,8 +1006,12 @@ def main(argv):
         text = path.read_text(encoding="utf-8")
         outputs[path] = fn(text, path.relative_to(ROOT).as_posix())
 
+    squares = [d for d in model if not d["offSheet"]]
+    sheets = [d for d in model if d["offSheet"]]
+
     def home(text, label):
-        text = replace_region(text, "districts", home_cards(model), True, label)
+        text = replace_region(text, "districts", home_cards(squares), True, label)
+        text = replace_region(text, "sheets", sheets_region(sheets), True, label)
         return replace_region(text, "total", str(total), True, label)
 
     edit(ROOT / "index.html", home)
