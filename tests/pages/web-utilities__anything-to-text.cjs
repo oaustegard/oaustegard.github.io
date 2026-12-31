@@ -129,6 +129,27 @@ module.exports = {
       await expect(page.locator('#tr-status')).toContainText('Audio extraction failed');
     },
   }, {
+    name: 'without WebGPU a recording goes to TinyASR, whose late download is shown and whose language is named',
+    url: '/web-utilities/anything-to-text.html?mode=transcribe&tinyworker=' + encodeURIComponent('data:text/javascript,' + encodeURIComponent(`onmessage = async e => {
+      const m = e.data, wait = ms => new Promise(r => setTimeout(r, ms));
+      if (m.type === "load") return postMessage({ type: "ready", model: m.model });
+      postMessage({ type: "download", payload: { status: "progress", file: "no.tzf", loaded: 1e7, total: 4e7 } }); await wait(1500);
+      postMessage({ type: "download", payload: { status: "progress", file: "no.tzf", loaded: 4e7, total: 4e7 } }); await wait(500);
+      postMessage({ type: "complete", text: "", chunks: [{ timestamp: [0, 1.2], text: " " + m.language + " " + m.first }], elapsed: 1, language: "no" });
+    }`)),
+    init: 'delete Navigator.prototype.gpu;', before: libraries,
+    async run({ page, expect }) {
+      await expect(page.locator('#model')).toHaveValue('pack:tinyasr');
+      await expect(page.locator('#device')).toContainText('CPU');
+      await expect(page.locator('#task input[value="translate"]')).toBeDisabled();
+      await page.setInputFiles('#file', tone('first.wav'));
+      await page.click('#tr-run');
+      await expect(page.locator('#tr-status')).toContainText('Downloading the model for this language', { timeout: 9000 });
+      await expect(page.locator('#tr-status')).toContainText('Done in', { timeout: 9000 });
+      await expect(page.locator('#metaline')).toContainText('language no');
+      expect((await save(page, '#dl-txt')).text).toBe('auto true');
+    },
+  }, {
     name: 'a file name with markup is shown as text, and an edited .txt keeps its lines',
     ...ASR,
     async run({ page, expect, sleep }) {
