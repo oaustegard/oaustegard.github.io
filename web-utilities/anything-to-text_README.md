@@ -156,8 +156,9 @@ first place.
 ## Audio & Video (transcription)
 
 The Model menu offers these. A recording made with Record starts with TinyASR, for the short download. A dropped file
-starts with Whisper large-v3-turbo when the browser has WebGPU and with TinyASR when it does not. A model you choose
-in the menu applies to both.
+gets Cohere Transcribe 2 Nano when the browser has WebGPU, and Whisper large-v3-turbo for Translate and for languages
+Cohere does not have. On Auto-detect the page first identifies the language with TinyASR's identifier (about 7 MB).
+Without WebGPU, files get TinyASR too. A model you choose in the menu, or name in the address, applies to both.
 
 | Model | Download | Runs on | Languages | Translates to English | English words wrong |
 |---|---|---|---|---|---|

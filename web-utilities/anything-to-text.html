@@ -1104,7 +1104,7 @@ const PDF_DOC_OPTS = {
 };
 
 
-const BUILD = "2026-12-31-named"; /* keep equal to anything-to-text_build.json */
+const BUILD = "2026-12-31-cohere"; /* keep equal to anything-to-text_build.json */
 const relay = (window.Relay || { start() { return this; }, log() {}, warn() {}, error() {} }).start({ page: "anything-to-text", build: BUILD });
 window.a2tRelay = relay; /* the transcriber module below logs through the same relay */
 /* With logging on (?log=1), count the GPU buffers every engine creates and destroys, so the log shows live
@@ -3122,7 +3122,7 @@ const asrName = (m) => isWhisper(m) ? "Whisper " + m.name : m.name;
    30-40 MB covers one to seven related languages; with Auto-detect a language identifier picks the pack.
    No translation. ?tinyworker= and ?tinybase= point the worker and packs at local copies, for tests. ---- */
 const TINY_BASE = PACK_QS.get("tinybase") || "https://model-packs.austegard.workers.dev/models/tinyasr-web/c2e03f2/";
-const TINY_WORKER = PACK_QS.get("tinyworker") || "https://experiments.austegard.com/tinyasr-web/web/worker.js";
+const TINY_WORKER = PACK_QS.get("tinyworker") || "https://experiments.austegard.com/tinyasr-web/web/worker.js?v=2";
 const TINY = { id: "pack:tinyasr", name: "TinyASR", note: HAS_WEBGPU ? "75 languages, runs on the CPU" : "75 languages, fast", size: "~42 MB", tiny: true, packed: true,
   en: { dir: "", size: "~42 MB" }, all: { dir: "", size: "~42 MB" } };
 
@@ -3138,7 +3138,17 @@ const MODELS = HAS_WEBGPU
   : [TINY].concat(TJS_MODELS);
 /* turbo is great on GPU but heavy on CPU. There TinyASR is 7 to 9 times as fast as Whisper base from a fifth of the download, as accurate in
    English and more so in the four other languages compared (experiments/tinyasr-web/RESULTS.md) */
-const DEFAULT_MODEL = HAS_WEBGPU ? "pack:turbo" : TINY.id;
+const DEFAULT_MODEL = HAS_WEBGPU ? COHERE.id : TINY.id;
+/* The page picks the model until one is chosen in the menu or named in the address. A recording gets TinyASR, for
+   the short download. A file gets Cohere, which made fewer errors than Whisper turbo from half the download, and turbo
+   for Translate and for languages Cohere does not have. On Auto-detect, run() identifies the language first. */
+let modelChosen = false, forRecording = false;
+function autoModel() {
+  if (!HAS_WEBGPU) return TINY.id;
+  if (state.task === "translate") return "pack:turbo";
+  if (forRecording) return TINY.id;
+  return dom.lang.value === "auto" || COHERE_LANGS.includes(dom.lang.value) ? COHERE.id : "pack:turbo";
+}
 
 /* ---- DOM ---- */
 const el = (id) => document.getElementById(id);
@@ -3218,8 +3228,8 @@ function updateTechNote() {
   /* only Whisper translates: for the others the option is disabled and a chosen translate drops back to transcribe */
   const tr = dom.task.querySelector('input[value="translate"]');
   if (tr) {
-    tr.disabled = !isWhisper(m);
-    tr.parentElement.title = isWhisper(m) ? "" : m.name + " cannot translate; choose a Whisper model for that.";
+    tr.disabled = !isWhisper(m) && (modelChosen || !HAS_WEBGPU);   /* while the page picks, Translate brings in Whisper */
+    tr.parentElement.title = !tr.disabled ? "" : m.name + " cannot translate; choose a Whisper model for that.";
   }
   if (!isWhisper(m) && state.task === "translate") { state.task = "transcribe"; dom.task.querySelector('input[value="transcribe"]').checked = true; }
   const langNote = m.cohere && dom.lang.value !== "auto" && !COHERE_LANGS.includes(dom.lang.value)
@@ -3499,6 +3509,16 @@ async function loadFor(entry, model, language, task, role) {
     setStatus(asrName(entry) + (/webgpu|gpu adapter/i.test(why) ? " needs a GPU, which this browser does not offer" : " failed to load") + "; using TinyASR instead\u2026");
     return load(TINY_BASE, TINY);
   }
+}
+
+/* The language of a stretch of speech, from TinyASR's identifier (about 7 MB with its helpers), or null */
+async function identify(audio) {
+  await loadFor(TINY, TINY_BASE, "auto", "transcribe", "language identifier");
+  const out = await new Promise((resolve, reject) => {
+    pending.transcribe = { resolve, reject };
+    workers.tiny.postMessage({ type: "identify", audio });
+  });
+  return out.language;
 }
 
 /* `first` marks the start of a recording, where TinyASR identifies the language for Auto-detect */
@@ -3835,10 +3855,35 @@ async function run() {
   const file = state.file;   /* another file may be chosen while this one is read */
   const language = dom.lang.value;
   const task = state.task;
-  const entry = MODELS.find((x) => x.id === dom.model.value) || MODELS[0];
-  const pack = entry.packed ? packFor(entry, dom.build.value, language, task) : null;
-  const model = pack ? pack.url : entry.id;
-  relay.log("transcribe", { model: entry.name, pack: pack ? pack.url.replace(packBase(entry), "") : null, language, task });
+  let entry = MODELS.find((x) => x.id === dom.model.value) || MODELS[0];
+  const listen = HAS_WEBGPU && !modelChosen && language === "auto" && task !== "translate" && !entry.tiny;
+  const loadChosen = (build) => {
+    const pack = entry.packed ? packFor(entry, build, language, task) : null;
+    relay.log("transcribe", { model: entry.name, pack: pack ? pack.url.replace(packBase(entry), "") : null, language, task });
+    return loadFor(entry, pack ? pack.url : entry.id, language, task, "pack");
+  };
+  /* Cohere writes out a language it does not have as one it has, so the language comes first */
+  const loadByLanguage = async (decoded) => {
+    const audio = await decoded;
+    if (run.stopped) throw new Stopped("Stopped");
+    let heard = null, known = true;
+    try {
+      const first = packBundles(detectSpeech(audio, TARGET_RATE, VAD_PARAMS), TARGET_RATE, VAD_PARAMS.bundleTargetS, VAD_PARAMS.seamS)[0];
+      if (first) {
+        setStatus("Identifying the language\u2026");
+        heard = await identify(materializeBundle(first, audio, TARGET_RATE, Math.round(VAD_PARAMS.seamS * TARGET_RATE)).buffer);
+      }
+    } catch (err) {
+      if (err instanceof Stopped) throw err;
+      relay.error("language not identified", { message: String(err && err.message || err) });
+      known = false;
+    }
+    const covered = known && (!heard || COHERE_LANGS.includes(heard));
+    relay.log("language", { heard, covered });
+    entry = MODELS.find((x) => x.id === (covered ? COHERE.id : "pack:turbo"));
+    if (!modelChosen && dom.model.value !== entry.id) { dom.model.value = entry.id; syncVsOptions(); updateTechNote(); }
+    return loadChosen(covered ? dom.build.value : "all");
+  };
 
   try {
     /* stages 1 + 2 overlap: decode audio while the model downloads */
@@ -3849,7 +3894,7 @@ async function run() {
     const decodePromise = fileToMono16k(file, (s) => { if (!run.stopped) setStatus(s); }, run)
       .then((audio) => { run.decoding = false; if (!run.stopped) setStage("decode", "done"); return audio; });
 
-    const [audio, used] = await Promise.race([stopped, Promise.all([decodePromise, loadFor(entry, model, language, task, "pack")])]);
+    const [audio, used] = await Promise.race([stopped, Promise.all([decodePromise, listen ? loadByLanguage(decodePromise) : loadChosen(dom.build.value)])]);
     setStage("model", "done");
     hideBar();
 
@@ -4549,31 +4594,28 @@ window.addEventListener("intake:transcribe", e => {
 });
 makeDropZone(dom.editAudioZone, dom.editAudio, (f) => acceptEditFile("editAudio", f));
 makeDropZone(dom.editTranscriptZone, dom.editTranscript, (f) => acceptEditFile("editTranscript", f));
-/* A recording starts with the small model, a file with the default one, until a model, a comparison or
-   Translate is chosen: from then on that choice holds for both. */
-let modelChosen = false;
 function modelFor(recording) {
-  const id = recording ? TINY.id : DEFAULT_MODEL;
-  if (modelChosen || dom.model.value === id) return;
+  forRecording = recording;
+  const id = autoModel();
+  if (modelChosen || dom.model.value === id || dom.vs.value === id) return;   /* a comparison keeps its second model */
   dom.model.value = id;
   syncVsOptions(); updateTechNote(); A2T.sync();
 }
 window.addEventListener("recording:start", () => modelFor(true));
 dom.model.addEventListener("change", () => { modelChosen = true; syncVsOptions(); updateTechNote(); A2T.sync(); });
 dom.build.addEventListener("change", () => { updateTechNote(); A2T.sync(); });
-dom.lang.addEventListener("change", () => { updateTechNote(); A2T.sync(); });
+dom.lang.addEventListener("change", () => { modelFor(forRecording); updateTechNote(); A2T.sync(); });
 
 dom.task.addEventListener("change", () => {
   const r = dom.task.querySelector('input[name="task"]:checked');
   if (r) state.task = r.value;
-  if (state.task === "translate") modelChosen = true;
+  modelFor(forRecording);
   updateTechNote();
   A2T.sync();
 });
 
 /* Compare with: off hides the comparison; a model chosen after a transcript compares at once */
 dom.vs.addEventListener("change", () => {
-  modelChosen = true;
   syncVsOptions();
   updateTechNote();
   A2T.sync();
@@ -4630,28 +4672,27 @@ dom.tabTranscribe.addEventListener("click", () => { selectTab("transcribe"); A2T
 dom.tabEdit.addEventListener("click", () => { selectTab("edit"); A2T.sync(); });
 
 /* ---- settings in the address bar (see A2T in the router) ----
-   The model is always written, so a shared link names it even when it is the default; the
-   other settings only when they differ from the default. */
+   The model is written once it is chosen, the other settings when they differ from the default. */
 (function urlSettings() {
   const q = A2T.qs;
   const pick = (node, v) => { if (v != null && [...node.options].some((o) => o.value === v)) node.value = v; };
   const m = modelFromAlias(q.get("asr"));
   if (m) dom.model.value = m;
-  /* the page writes its default model into the address itself, so that name there is not a choice */
-  modelChosen = !!(m && m !== DEFAULT_MODEL) || q.has("asr2") || q.get("task") === "translate";
+  modelChosen = !!m;
   const vs = modelFromAlias(q.get("asr2"));
   if (vs) dom.vs.value = vs;
   pick(dom.build, q.get("build"));
   pick(dom.lang, q.get("lang"));
   const t = dom.task.querySelector('input[name="task"][value="' + (q.get("task") === "translate" ? "translate" : "transcribe") + '"]');
   if (t) { t.checked = true; state.task = t.value; }
+  modelFor(false);
   if (q.get("tab") === "edit") selectTab("edit");
   syncVsOptions();
   updateTechNote();
   A2T.register("transcribe", {
     el: trSection, keys: ["asr", "asr2", "build", "lang", "task", "tab"],
     params: () => ({
-      asr: modelAlias(modelChosen ? dom.model.value : DEFAULT_MODEL),   /* a recording's switch to the small model is not a choice */
+      asr: modelChosen ? modelAlias(dom.model.value) : null,
       asr2: compareEntry() ? modelAlias(dom.vs.value) : null,
       build: dom.build.value === "en" ? null : dom.build.value,
       lang: dom.lang.value === "auto" ? null : dom.lang.value,

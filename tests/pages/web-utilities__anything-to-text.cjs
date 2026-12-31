@@ -298,6 +298,63 @@ module.exports = {
       await expect(page.locator('#model option:checked')).toContainText('Whisper base, original ONNX');
     },
   }, {
+    name: 'a recording gets the small model, a file the one for its language and task, until a model is chosen',
+    url: '/web-utilities/anything-to-text.html?mode=transcribe&tinyworker=' + encodeURIComponent('data:text/javascript,' + encodeURIComponent(`onmessage = e => postMessage(e.data.type === "load" ? { type: "ready", model: e.data.model } : { type: "complete", text: "", chunks: e.data.type === "identify" ? [] : [{ timestamp: [0, 1.2], text: " small" }], elapsed: 1, language: "en" });`)),
+    init: FAKE_MIC, before: libraries,
+    async run({ page, expect, sleep }) {
+      const model = page.locator('#model'), rec = page.locator('#record');
+      await expect(model).toHaveValue('pack:cohere');
+      await rec.click();
+      await expect(rec).toContainText('Stop');
+      await expect(model).toHaveValue('pack:tinyasr');
+      await sleep(1500);
+      await rec.click();
+      await expect(page.locator('#tr-status')).toContainText('Done in', { timeout: 9000 });
+      expect((await save(page, '#dl-txt')).text).toBe('small');
+      expect(page.url()).not.toContain('asr=');   // only a chosen model goes in the address
+      await page.setInputFiles('#file', tone('talk.wav'));
+      await expect(model).toHaveValue('pack:cohere');
+      await page.selectOption('#lang', 'no');
+      await expect(model).toHaveValue('pack:turbo');
+      await page.selectOption('#lang', 'fr');
+      await expect(model).toHaveValue('pack:cohere');
+      await page.check('#task input[value="translate"]');
+      await expect(model).toHaveValue('pack:turbo');
+      await page.check('#task input[value="transcribe"]');
+      await expect(model).toHaveValue('pack:cohere');
+      await model.selectOption('pack:small');
+      expect(page.url()).toContain('asr=small');
+      await rec.click();
+      await expect(rec).toContainText('Stop');
+      await expect(model).toHaveValue('pack:small');
+    },
+  }, {
+    name: 'a German file on Auto-detect goes to Cohere',
+    url: '/web-utilities/anything-to-text.html?mode=transcribe&cohereworker=' + encodeURIComponent('data:text/javascript,' + encodeURIComponent(`onmessage = e => postMessage(e.data.type === "load" ? { type: "ready", model: e.data.model } : { type: "complete", text: "", chunks: [{ timestamp: [0, 1.2], text: " by cohere" }], elapsed: 1 });`))
+      + '&packworker=' + encodeURIComponent('data:text/javascript,' + encodeURIComponent(`onmessage = e => postMessage(e.data.type === "load" ? { type: "ready", model: e.data.model } : { type: "complete", text: "", chunks: [{ timestamp: [0, 1.2], text: " by whisper" }], elapsed: 1 });`))
+      + '&tinyworker=' + encodeURIComponent('data:text/javascript,' + encodeURIComponent(`onmessage = e => postMessage(e.data.type === "load" ? { type: "ready", model: e.data.model } : { type: "complete", text: "", chunks: e.data.type === "identify" ? [] : [{ timestamp: [0, 1.2], text: " small" }], elapsed: 1, language: "de" });`)),
+    before: libraries,
+    async run({ page, expect }) {
+      await page.setInputFiles('#file', tone('talk.wav'));
+      await page.click('#tr-run');
+      await expect(page.locator('#tr-status')).toContainText('Done in', { timeout: 9000 });
+      expect((await save(page, '#dl-txt')).text).toBe('by cohere');
+      await expect(page.locator('#model')).toHaveValue('pack:cohere');
+    },
+  }, {
+    name: 'a Norwegian file on Auto-detect goes to Whisper turbo',
+    url: '/web-utilities/anything-to-text.html?mode=transcribe&cohereworker=' + encodeURIComponent('data:text/javascript,' + encodeURIComponent(`onmessage = e => postMessage(e.data.type === "load" ? { type: "ready", model: e.data.model } : { type: "complete", text: "", chunks: [{ timestamp: [0, 1.2], text: " by cohere" }], elapsed: 1 });`))
+      + '&packworker=' + encodeURIComponent('data:text/javascript,' + encodeURIComponent(`onmessage = e => postMessage(e.data.type === "load" ? { type: "ready", model: e.data.model } : { type: "complete", text: "", chunks: [{ timestamp: [0, 1.2], text: " by whisper" }], elapsed: 1 });`))
+      + '&tinyworker=' + encodeURIComponent('data:text/javascript,' + encodeURIComponent(`onmessage = e => postMessage(e.data.type === "load" ? { type: "ready", model: e.data.model } : { type: "complete", text: "", chunks: e.data.type === "identify" ? [] : [{ timestamp: [0, 1.2], text: " small" }], elapsed: 1, language: "no" });`)),
+    before: libraries,
+    async run({ page, expect }) {
+      await page.setInputFiles('#file', tone('talk.wav'));
+      await page.click('#tr-run');
+      await expect(page.locator('#tr-status')).toContainText('Done in', { timeout: 9000 });
+      expect((await save(page, '#dl-txt')).text).toBe('by whisper');
+      await expect(page.locator('#model')).toHaveValue('pack:turbo');
+    },
+  }, {
     name: 'a refused microphone is explained, and Record works again after it',
     ...ASR, init: FAKE_MIC + 'window.__refuse = true;',
     async run({ page, expect }) {
