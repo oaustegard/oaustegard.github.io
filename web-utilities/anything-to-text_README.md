@@ -4,14 +4,13 @@ Drop in **anything** — an image, a PDF, a document, or an audio/video recordin
 get text back. Everything runs **in your browser**: files are never uploaded, only
 the models and the document converter download (once) on first use.
 
-It is a composite of three pipelines behind a single drop zone that routes each
-file by type:
+Each file goes to one of three engines, by type:
 
 | Input | Engine | Output |
 |---|---|---|
 | Images (`png`, `jpg`, …) | OCR: **Indra OCR** (needs WebGPU) by default, **Indra Tiny** (about 1 MB, Apache-2.0, WebGPU or CPU), **Pleias-OCR** (formulas and handwriting, needs WebGPU), **OCRia-nano-1** (WebGPU lines, or Markdown tables on the CPU), PaddleOCR **PP-OCRv6** (packed on WebGPU, onnxruntime-web otherwise), **Tesseract** (fine-tuned English) or **Nemotron 3.5 Parse** (large, most layout-aware); optionally a second model to compare against | Markdown (Indra, Indra Tiny, Pleias-OCR, OCRia on the CPU, Nemotron) or text lines in reading order, with confidence |
 | PDFs | pdf.js text layer when present, OCR fallback otherwise | per-page text, exact where the PDF is born-digital |
-| Audio / video (`mp4`, `mov`, `mkv`, `webm`, `mp3`, `wav`, `m4a`, `flac`, `ogg`, …) | Speech-to-text — **Whisper**, from quantized packs on a WebGPU engine ([whisper-pack](https://github.com/oaustegard/experiments/tree/main/whisper-pack)), or via Transformers.js; **TinyASR** on the CPU without WebGPU | timestamped transcript, editable, with per-segment playback |
+| Audio / video (`mp4`, `mov`, `mkv`, `webm`, `mp3`, `wav`, `m4a`, `flac`, `ogg`, …) | Speech-to-text: **Whisper** or **Cohere Transcribe 2 Nano** on WebGPU, or **TinyASR** on the CPU (compared below) | timestamped transcript, editable, with per-segment playback |
 | Documents (`docx`, `pptx`, `xlsx`, `odt`, EPUB, HTML, LaTeX, … — full list below) | **pandoc** 3.10, the official WebAssembly build, in a web worker | Markdown (GitHub or pandoc) or plain text |
 
 **Scan** and **Record**, under the drop zone, use the camera and the microphone instead of a file:
@@ -19,7 +18,7 @@ file by type:
 - **Scan** opens the camera app on a phone or tablet, and a live view with a *Take picture* button on a computer.
   OCR starts as soon as the picture is taken. Each further scan is added below the earlier ones.
 - **Record** starts recording and turns into a **Stop** button, which ends the recording and starts the transcription.
-  Recordings use TinyASR (about 42 MB to download) unless you have chosen a model. The Transcription settings appear
+  Recordings use TinyASR (about 42 MB to download) unless you have chosen a model in the menu or the address. The Transcription settings appear
   while you record, so you can change the model or language before you stop. To try a larger model afterwards, choose
   it and press Transcribe: the recording stays loaded. If a
   transcription is already running, or you have corrected the transcript on the page, the recording waits until you
@@ -156,39 +155,42 @@ first place.
 
 ## Audio & Video (transcription)
 
-- **Whisper** models: tiny / base / small / large-v3-turbo. Runs on **WebGPU** when
-  available, WASM (CPU) otherwise — the badge shows which. Turbo is the default with WebGPU,
-  TinyASR (below) without it.
-- With WebGPU the default models are **packed**: quantized weights on a hand-written WebGPU
-  engine, in two builds per size. *English-optimized* (the default) is the smaller or more
-  accurate choice for English audio; *All languages* is used automatically for any other
-  language, for translation, and for Auto-detect on tiny, base and small. Downloads: tiny
-  25–28 MB, base 47–55 MB, small 171–183 MB, large-v3-turbo 412–493 MB. The original ONNX
-  models are listed too when the address names one, such as `?asr=onnx-turbo`.
-- **Cohere Transcribe 2 Nano** (WebGPU only, ~216 MB, Apache-2.0, by Cohere and Cohere Labs): a
-  second packed engine ([cohere-transcribe-pack](https://austegard.com/experiments/cohere-transcribe-pack/web/))
-  with word timestamps in 14 languages (ar de el en es fr it ja ko nl pl pt vi zh). It uses the
-  Language menu; a language it does not support (such as Russian or Hindi) falls back to
-  Auto-detect, with a note under the Model menu. It cannot translate, so Translate is disabled while
-  it is selected. One 4-bit pack serves all 14 languages, so the Build menu is hidden while it is selected.
-  Without WebGPU it is not offered.
-  On 600 English LibriSpeech clips it gets about 2.3% of words wrong, against about 3.2% for large-v3-turbo.
-  Segments, SRT, Edit and Compare work as for Whisper.
-  `?cohereworker=` and `?coherebase=` point the worker and pack at local copies, for tests.
-- **TinyASR** (Apache-2.0, by Telegram; the default without WebGPU, a choice in the Model menu with it): small
-  4-bit models that run on one CPU thread
-  ([tinyasr-web](https://github.com/oaustegard/experiments/tree/main/tinyasr-web)). It covers 75
-  languages in packs of 30–40 MB, each for one to seven related languages; about 7 MB of helpers comes with
-  the first pack. With a language chosen, that language's pack downloads before the transcription starts. On
-  Auto-detect, the language is identified from the first stretch of speech (up to 30 s) and the pack for it
-  downloads then; the transcript's summary line names the
-  language. Auto-detect also reaches the languages the Language menu does not list. A recording is read in one
-  language. It cannot translate; without WebGPU, choose a Whisper model for that. The Build menu does not apply.
-  `?tinyworker=` and `?tinybase=` point the worker and packs at local copies, for tests.
-- **Stop**, beside Transcribe, ends a model download, a transcription or a comparison. A transcript stopped partway
-  keeps the part already made.
+The Model menu offers these. A recording made with Record starts with TinyASR, for the short download. A dropped file
+starts with Whisper large-v3-turbo when the browser has WebGPU and with TinyASR when it does not. A model you choose
+in the menu applies to both.
+
+| Model | Download | Runs on | Languages | Translates to English | English words wrong |
+|---|---|---|---|---|---|
+| Whisper large-v3-turbo | 412–493 MB | WebGPU | multilingual | yes | 3.2% |
+| Whisper small | 171–183 MB | WebGPU | multilingual | yes | 4.7% |
+| Whisper base | 47–55 MB | WebGPU | multilingual | yes | 7.8% |
+| Whisper tiny | 25–28 MB | WebGPU | multilingual | yes | 10.1% |
+| Cohere Transcribe 2 Nano | 216 MB | WebGPU | 14 | no | 2.3% |
+| TinyASR | 37–47 MB | CPU | 75 | no | 7.7% |
+
+The last column is the word error rate on 600 LibriSpeech clips, with the English-optimized build for Whisper. The badge
+beside the Transcribe button says whether the chosen model runs on the GPU or the CPU.
+
+- **Whisper** downloads as compressed ("packed") weights in two builds. *English-optimized*, the default in the Build
+  menu, is for English audio; *All languages* is used automatically for any other language, for translation, and for
+  Auto-detect on tiny, base and small. Without WebGPU, the menu lists the larger ONNX files of the same four sizes
+  (80 to 800 MB), which run on the CPU. With WebGPU it lists those only when the address names one, such as
+  `?asr=onnx-turbo`.
+- **Cohere Transcribe 2 Nano** (Apache-2.0, by Cohere and Cohere Labs) gives word timestamps in Arabic, German, Greek,
+  English, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Vietnamese and Chinese. If the
+  Language menu is set to another language, it uses Auto-detect and says so under the Model menu. It is not offered
+  without WebGPU. Code: [cohere-transcribe-pack](https://austegard.com/experiments/cohere-transcribe-pack/web/).
+- **TinyASR** (Apache-2.0, by Telegram) downloads one pack of 30–40 MB for each group of one to seven related languages,
+  plus about 7 MB, once, for speech detection, punctuation and language identification. On Auto-detect it identifies
+  the language from the first stretch of speech (up to 30 s), downloads that pack, and names the language in the
+  transcript's summary line. It reads the whole recording in that one language, so speech in a second language comes out
+  wrong. Auto-detect can also recognize languages that the Language menu does not list. Code:
+  [tinyasr-web](https://github.com/oaustegard/experiments/tree/main/tinyasr-web).
+- **Stop**, beside Transcribe, ends a model download, a transcription or a comparison. A transcript stopped
+  partway keeps the part already made. (The Stop that Record turns into is another button: it ends the recording and
+  starts the transcription.)
 - **If a packed model does not load**, TinyASR takes over. For Translate, which it cannot do, the ONNX Whisper model
-  of the same size does (base for Cohere). If TinyASR does not load, the run ends with an error.
+  of the same size does. If TinyASR does not load, the run ends with an error.
 - Audio is decoded to 16 kHz mono in-page (native Web Audio for audio; `ffmpeg.wasm`
   loaded lazily for video / unsupported containers).
 - **Voice-activity detection** segments speech into ≤30 s bundles, dropping silence,
