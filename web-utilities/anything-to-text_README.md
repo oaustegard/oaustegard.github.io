@@ -14,6 +14,22 @@ file by type:
 | Audio / video (`mp4`, `mov`, `mkv`, `webm`, `mp3`, `wav`, `m4a`, `flac`, `ogg`, …) | Speech-to-text — **Whisper**, from quantized packs on a WebGPU engine ([whisper-pack](https://github.com/oaustegard/experiments/tree/main/whisper-pack)), or via Transformers.js; **TinyASR** on the CPU without WebGPU | timestamped transcript, editable, with per-segment playback |
 | Documents (`docx`, `pptx`, `xlsx`, `odt`, EPUB, HTML, LaTeX, … — full list below) | **pandoc** 3.10, the official WebAssembly build, in a web worker | Markdown (GitHub or pandoc) or plain text |
 
+**Scan** and **Record**, under the drop zone, use the camera and the microphone instead of a file:
+
+- **Scan** opens the camera app on a phone or tablet, and a live view with a *Take picture* button on a computer.
+  OCR starts as soon as the picture is taken. Each further scan is added below the earlier ones.
+- **Record** starts recording and turns into a **Stop** button, which ends the recording and starts the transcription.
+  The Transcription settings appear while you record, so you can change the model or language before you stop. If a
+  transcription is already running, or you have corrected the transcript on the page, the recording waits until you
+  press Transcribe. Each recording gets a **Save the recording** link; recordings you do not save are lost when the
+  page closes.
+
+The browser asks for permission the first time. If it is refused, or there is no camera or microphone, the page says
+so under the buttons.
+
+**Models and licenses**, at the bottom of the page, opens a popup with the maker, license and source of every model
+and of the main libraries.
+
 Drop several files at once and the relevant sections light up independently —
 e.g. a folder of scans plus one screen recording.
 

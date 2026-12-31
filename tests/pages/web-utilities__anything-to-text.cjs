@@ -26,6 +26,11 @@ const tone = name => {
   for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(12000 * Math.sin(i * 220 * 2 * Math.PI / 16000)), 44 + 2 * i);
   return { name, mimeType: 'audio/wav', buffer: b };
 };
+// a microphone that hears the same tone
+const FAKE_MIC = `window.__mics = []; navigator.mediaDevices.getUserMedia = async () => {
+  if (window.__refuse) throw new DOMException('Permission denied', 'NotAllowedError');
+  const c = new AudioContext(), o = c.createOscillator(), g = c.createGain(), d = c.createMediaStreamDestination();
+  o.frequency.value = 220; g.gain.value = 0.4; o.connect(g).connect(d); o.start(); window.__mics.push(d.stream); return d.stream; };`;
 const ready = page => page.waitForFunction(() => /^Ready/.test(document.querySelector('#status').textContent));
 // textContent, because innerText is empty for a card below the screen (content-visibility: auto skips it)
 const cards = page => page.$$eval('#pages .page', ds => ds.map(d => [d.querySelector('.pg-name').textContent, d.querySelector('.badge').textContent, d.querySelector('.out').textContent]));
@@ -148,6 +153,110 @@ module.exports = {
       await expect(page.locator('#tr-status')).toContainText('Done in', { timeout: 9000 });
       await expect(page.locator('#metaline')).toContainText('language no');
       expect((await save(page, '#dl-txt')).text).toBe('auto true');
+    },
+  }, {
+    name: 'Scan on a computer shows the camera, and the picture taken is read',
+    ...OCR,
+    async run({ page, expect }) {
+      await ready(page);
+      await expect(page.locator('#record')).toBeHidden();   // an OCR link offers the camera only
+      await page.click('#scan');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('#camera')).toBeHidden();
+      await page.click('#scan');
+      await page.click('#camera-take');
+      await expect(page.locator('#camera')).toBeHidden();
+      await expect(page.locator('#status')).toHaveText('Done.', { timeout: 12000 });
+      const [[name, badge, text]] = await cards(page);
+      expect([badge, /^scan-[\d-]+\.jpg$/.test(name), /^read \d{3,}x\d{3,}$/.test(text)]).toEqual(['done', true, true]);
+      expect(await page.evaluate(() => document.querySelector('#camera-view').srcObject)).toBeNull();
+    },
+  }, {
+    name: 'Scan on a phone opens the camera app, and its picture gets a name of its own',
+    ...OCR, phone: true,
+    async run({ page, expect }) {
+      await ready(page);
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.tap('#scan')]);
+      expect(await chooser.element().getAttribute('capture')).toBe('environment');
+      await chooser.setFiles(await picture(page, 'image.png', 300, 100));
+      await expect(page.locator('#status')).toHaveText('Done.', { timeout: 12000 });
+      const [[name, , text]] = await cards(page);
+      expect([/^scan-[\d-]+\.png$/.test(name), text]).toEqual([true, 'read 300x100']);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    },
+  }, {
+    name: 'Record transcribes on Stop, offers the audio, and leaves a running transcription alone',
+    ...ASR, phone: true, init: FAKE_MIC,
+    async run({ page, expect, sleep }) {
+      await expect(page.locator('#scan')).toBeHidden();
+      await page.tap('#record');
+      await expect(page.locator('#record')).toContainText('Stop · 0:02', { timeout: 6000 });
+      await page.tap('#record');
+      await expect(page.locator('#record')).toHaveText('Record');
+      await expect(page.locator('#tr-status')).toContainText('Transcribing', { timeout: 9000 });
+      const first = await page.locator('#recordings a').getAttribute('download');
+      expect(first).toMatch(/^recording-[\d-]+\.(webm|m4a)$/);
+      await page.tap('#record');
+      await sleep(800);
+      await page.tap('#record');
+      await expect(page.locator('#route-note')).toContainText('Press Transcribe when the current transcription is done');
+      await expect(page.locator('#tr-status')).toContainText('Done in', { timeout: 9000 });
+      const txt = await save(page, '#dl-txt');
+      expect([txt.name.replace(/txt$/, ''), txt.text]).toEqual([first.replace(/(webm|m4a)$/, ''), 'Hello there. Goodbye.']);
+      expect(await page.evaluate(() => window.__mics.every(s => s.getTracks().every(t => t.readyState === 'ended')))).toBe(true);
+    },
+  }, {
+    name: 'every recording keeps its save link, and a corrected transcript is not replaced unasked',
+    ...ASR, init: FAKE_MIC,
+    async run({ page, expect, sleep }) {
+      const record = async () => { await page.click('#record'); await expect(page.locator('#scan')).toBeDisabled(); await sleep(1800); await page.click('#record'); };
+      await page.evaluate(() => { document.querySelector('#scan').hidden = false; });
+      await record();
+      await expect(page.locator('#tr-status')).toContainText('Done in', { timeout: 9000 });
+      await page.locator('#segments [contenteditable]').first().fill('My correction.');
+      await record();
+      await expect(page.locator('#route-note')).toContainText('You have corrected the transcript');
+      expect((await save(page, '#dl-txt')).text).toBe('My correction. Goodbye.');
+      await page.setInputFiles('#file', tone('other.wav'));
+      await expect(page.locator('#recordings a')).toHaveCount(2);
+      const sizes = await page.evaluate(() => Promise.all([...document.querySelectorAll('#recordings a')].map(async a => (await (await fetch(a.href)).blob()).size)));
+      expect(sizes.every(n => n > 500)).toBe(true);
+    },
+  }, {
+    name: 'Scan cancelled before the camera starts, then opened again, leaves no camera on',
+    ...OCR, init: `window.__cams = []; const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async c => { await new Promise(r => setTimeout(r, 600)); const s = await gum(c); window.__cams.push(s); return s; };`,
+    async run({ page, expect }) {
+      await ready(page);
+      await page.click('#scan');
+      await page.keyboard.press('Escape');
+      await page.click('#scan');
+      await expect(page.locator('#camera-take')).toBeEnabled({ timeout: 6000 });
+      await page.click('#camera button[value=""]');
+      await expect(page.locator('#camera')).toBeHidden();
+      expect(await page.evaluate(() => window.__cams.map(s => s.getVideoTracks()[0].readyState))).toEqual(['ended', 'ended']);
+    },
+  }, {
+    name: 'a refused microphone is explained, and Record works again after it',
+    ...ASR, init: FAKE_MIC + 'window.__refuse = true;',
+    async run({ page, expect }) {
+      await page.click('#record');
+      await expect(page.locator('#route-note')).toContainText('not allowed to use the microphone');
+      await page.evaluate(() => { window.__refuse = false; });
+      await page.click('#record');
+      await expect(page.locator('#record')).toContainText('Stop');
+    },
+  }, {
+    name: 'the credits popup names every model in the menus, and a tap outside closes it',
+    phone: true, init: 'delete HTMLDialogElement.prototype.closedBy;',
+    async run({ page, expect }) {
+      await page.tap('#credits-open');
+      const text = await page.locator('#credits').innerText();
+      const models = await page.evaluate(() => [...document.querySelectorAll('#tier option, #model option')].map(o => o.textContent.trim().split(/[\s(]/)[0].replace(/^(tiny|base|small|medium|large|distil)\b.*/, 'Whisper')));
+      expect(models.length).toBeGreaterThan(8);
+      expect([...new Set(models)].filter(m => !text.includes(m))).toEqual([]);
+      await page.touchscreen.tap(4, 4);
+      await expect(page.locator('#credits')).toBeHidden();
     },
   }, {
     name: 'a file name with markup is shown as text, and an edited .txt keeps its lines',

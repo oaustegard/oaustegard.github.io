@@ -60,6 +60,29 @@ section.engine { margin-bottom: 8px; }
 .info .tip { display: none; position: absolute; left: 0; top: calc(100% + 4px); z-index: 30; width: max-content; max-width: min(300px, calc(100vw - 2em)); padding: 9px 12px; border: 1px solid var(--a2t-line); border-radius: var(--radius); background: var(--a2t-surface); color: var(--fg); font: 12px/1.5 var(--ui); letter-spacing: 0; text-transform: none; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
 .info:hover .tip, .info.open .tip, .info > button:focus-visible + .tip { display: block; }
 .info-row { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; position: relative; color: var(--a2t-dim); font-size: 12px; }
+/* Scan and Record: the camera and the microphone as input, next to files */
+#capture { display: flex; gap: 10px; margin-top: 12px; }
+#capture button { flex: 1 1 0; min-height: 46px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-family: var(--disp); font-size: 15px; font-weight: 700; background: var(--a2t-surface); font-variant-numeric: tabular-nums; }
+#capture svg { width: 20px; height: 20px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#capture button.live { color: var(--a2t-danger); border-color: var(--a2t-danger); }
+#capture button.live svg { fill: currentColor; animation: a2t-pulse 1.4s ease-in-out infinite; }
+@keyframes a2t-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { #capture button.live svg { animation: none; } }
+.a2t-dialog { width: min(960px, calc(100vw - 2em)); max-width: none; padding: 16px; border: 1px solid var(--a2t-line); border-radius: var(--radius); background: var(--a2t-panel); color: var(--fg); }
+.a2t-dialog:modal { overscroll-behavior: contain; }
+.a2t-dialog::backdrop { background: rgba(0,0,0,0.6); overflow: hidden; overscroll-behavior: contain; }
+.a2t-dialog h1 { font-size: 18px; margin: 0 0 10px; }
+#credits { width: min(640px, calc(100vw - 2em)); padding: 0 18px 18px; line-height: 1.45; }
+#credits form { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0 10px; background: var(--a2t-panel); border-bottom: 1px solid var(--a2t-line); }
+#credits h1 { margin: 0; }
+#credits h2 { font-size: 15px; margin: 20px 0 8px; }
+#credits ul { list-style: none; margin: 0; padding: 0; font-size: 14px; color: var(--a2t-dim); }
+#credits li { margin: 0 0 12px; }
+#credits li b { color: var(--fg); }
+#credits .lic { font: 11px var(--mono); margin-left: 6px; }
+.provenance button { margin-left: 6px; }
+#camera video { display: block; width: 100%; max-height: 70vh; min-height: 160px; object-fit: contain; background: #000; border-radius: var(--radius); }
+#camera form { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
 .dropzone.has-file { border-style: solid; border-color: var(--a2t-accent); }
 #route-note { color: var(--a2t-dim); font-size: 12px; margin: 12px 2px 0; min-height: 16px; font-family: var(--mono); }
 
@@ -192,6 +215,9 @@ button.ghost:disabled { color: var(--a2t-faint); border-color: var(--a2t-line); 
 .tab:hover { color: var(--fg); }
 .tab[aria-selected="true"] { color: var(--a2t-accent); border-bottom-color: var(--a2t-accent); }
 .edit-inputs { display: flex; flex-direction: column; gap: 12px; }
+#recordings { list-style: none; margin: 4px 2px 0; padding: 0; color: var(--a2t-dim); font: 13px var(--mono); }
+#recordings li { padding: 6px 0; }
+#recordings a { color: var(--a2t-accent); }
 .edit-inputs .dropzone { padding: 24px 20px; }
 .edit-inputs .dropzone .big { font-size: 15px; }
 .meta-line { color: var(--a2t-faint); font-size: 11px; margin-top: 14px; font-family: var(--mono); }
@@ -255,20 +281,35 @@ mark.d { background: color-mix(in srgb, var(--a2t-cmp-a) 24%, transparent); colo
   <header>
     <p class="eyebrow">In your browser &middot; nothing uploaded</p>
     <h1>Anything to Text</h1>
-    <p class="sub">Drop an <b>image</b>, a <b>PDF</b>, an <b>audio/video</b> recording, or a <b>document</b> (Word, PowerPoint, Excel, OpenDocument, EPUB, HTML, LaTeX&hellip;) and get text back. Images and PDFs are read with on-device OCR; audio and video are transcribed with a local speech model; documents are converted to Markdown by pandoc. <b>Your files never leave your device</b> &mdash; only the models download on first run.</p>
+    <p class="sub">Drop a file, <b>scan</b> a page or <b>record</b> speech, and get text back. <b>Your files never leave your device</b>; the models and the document converter download on first use.</p>
   </header>
 
   <!-- shared intake: one drop zone for everything, routed by file type -->
   <div class="panel">
     <div id="drop" class="dropzone">
       <div class="big">Drop anything &mdash; images, a PDF, audio, video, or a document</div>
-      <div class="hint">paste an image, or click to choose files</div>
+      <div class="hint"><span id="drop-kinds">Word, PowerPoint, Excel, OpenDocument, EPUB, HTML, LaTeX&hellip;<br></span>paste an image, or click to choose files</div>
     </div>
     <!-- No accept filter: mobile file pickers hide extensionless files (e.g. an arXiv PDF
          saved as "12345" with no .pdf suffix), so we take anything and validate by content
          after selection rather than at the picker. -->
     <input id="file" type="file" multiple hidden>
-    <p id="route-note"></p>
+    <div id="capture">
+      <button type="button" class="ghost" id="scan" title="Take a picture and read its text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2.5L9 4h6l1.5 2H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="4"/></svg>Scan</button>
+      <button type="button" class="ghost" id="record" title="Record speech, then transcribe it when you press Stop"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="record-label">Record</span></button>
+    </div>
+    <!-- opens a phone's own camera app; a computer gets the #camera dialog instead -->
+    <input id="scan-file" type="file" accept="image/*" capture="environment" hidden>
+    <dialog id="camera" class="a2t-dialog" aria-labelledby="camera-title">
+      <h1 id="camera-title">Scan with the camera</h1>
+      <video id="camera-view" autoplay muted playsinline></video>
+      <form method="dialog">
+        <button class="ghost" value="">Cancel</button>
+        <button class="primary" type="button" id="camera-take" autofocus disabled>Take picture</button>
+      </form>
+    </dialog>
+    <p id="route-note" role="status"></p>
+    <ul id="recordings" aria-label="Recordings"></ul>
     <p id="engine-tabs" hidden aria-label="Show an engine's work"></p>
     <p id="mode-bar" hidden><span id="mode-text"></span> <button id="mode-exit" class="ghost" type="button" title="Take every kind of file again">Use all modes</button></p>
   </div>
@@ -557,7 +598,33 @@ mark.d { background: color-mix(in srgb, var(--a2t-cmp-a) 24%, transparent); colo
   </section>
 
   <footer>
-    <p class="provenance">In-browser OCR (<a href="https://austegard.com/experiments/indra-browser/web/">Indra OCR</a> by Datalab (OpenRAIL-M licensed) and Datalab's separate, Apache-2.0 <a href="https://austegard.com/experiments/indra-tiny/web/">Indra Tiny</a>, both on WebGPU kernels written for them, <a href="https://experiments.austegard.com/pleias-ocr/web/">Pleias-OCR</a> by PleIAs (MIT, an unofficial port), <a href="https://austegard.com/experiments/ocria-pack/web/">OCRia-nano-1</a> by LlamaIndex (weights: OCRia-nano-1 Model License, a modified OpenRAIL-M that allows commercial use only under $2M revenue and funding and bars competing parsing services, see the <a href="https://github.com/oaustegard/experiments/blob/main/ocria-pack/NOTICE.md">notice</a>) run by <a href="https://github.com/run-llama/liteparse">LiteParse</a>'s WebAssembly build (Apache-2.0), PaddleOCR PP-OCRv6 (from <a href="https://austegard.com/experiments/ppocr-pack/web/">packed int8 weights on WebGPU</a>, or through onnxruntime-web without it), or <a href="https://austegard.com/experiments/tesseract-gpu/web/">Tesseract on WebGPU</a> with a fine-tuned English model (Apache-2.0), with pdf.js), speech-to-text (Whisper, from <a href="https://austegard.com/experiments/whisper-pack/web/">quantized packs on WebGPU</a> or via Transformers.js; <a href="https://austegard.com/experiments/cohere-transcribe-pack/web/">Cohere Transcribe 2 Nano</a> by Cohere and Cohere Labs (Apache-2.0) on WebGPU; <a href="https://github.com/dkaraush/tinyasr">TinyASR</a> by Telegram (Apache-2.0) on the CPU, with the <a href="https://github.com/snakers4/silero-vad">Silero</a> voice detector (MIT)), and document conversion (<a href="https://pandoc.org/">pandoc</a> 3.10, GPL-2.0-or-later, from the official <a href="https://github.com/pandoc/pandoc-wasm">WebAssembly build</a>). All processing is client-side; nothing is uploaded. AI-assisted build.</p>
+    <p class="provenance">AI-assisted build. <button type="button" class="ghost" id="credits-open">Models and licenses</button></p>
+    <dialog id="credits" class="a2t-dialog" closedby="any" aria-labelledby="credits-title">
+      <form method="dialog"><h1 id="credits-title">Models and licenses</h1><button class="ghost" autofocus>Close</button></form>
+      <h2>Images and PDFs</h2>
+      <ul>
+        <li><b><a href="https://austegard.com/experiments/indra-browser/web/">Indra OCR</a></b> <span class="lic">OpenRAIL-M</span><br>By Datalab. Runs on WebGPU.</li>
+        <li><b><a href="https://austegard.com/experiments/indra-tiny/web/">Indra Tiny</a></b> <span class="lic">Apache-2.0</span><br>By Datalab. Runs on WebGPU or the CPU.</li>
+        <li><b><a href="https://experiments.austegard.com/pleias-ocr/web/">Pleias-OCR</a></b> <span class="lic">MIT</span><br>By PleIAs, in an unofficial browser version. Runs on WebGPU.</li>
+        <li><b><a href="https://austegard.com/experiments/ocria-pack/web/">OCRia-nano-1</a></b> <span class="lic">OCRia-nano-1 Model License</span><br>By LlamaIndex. Its license allows commercial use only under $2M revenue and funding, and bars competing parsing services: see the <a href="https://github.com/oaustegard/experiments/blob/main/ocria-pack/NOTICE.md">notice</a>. On the CPU it is run by the WebAssembly build of <a href="https://github.com/run-llama/liteparse">LiteParse</a> (Apache-2.0).</li>
+        <li><b><a href="https://austegard.com/experiments/ppocr-pack/web/">PP-OCRv6</a></b> <span class="lic">Apache-2.0</span><br>By PaddlePaddle. Runs on WebGPU, or on the CPU through onnxruntime-web (MIT).</li>
+        <li><b><a href="https://austegard.com/experiments/nemotron-parse-pack/web/">Nemotron 3.5 Parse</a></b> <span class="lic">OpenMDW-1.1</span><br>By NVIDIA. Runs on WebGPU.</li>
+        <li><b><a href="https://austegard.com/experiments/tesseract-gpu/web/">Tesseract</a></b> <span class="lic">Apache-2.0</span><br>By the Tesseract project. Runs on WebGPU with an English model fine-tuned for scanned documents.</li>
+        <li><b><a href="https://mozilla.github.io/pdf.js/">pdf.js</a></b> <span class="lic">Apache-2.0</span><br>By Mozilla. Opens PDFs and reads the text already in them.</li>
+      </ul>
+      <h2>Audio and video</h2>
+      <ul>
+        <li><b><a href="https://austegard.com/experiments/whisper-pack/web/">Whisper</a></b> <span class="lic">MIT</span><br>By OpenAI. Runs on WebGPU, or through Transformers.js (Apache-2.0).</li>
+        <li><b><a href="https://austegard.com/experiments/cohere-transcribe-pack/web/">Cohere Transcribe 2 Nano</a></b> <span class="lic">Apache-2.0</span><br>By Cohere and Cohere Labs. Runs on WebGPU.</li>
+        <li><b><a href="https://github.com/dkaraush/tinyasr">TinyASR</a></b> <span class="lic">Apache-2.0</span><br>By Telegram. Runs on the CPU.</li>
+        <li><b><a href="https://github.com/snakers4/silero-vad">Silero VAD</a></b> <span class="lic">MIT</span><br>By the Silero team. Finds where the speech is in a recording before TinyASR reads it.</li>
+        <li><b><a href="https://ffmpegwasm.netlify.app/">ffmpeg</a></b> <span class="lic">GPL-2.0-or-later</span><br>By the FFmpeg project. Takes the sound out of video and of audio the browser cannot open.</li>
+      </ul>
+      <h2>Documents</h2>
+      <ul>
+        <li><b><a href="https://pandoc.org/">pandoc 3.10</a></b> <span class="lic">GPL-2.0-or-later</span><br>By John MacFarlane and contributors. Converts documents to Markdown or plain text, in its <a href="https://github.com/pandoc/pandoc-wasm">WebAssembly build</a>.</li>
+      </ul>
+    </dialog>
   </footer>
 </div>
 
@@ -780,11 +847,16 @@ mark.d { background: color-mix(in srgb, var(--a2t-cmp-a) 24%, transparent); colo
   let allModes = false;
   const dropBig = drop.querySelector(".big");
   const DROP_ANY = dropBig.innerHTML;
+  const scanBtn = document.getElementById("scan"), recBtn = document.getElementById("record");
   const modeBar = document.getElementById("mode-bar"), modeText = document.getElementById("mode-text");
   function showPin() {
     if (pinned) dropBig.textContent = "Drop " + MODES[pinned];
     else dropBig.innerHTML = DROP_ANY;
     modeBar.hidden = !pinned;
+    /* a one-engine link offers the capture button that feeds that engine */
+    scanBtn.hidden = !!pinned && pinned !== "ocr";
+    document.getElementById("drop-kinds").hidden = !!pinned && pinned !== "doc";
+    recBtn.hidden = !!pinned && pinned !== "transcribe";
     if (pinned) modeText.textContent = MODE_NAMES[pinned] + " only: this link opens the page in " + MODE_NAMES[pinned] + " mode, with the settings it carries.";
   }
   function sync() {
@@ -870,6 +942,140 @@ mark.d { background: color-mix(in srgb, var(--a2t-cmp-a) 24%, transparent); colo
     const it = [...((e.clipboardData && e.clipboardData.items) || [])].find(i => i.type.startsWith("image/"));
     if (it) { const f = it.getAsFile(); if (f) route([f]); }
   });
+
+  /* ---------- Scan and Record ----------
+     Scan takes a picture and Record a sound recording, and each goes through route() like a dropped
+     file. The OCR engine reads what it is given at once; a recording is marked a2tRun, so that the
+     transcriber starts on it without a press of Transcribe. */
+  const relayed = (...a) => { if (window.a2tRelay) window.a2tRelay.log(...a); };
+  const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()); };
+  const canCapture = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  function captureFailed(what, err) {
+    console.warn("[capture]", what, err);
+    relayed("capture failed", { what, name: err && err.name, message: String(err && err.message || err) });
+    const why = err && err.name === "NotAllowedError" ? "The browser was not allowed to use the " + what + ". Allow it in the browser's settings for this site and try again."
+      : err && (err.name === "NotFoundError" || err.name === "OverconstrainedError") ? "No " + what + " was found on this device."
+      : "The " + what + " did not start: " + (err && err.message || err);
+    note.textContent = why;
+  }
+
+  /* A phone's own camera app takes better pictures of a page than a video frame does, so a
+     touch device gets that. A computer ignores `capture`, so it gets a live view and a button. */
+  const scanFile = document.getElementById("scan-file"), cam = document.getElementById("camera");
+  const camView = document.getElementById("camera-view"), camTake = document.getElementById("camera-take");
+  let camStream = null, camTurn = 0;   /* a new turn makes an older request for the camera stale */
+  scanFile.addEventListener("change", () => {
+    /* every picture an iPhone takes this way is called image.jpg */
+    const shots = [...scanFile.files].map(f => new File([f], "scan-" + stamp() + "." + (extOf(f) || "jpg"), { type: f.type || "image/jpeg" }));
+    scanFile.value = "";
+    if (shots.length) { relayed("scan", { from: "camera app", bytes: shots[0].size, type: shots[0].type }); route(shots); }
+  });
+  scanBtn.addEventListener("click", async () => {
+    if (!canCapture || matchMedia("(pointer: coarse)").matches) { scanFile.click(); return; }
+    const turn = ++camTurn;
+    camTake.disabled = true;
+    cam.showModal();
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 3840 }, height: { ideal: 2160 } } });
+      if (!cam.open || turn !== camTurn) { s.getTracks().forEach(t => t.stop()); return; }   /* cancelled while the browser asked */
+      camStream = s;
+      camView.srcObject = s;
+      await camView.play();
+      camTake.disabled = false;
+      camTake.focus();
+    } catch (err) {
+      if (!cam.open || turn !== camTurn) return;
+      cam.close();
+      captureFailed("camera", err);
+    }
+  });
+  cam.addEventListener("close", () => {
+    if (camStream) camStream.getTracks().forEach(t => t.stop());
+    camStream = null;
+    camView.srcObject = null;
+  });
+  camTake.addEventListener("click", async () => {
+    camTake.disabled = true;
+    const c = document.createElement("canvas");
+    c.width = camView.videoWidth; c.height = camView.videoHeight;
+    c.getContext("2d").drawImage(camView, 0, 0);
+    cam.close();
+    const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.95));
+    if (!blob) { captureFailed("camera", new Error("no picture came out")); return; }
+    relayed("scan", { from: "live view", width: c.width, height: c.height, bytes: blob.size });
+    route([new File([blob], "scan-" + stamp() + ".jpg", { type: "image/jpeg" })]);
+  });
+
+  const recLabel = document.getElementById("record-label");
+  const clock = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+  const recList = document.getElementById("recordings");   /* a save link for each recording, kept until the page closes */
+  let recorder = null, recLock = null;
+  const lockScreen = async () => {   /* a phone that locks its screen stops the microphone */
+    try { if (recorder && navigator.wakeLock && !document.hidden) { const l = await navigator.wakeLock.request("screen"); if (recorder) recLock = l; else l.release(); } } catch (e) {}
+  };
+  const holdPage = e => e.preventDefault();   /* the recording lives in this page only: ask before leaving */
+  document.addEventListener("visibilitychange", lockScreen);
+  recBtn.addEventListener("click", async () => {
+    if (recorder) { if (recorder.state !== "inactive") recorder.stop(); return; }
+    if (!canCapture || typeof MediaRecorder === "undefined") { captureFailed("microphone", new Error("this browser cannot record")); return; }
+    recBtn.disabled = true;
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
+      const r = new MediaRecorder(stream, { audioBitsPerSecond: 64000 }), parts = [], began = performance.now();
+      const tick = () => { recLabel.textContent = "Stop \u00b7 " + clock((performance.now() - began) / 1000); };
+      r.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
+      /* also fires when the microphone goes away (unplugged, a phone call): what was recorded is kept */
+      r.onstop = async () => {
+        const seconds = (performance.now() - began) / 1000;
+        clearInterval(timer);
+        stream.getTracks().forEach(t => t.stop());
+        recorder = null;
+        if (recLock) recLock.release().catch(() => {});
+        recLock = null;
+        window.removeEventListener("beforeunload", holdPage);
+        recBtn.classList.remove("live");
+        scanBtn.disabled = false;
+        recLabel.textContent = "Record";
+        const type = (r.mimeType || (parts[0] && parts[0].type) || "audio/webm").split(";")[0];
+        const file = new File(parts, "recording-" + stamp() + (/mp4|aac/.test(type) ? ".m4a" : /ogg/.test(type) ? ".ogg" : ".webm"), { type });
+        relayed("recording", { seconds: Math.round(seconds), bytes: file.size, type });
+        if (!file.size) { captureFailed("microphone", new Error("nothing was recorded")); return; }
+        const row = document.createElement("li");
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(file); a.download = file.name; a.textContent = "Save the recording";
+        row.append(clock(seconds) + " at " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + "  \u00b7  ", a);
+        recList.append(row);
+        file.a2tRun = true;
+        await route([file]);
+        if (file.a2tHeld) note.textContent = file.a2tHeld;
+      };
+      r.start();
+      const timer = setInterval(tick, 250);
+      recorder = r;
+      lockScreen();
+      window.addEventListener("beforeunload", holdPage);
+      recBtn.classList.add("live");
+      scanBtn.disabled = true;   /* a phone's camera app takes the microphone away */
+      tick();
+      /* shows the model, its download size and the language while there is time to change them */
+      showOnly(["transcribe"]); sync();
+      note.textContent = "Recording. Press Stop to transcribe it.";
+    } catch (err) {
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      captureFailed("microphone", err);
+    } finally { recBtn.disabled = false; }
+  });
+
+  const credits = document.getElementById("credits");
+  document.getElementById("credits-open").addEventListener("click", () => credits.showModal());
+  if (!("closedBy" in HTMLDialogElement.prototype)) {   /* Safari: a tap outside closes it there too */
+    const outside = e => { const r = credits.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+    let pressed = false;
+    credits.addEventListener("pointerdown", e => { pressed = outside(e); });
+    credits.addEventListener("click", e => { if (pressed && outside(e)) credits.close(); });
+  }
   console.log("[router] ready");
 </script>
 
@@ -895,7 +1101,7 @@ const PDF_DOC_OPTS = {
 };
 
 
-const BUILD = "2026-12-31-tinyasr"; /* keep equal to anything-to-text_build.json */
+const BUILD = "2026-12-31-capture"; /* keep equal to anything-to-text_build.json */
 const relay = (window.Relay || { start() { return this; }, log() {}, warn() {}, error() {} }).start({ page: "anything-to-text", build: BUILD });
 window.a2tRelay = relay; /* the transcriber module below logs through the same relay */
 /* With logging on (?log=1), count the GPU buffers every engine creates and destroys, so the log shows live
@@ -3575,6 +3781,7 @@ function mapBundleTime(bt, segs) {
 async function run() {
   if (state.busy || !state.file) return;
   state.busy = true;
+  state.edited = false;
   dom.run.disabled = true;
   maybeRequestNotify(); acquireWakeLock();
   dom.results.classList.remove("show");
@@ -3688,7 +3895,9 @@ async function run() {
     setStatus("Done in " + elapsed.toFixed(1) + "s \u00b7 " + bundles.length + " bundles, " + state.result.chunks.length + " segments.");
     if (compareEntry() && bundles.length) {
       state.compareQueued = false;
+      state.bundles = bundles; state.spans = spans;   /* a file chosen during the run cleared them */
       await compareBundles();
+      if (state.file !== file) state.bundles = state.spans = null;
     }
     notify("Transcription complete", fmtClock(seconds) + " transcribed in " + elapsed.toFixed(1) + "s", false);
   } catch (err) {
@@ -3989,7 +4198,7 @@ function makeSegRow(chunks, ci, audioSeconds, editable) {
     x.contentEditable = "true";
     x.spellcheck = true;
     x.classList.add("editing");
-    x.addEventListener("input", function () { c.text = x.textContent; syncEditedText(); });
+    x.addEventListener("input", function () { c.text = x.textContent; state.edited = true; syncEditedText(); });
   }
 
   row.appendChild(btn);
@@ -4115,6 +4324,8 @@ async function acquireWakeLock() {
   try {
     if (navigator.wakeLock && navigator.wakeLock.request && !document.hidden) {
       wakeLock = await navigator.wakeLock.request("screen");
+      const held = wakeLock;   /* hiding the page releases it; coming back takes it again */
+      held.addEventListener("release", () => { if (wakeLock === held) wakeLock = null; });
       console.log("[wakelock] acquired");
     }
   } catch (e) { console.log("[wakelock] unavailable:", e && e.message); }
@@ -4281,7 +4492,18 @@ function acceptEditFile(slot, file) {
 
 /* main media file arrives from the shared router; edit-mode zones stay local */
 const trSection = document.getElementById("tr-section");
-window.addEventListener("intake:transcribe", e => { trSection.hidden = false; acceptFile(e.detail[0]); });
+window.addEventListener("intake:transcribe", e => { 
+  const file = e.detail[0];
+  trSection.hidden = false;
+  acceptFile(file);
+  if (!file.a2tRun) return;
+  selectTab("transcribe");
+  /* a recording made on this page starts at once, unless that would cut off a run or wipe corrections */
+  file.a2tHeld = state.busy ? "Recorded. Press Transcribe when the current transcription is done."
+    : state.edited ? "Recorded. You have corrected the transcript below: press Transcribe to replace it with this recording." : "";
+  if (file.a2tHeld) return;
+  run();
+});
 makeDropZone(dom.editAudioZone, dom.editAudio, (f) => acceptEditFile("editAudio", f));
 makeDropZone(dom.editTranscriptZone, dom.editTranscript, (f) => acceptEditFile("editTranscript", f));
 dom.model.addEventListener("change", () => { syncVsOptions(); updateTechNote(); A2T.sync(); });
