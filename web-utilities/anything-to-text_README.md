@@ -9,7 +9,7 @@ file by type:
 
 | Input | Engine | Output |
 |---|---|---|
-| Images (`png`, `jpg`, …) | OCR: **Indra OCR** (needs WebGPU) by default, **Indra Tiny** (about 1 MB, Apache-2.0, WebGPU or CPU), **Pleias-OCR** (formulas and handwriting, needs WebGPU), **OCRia-nano-1** (WebGPU lines, or Markdown tables on the CPU), PaddleOCR **PP-OCRv6** (packed on WebGPU, onnxruntime-web otherwise) **Tesseract** (fine-tuned English) or **Nemotron 3.5 Parse** (large, most layout-aware); optionally a second model to compare against | Markdown (Indra, Indra Tiny, Pleias-OCR, OCRia on the CPU, Nemotron) or text lines in reading order, with confidence |
+| Images (`png`, `jpg`, …) | OCR: **Indra OCR** (needs WebGPU) by default, **Indra Tiny** (about 1 MB, Apache-2.0, WebGPU or CPU), **Pleias-OCR** (formulas and handwriting, needs WebGPU), **OCRia-nano-1** (WebGPU lines, or Markdown tables on the CPU), PaddleOCR **PP-OCRv6** (packed on WebGPU, onnxruntime-web otherwise), **Tesseract** (fine-tuned English) or **Nemotron 3.5 Parse** (large, most layout-aware); optionally a second model to compare against | Markdown (Indra, Indra Tiny, Pleias-OCR, OCRia on the CPU, Nemotron) or text lines in reading order, with confidence |
 | PDFs | pdf.js text layer when present, OCR fallback otherwise | per-page text, exact where the PDF is born-digital |
 | Audio / video (`mp4`, `mov`, `mkv`, `webm`, `mp3`, `wav`, `m4a`, `flac`, `ogg`, …) | Speech-to-text — **Whisper**, from quantized packs on a WebGPU engine ([whisper-pack](https://github.com/oaustegard/experiments/tree/main/whisper-pack)), or via Transformers.js; **TinyASR** on the CPU without WebGPU | timestamped transcript, editable, with per-segment playback |
 | Documents (`docx`, `pptx`, `xlsx`, `odt`, EPUB, HTML, LaTeX, … — full list below) | **pandoc** 3.10, the official WebAssembly build, in a web worker | Markdown (GitHub or pandoc) or plain text |
@@ -146,25 +146,29 @@ first place.
   accurate choice for English audio; *All languages* is used automatically for any other
   language, for translation, and for Auto-detect on tiny, base and small. Downloads: tiny
   25–28 MB, base 47–55 MB, small 171–183 MB, large-v3-turbo 412–493 MB. The original ONNX
-  models stay in the menu and take over if a pack fails to load; TinyASR does if the browser has no GPU to offer.
+  models stay in the menu.
 - **Cohere Transcribe 2 Nano** (WebGPU only, ~216 MB, Apache-2.0, by Cohere and Cohere Labs): a
   second packed engine ([cohere-transcribe-pack](https://austegard.com/experiments/cohere-transcribe-pack/web/))
   with word timestamps in 14 languages (ar de el en es fr it ja ko nl pl pt vi zh). It uses the
   Language menu; a language it does not support (such as Russian or Hindi) falls back to
   Auto-detect, with a note under the Model menu. It cannot translate, so Translate is disabled while
   it is selected. One 4-bit pack serves all 14 languages, so the Build menu is hidden while it is selected.
-  Without WebGPU it is not offered; if its pack fails to load, Whisper base (ONNX) takes over, or TinyASR when the GPU is what is missing.
+  Without WebGPU it is not offered.
   Segments, SRT, Edit and Compare work as for Whisper.
   `?cohereworker=` and `?coherebase=` point the worker and pack at local copies, for tests.
-- **TinyASR** (Apache-2.0, by Telegram; the default without WebGPU, a choice everywhere): small int4
-  models in their own WebAssembly build, on one CPU thread
-  ([tinyasr-web](https://github.com/oaustegard/experiments/tree/main/tinyasr-web)). A pack of 30–40 MB
-  covers one to seven related languages, 75 in all, and about 7 MB of helpers comes with the first one.
-  With a language chosen, its pack downloads with the model. On Auto-detect, a language identifier hears the
-  first stretch of speech (up to 30 s) and its pack downloads then; the transcript's summary line names the
-  language. A recording is read in one language. It cannot translate, and the Build menu does not apply.
-  It also takes over when a packed model fails for lack of a GPU, or when a model's ONNX fallback fails too.
+- **TinyASR** (Apache-2.0, by Telegram; the default without WebGPU, a choice in the Model menu with it): small
+  4-bit models that run on one CPU thread
+  ([tinyasr-web](https://github.com/oaustegard/experiments/tree/main/tinyasr-web)). It covers 75
+  languages in packs of 30–40 MB, each for one to seven related languages; about 7 MB of helpers comes with
+  the first pack. With a language chosen, that language's pack downloads before the transcription starts. On
+  Auto-detect, the language is identified from the first stretch of speech (up to 30 s) and the pack for it
+  downloads then; the transcript's summary line names the
+  language. Auto-detect also reaches the languages the Language menu does not list. A recording is read in one
+  language. It cannot translate; without WebGPU, choose a Whisper model for that. The Build menu does not apply.
   `?tinyworker=` and `?tinybase=` point the worker and packs at local copies, for tests.
+- **If a packed model does not load**, the ONNX Whisper model of the same size takes over (base for Cohere). TinyASR
+  takes over when the browser has no GPU to offer or the ONNX model fails too, except for Translate, which it
+  cannot do.
 - Audio is decoded to 16 kHz mono in-page (native Web Audio for audio; `ffmpeg.wasm`
   loaded lazily for video / unsupported containers).
 - **Voice-activity detection** segments speech into ≤30 s bundles, dropping silence,
