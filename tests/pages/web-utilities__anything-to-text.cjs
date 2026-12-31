@@ -19,8 +19,8 @@ const picture = async (page, name, w, h) => ({ name, mimeType: 'image/png', buff
   return [...new Uint8Array(await (await c.convertToBlob()).arrayBuffer())];
 }, [w, h])) });
 // two seconds of a 220 Hz tone, loud enough to pass for speech
-const tone = name => {
-  const n = 32000, b = Buffer.alloc(44 + 2 * n);
+const tone = (name, seconds = 2) => {
+  const n = 16000 * seconds, b = Buffer.alloc(44 + 2 * n);
   b.write('RIFF', 0); b.writeUInt32LE(36 + 2 * n, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
   b.writeUInt32LE(16000, 24); b.writeUInt32LE(32000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(2 * n, 40);
   for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(12000 * Math.sin(i * 220 * 2 * Math.PI / 16000)), 44 + 2 * i);
@@ -237,6 +237,67 @@ module.exports = {
       expect(await page.evaluate(() => window.__cams.map(s => s.getVideoTracks()[0].readyState))).toEqual(['ended', 'ended']);
     },
   }, {
+    name: 'Stop ends a model download for good, and the next run starts again',
+    phone: true,
+    url: '/web-utilities/anything-to-text.html?mode=transcribe&asr=tiny&packworker=' + encodeURIComponent('data:text/javascript,' + encodeURIComponent(`onmessage = () => {
+      let n = 0; setInterval(() => postMessage({ type: "download", payload: { status: "progress", file: "model.bin", loaded: ++n * 1e6, total: 1e9 } }), 50);
+    }`)),
+    async before({ mock }) { await libraries({ mock }); await mock('https://huggingface.co/**', { status: 404 }); await mock('https://experiments.austegard.com/tinyasr-web/**', { status: 404 }); },
+    async run({ page, expect, sleep }) {
+      const status = page.locator('#tr-status'), stop = page.locator('#tr-stop');
+      await expect(stop).toBeHidden();
+      await page.setInputFiles('#file', tone('first.wav'));
+      for (let i = 0; i < 2; i++) {
+        await page.tap('#tr-run');
+        await expect(status).toContainText('Downloading model', { timeout: 9000 });
+        await stop.tap();
+        await expect(status).toHaveText('Stopped.');
+        await sleep(500);
+        await expect(status).toHaveText('Stopped.');   // no replacement model, no late progress
+        await expect(stop).toBeHidden();
+        await expect(page.locator('#bar')).not.toHaveClass(/show/);
+        expect(page.workers().length).toBe(0);
+      }
+    },
+  }, {
+    name: 'Stop keeps the part already transcribed, and that part can still be compared',
+    url: '/web-utilities/anything-to-text.html?mode=transcribe&asr=tiny&packworker=' + encodeURIComponent('data:text/javascript,' + encodeURIComponent(`let n = 0; onmessage = e => {
+      if (e.data.type === "load") return postMessage({ type: "ready", model: e.data.model });
+      if (n++ === 0) postMessage({ type: "complete", text: "", chunks: [{ timestamp: [0, 1.2], text: " Part one." }], elapsed: 1 }); }`)),
+    before: libraries,
+    async run({ page, expect }) {
+      const status = page.locator('#tr-status');
+      await page.setInputFiles('#file', tone('long.wav', 70));
+      await page.click('#tr-run');
+      await expect(page.locator('#segments')).toContainText('Part one.', { timeout: 9000 });
+      await page.click('#tr-stop');
+      await expect(status).toHaveText('Stopped. The transcript up to that point is below.');
+      expect((await save(page, '#dl-txt')).text).toBe('Part one.');
+      await page.selectOption('#asr-vs', 'pack:small');
+      await expect(status).toContainText('Compared with Whisper small', { timeout: 9000 });
+      await expect(page.locator('#cmp-stat')).toHaveText('The two models agree everywhere');
+    },
+  }, {
+    name: 'a large model that does not load is replaced by TinyASR, with nothing else downloaded',
+    url: '/web-utilities/anything-to-text.html?mode=transcribe&asr=turbo&packworker=' + encodeURIComponent('data:text/javascript,' + encodeURIComponent('onmessage = () => postMessage({ type: "error", message: "out of memory" });'))
+      + '&tinyworker=' + encodeURIComponent('data:text/javascript,' + encodeURIComponent(`onmessage = e => postMessage(e.data.type === "load"
+      ? { type: "ready", model: e.data.model } : { type: "complete", text: "", chunks: [{ timestamp: [0, 1.2], text: " small" }], elapsed: 1, language: "en" });`)),
+    async before({ page, mock }) { await libraries({ mock }); page.__big = []; page.context().on('request', r => { if (/huggingface|transformers/.test(r.url())) page.__big.push(r.url()); }); },
+    async run({ page, expect }) {
+      await page.setInputFiles('#file', tone('talk.wav'));
+      await page.click('#tr-run');
+      await expect(page.locator('#tr-status')).toContainText('Done in', { timeout: 9000 });
+      await expect(page.locator('#metaline')).toContainText('TinyASR');
+      expect(page.__big).toEqual([]);
+    },
+  }, {
+    name: 'an address that names an ONNX model lists the ONNX models and selects it',
+    url: '/web-utilities/anything-to-text.html?mode=transcribe&asr=onnx-base', before: libraries,
+    async run({ page, expect }) {
+      await expect(page.locator('#model')).toHaveValue('onnx-community/whisper-base');
+      await expect(page.locator('#model option:checked')).toContainText('Whisper base, original ONNX');
+    },
+  }, {
     name: 'a refused microphone is explained, and Record works again after it',
     ...ASR, init: FAKE_MIC + 'window.__refuse = true;',
     async run({ page, expect }) {
@@ -252,8 +313,10 @@ module.exports = {
     async run({ page, expect }) {
       await page.tap('#credits-open');
       const text = await page.locator('#credits').innerText();
-      const models = await page.evaluate(() => [...document.querySelectorAll('#tier option, #model option')].map(o => o.textContent.trim().split(/[\s(]/)[0].replace(/^(tiny|base|small|medium|large|distil)\b.*/, 'Whisper')));
+      const models = await page.evaluate(() => [...document.querySelectorAll('#tier option, #model option')].map(o => o.textContent.trim().split(/[\s(]/)[0]));
       expect(models.length).toBeGreaterThan(8);
+      expect(await page.locator('#model option').allTextContents().then(o => o.map(t => t.split(' — ')[0]))).toEqual(
+        ['Whisper large-v3-turbo', 'Whisper small', 'Whisper base', 'Whisper tiny', 'Cohere Transcribe 2 Nano', 'TinyASR']);
       expect([...new Set(models)].filter(m => !text.includes(m))).toEqual([]);
       await page.touchscreen.tap(4, 4);
       await expect(page.locator('#credits')).toBeHidden();
