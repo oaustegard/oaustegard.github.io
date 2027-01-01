@@ -1,6 +1,6 @@
 // Baize service worker: network first for every file, the cache only as the offline copy, so a new
 // version shows on the next load. build.json and the relay pass straight through.
-const VERSION = 'baize-v1';
+const VERSION = 'baize-v2';
 // Everything a game needs, kept from the first visit. tests/pages/games__baize.cjs checks the list against the folder.
 const FILES = ['./', 'style.css', 'ui.js', 'app.js', 'rules.js', 'physics.js', 'stroke.js', 'ai.js', 'ai-worker.js', 'scene.js', 'flat.js', 'sound.js',
   'vendor/preact.module.js', 'vendor/hooks.module.js', 'vendor/htm.module.js', 'manifest.json', 'icon.svg', 'icon-192.png'];

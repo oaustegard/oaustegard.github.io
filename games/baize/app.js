@@ -14,12 +14,18 @@ const GOLD = [1.0, 0.62, 0.10], CHALK = [0.90, 0.95, 1.0];
 export const DEFAULTS = { game: "eight", who: "computer", level: "easy", guide: "long", sound: true, cloth: null, reds: 15, points: 100, cushions: 3, caroms: 10, view: "cue", first: 0 };
 export const clothOf = (set) => set.cloth ?? (R.GAMES[set.game].table === "snooker" ? "green" : "blue");
 
+// A view as a point on the table, and the distance, direction and height it is seen from.
+function orbit({ eye, at, up }) {
+  const f = at.map((v, i) => v - eye[i]), l = Math.hypot(...f), el = Math.asin(clamp(-f[2] / l, -1, 1)), flat = Math.hypot(f[0], f[1]) / l, d = Math.min(4, eye[2] / Math.max(0.05, -f[2] / l));
+  return { at: eye.map((v, i) => v + f[i] / l * d), d, el, az: flat > 1e-3 ? Math.atan2(f[1], f[0]) : Math.atan2(up[1], up[0]) };
+}
+
 export class App {
   constructor({ canvas, tipCanvas, hitCanvas, tipSvg, hitSvg, field, notify }) {
     Object.assign(this, { canvas, tipCanvas, hitCanvas, tipSvg, hitSvg, field, notify });
     const old = this.#read(); this.set = { ...DEFAULTS, ...old.set }; this.stats = old.stats ?? {}; this.saved = old.game ?? null; this.who = this.set.who;   // who plays the game on the table; the menu may already show the next one
     this.phase = "menu"; this.st = null; this.shot = { aim: 0, side: 0, vert: 0, elev: 0 }; this.V = 1.6; this.pull = 0; this.call = {}; this.push = false; this.pose = new Pose(); this.sound = new Sound(); this.sound.on = this.set.sound;
-    this.message = null; this.zoom = 0.92; this.tilt = null; this.cam = null; this.blend = null; this.scale = Math.min(2, devicePixelRatio || 1); this.slow = 0; this.running = false; this.pre = null; this.dirty = true;
+    this.message = null; this.zoom = 0.92; this.tilt = null; this.cam = null; this.blend = null; this.scale = Math.min(2, devicePixelRatio || 1); this.slow = 0; this.watchAz = 0; this.running = false; this.pre = null; this.dirty = true;
     new ResizeObserver(() => this.touch()).observe(canvas); new ResizeObserver(() => this.touch()).observe(field);
   }
   #read() { try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; } }
@@ -53,7 +59,7 @@ export class App {
     if (saved) Object.assign(S, { game: st.game, who: saved.who, level: saved.level ?? S.level }); else if (S.who !== "solo") S.first = 1 - S.first; const who = S.who;
     await this.dress(st.game); if (token !== this.token) return;
     this.st = st; this.who = who; this.E = engineOf(st); this.holes = pocketHoles(this.T); if (!saved && who === "solo") R.keepTable(st); if (!saved && st.game === "snooker") R.place(st, ...openingShot(st, Math.random, this.E).place); this.pose.scatter(st.balls.n, rng(st.seed)).rest(st.balls);
-    this.rec = null; this.undo = null; this.message = null; this.cam = null; this.shot = { aim: 0, side: 0, vert: 0, elev: 0 }; this.V = this.T.cue.vMax * 0.34; this.keep(); this.store(); relay().log(saved ? "resume" : "start", { game: st.game, who, level: S.level, guide: S.guide });
+    this.rec = null; this.undo = null; this.message = null; this.cam = null; this.watchAz = 0; this.shot = { aim: 0, side: 0, vert: 0, elev: 0 }; this.V = this.T.cue.vMax * 0.34; this.keep(); this.store(); relay().log(saved ? "resume" : "start", { game: st.game, who, level: S.level, guide: S.guide });
     document.title = `${R.GAMES[st.game].name} · Baize`; this.next();
   }
   keep() { this.saved = this.st.over ? null : { st: R.save(this.st), who: this.who, level: this.set.level }; this.store(); }
@@ -111,6 +117,7 @@ export class App {
   #strike(shot, call) {
     const { st } = this, pull = this.pull || 0.25 + 0.5 * shot.V / this.T.cue.vMax; this.undo = { st: R.save(st), quat: this.pose.quat.slice(), shot: { ...this.shot }, V: this.V }; const t0 = performance.now();
     this.rec = record(this.E, st.balls, shot, st.cue, this.pose); this.rec.quat0 = this.undo.quat; this.rec.call = call; this.rec.kind = "live"; this.hitAt = { t: now(), pull }; relay().log("stroke", { by: st.turn, V: +shot.V.toFixed(2), side: +shot.side.toFixed(2), vert: +shot.vert.toFixed(2), elev: +shot.elev.toFixed(2), ms: Math.round(performance.now() - t0), s: +this.rec.duration.toFixed(1) });
+    if (this.mine) this.watchAz = shot.aim;   // the computer's strokes are watched from where the player last stood
     this.clock = 0; this.rate = 1; this.nextEvent = 0; this.setPhase("strike"); this.hitAt.pull = pull;
   }
   #finish() {
@@ -176,13 +183,15 @@ export class App {
   #target() {
     const { st } = this, top = this.set.view === "top", F = this.#free(this.watching && !top && this.phase !== "choice" && this.phase !== "over"); if (!st) return this.#fit(0, 0.9, F);
     if (top) return this.#fit(F.tall ? 0 : Math.PI / 2, Math.PI / 2, F);
-    if (this.watching) { const a = this.shot.aim, q = Math.PI / 2, near = F.tall ? (Math.cos(this.watchAz ?? a) >= 0 ? 0 : Math.PI) : Math.round((this.watchAz ?? a) / q) * q; return this.#fit(near, 0.86, F); }
+    if (this.watching) { const a = this.watchAz, q = Math.PI / 2, near = F.tall ? (Math.cos(a) >= 0 ? 0 : Math.PI) : Math.round(a / q) * q; return this.#fit(near, 0.86, F); }
     const s = st.balls, c = [s.x[st.cue], s.y[st.cue]], a = this.shot.aim, ux = Math.cos(a), uy = Math.sin(a), d = this.zoom, want = F.tall ? 0.80 : 0.52, t = Math.min(1.48, Math.max((this.tilt ??= F.tall ? 0.50 : 0.36), this.full().elev + 0.28)), half = Math.tan(want / 2), look = t - Math.atan(0.42 * half);   // the cue ball sits in the lower part of the picture
     const eye = [c[0] - ux * d * Math.cos(t), c[1] - uy * d * Math.cos(t), this.T.R + d * Math.sin(t)]; return { eye, at: [eye[0] + ux * Math.cos(look), eye[1] + uy * Math.cos(look), eye[2] - Math.sin(look)], up: [0, 0, 1], fov: clamp(2 * Math.atan(half / Math.max(0.3, F.h)), 0.3, 1.6), shift: [F.x, F.y] };
   }
+  // From one view to the next the camera walks round the table, the short way, instead of passing through it.
   #camera(t) {
-    const q = this.#target(), b = this.blend; if (!b) return q; const u = (t - b.t) / b.s; if (u >= 1) { this.blend = null; return q; }
-    const k = smooth(clamp(u, 0, 1)), m = (x, y) => x.map((v, i) => mix(v, y[i], k)); this.dirty = true; return { eye: m(b.from.eye, q.eye), at: m(b.from.at, q.at), up: m(b.from.up, q.up), fov: mix(b.from.fov, q.fov, k), shift: m(b.from.shift, q.shift) };
+    const q = this.#target(), b = this.blend; if (!b) return q; const A = (b.a ??= orbit(b.from)), B = orbit(q); b.turn ??= wrap(B.az - A.az); const by = b.turn + wrap(B.az - A.az - b.turn), u = (t - b.t) / (b.s * (1 + 0.7 * Math.abs(b.turn) / Math.PI)); if (u >= 1) { this.blend = null; return q; }
+    const k = smooth(clamp(u, 0, 1)), m = (x, y) => x.map((v, i) => mix(v, y[i], k)), el = mix(A.el, B.el, k), az = A.az + by * k, d = mix(A.d, B.d, k), at = m(A.at, B.at), ce = Math.cos(el), se = Math.sin(el); this.dirty = true;
+    return { eye: [at[0] - d * ce * Math.cos(az), at[1] - d * ce * Math.sin(az), at[2] + d * se], at, up: [se * Math.cos(az), se * Math.sin(az), ce], fov: mix(b.from.fov, q.fov, k), shift: m(b.from.shift, q.shift) };
   }
 
   // ---- drawing
@@ -195,10 +204,10 @@ export class App {
   #pace(h) { if (h > 0.25) return; this.slow = this.slow * 0.95 + (h > 0.030 ? 0.05 : 0); if (this.slow > 0.6 && this.scale > 0.8) { this.scale = Math.max(0.8, this.scale * 0.8); this.slow = 0; relay().log("fewer pixels", { scale: +this.scale.toFixed(2) }); } }
   #step(t, dt) {
     if (this.phase === "show") { const q = this.show, u = clamp((t - q.t) / 0.75, 0, 1); this.shot.aim = q.from + q.by * smooth(u); this.pull = t - q.t > 0.9 ? clamp((t - q.t - 0.9) / 0.45, 0, 1) * (0.2 + 0.6 * q.shot.V / this.T.cue.vMax) : 0; this.dirty = true; if (t - q.t > 1.45) { const p = this.pull; this.shot.aim = q.shot.aim; this.pull = p; this.#strike(q.shot, this.call); } }
-    if (this.phase === "strike") { this.dirty = true; if (t - this.hitAt.t > 0.085) { const V = this.rec.shot.V / this.T.cue.vMax; this.sound.play("cue", 0.15 + 0.7 * V); this.watchAz = this.shot.aim; this.setPhase("play"); this.cueGone = t; } return; }
+    if (this.phase === "strike") { this.dirty = true; if (t - this.hitAt.t > 0.085) { const V = this.rec.shot.V / this.T.cue.vMax; this.sound.play("cue", 0.15 + 0.7 * V); this.setPhase("play"); this.cueGone = t; } return; }
     if (this.phase === "play") {
       const r = this.rec; this.dirty = true; this.clock += dt * this.rate; poseAt(r, this.clock, this.E, this.pose, this.holes);
-      while (this.nextEvent < r.out.events.length && r.out.events[this.nextEvent].t <= this.clock) { const e = r.out.events[this.nextEvent++]; if (this.rate < 4 || e.drop !== undefined) this.sound.event(e, this.T); }
+      while (this.nextEvent < r.out.events.length && r.out.events[this.nextEvent].t <= this.clock) { const e = r.out.events[this.nextEvent++]; if (this.rate < 4 || e.drop !== undefined) this.sound.event(e, this.T, Math.max(0, dt - (this.clock - e.t) / this.rate)); }
       if (this.clock >= r.duration + (r.kind === "replay" ? 0.3 : 0.1)) { if (r.kind !== "replay") poseAt(r, r.duration, this.E, this.pose, this.holes); this.#finish(); }
     }
   }

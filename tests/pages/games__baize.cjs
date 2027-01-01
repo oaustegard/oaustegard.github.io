@@ -66,6 +66,17 @@ module.exports = {
       await page.waitForFunction(() => baize.pre?.ball === 1); await pull(page, 0.4); await page.waitForFunction(() => baize.phase === 'play'); await finish(page); await page.waitForFunction(() => baize.phase !== 'play'); expect(await page.evaluate(() => [baize.rec.call.ball ?? null, baize.ruling.foul && /hit the red/.test(baize.ruling.text)])).toEqual([null, false]); expect(errors(log)).toEqual([]);
     },
   }, {
+    name: 'the table keeps its side while the computer plays, whichever way it shoots, and no sound rings', init, phone: true, url: '/games/baize/?game=eight&play=computer',
+    async run({ page, expect, log }) {
+      await ready(page); await pull(page, 0.5); await page.waitForFunction(() => baize.phase === 'play'); await finish(page); await page.waitForFunction(() => baize.st.shots === 1 && baize.phase !== 'play');
+      for (const aim of [0.3, 3.0, -2.5]) {
+        await page.evaluate((aim) => { Object.assign(baize.st, { turn: 1, choice: null, inHand: null, over: null }); baize.next(); clearTimeout(baize.wait); baize.job++; baize.blend = null; baize.shot.aim = aim; baize.touch(); }, aim); const side = () => page.evaluate(() => baize.cam.eye[0] < baize.T.L / 2);
+        await page.waitForTimeout(100); expect(await side()).toBe(true); await page.evaluate((aim) => { const n = baize.st.shots; baize.shot.aim = aim; baize.show = { t: -9, from: aim, by: 0, shot: { aim, V: 1, side: 0, vert: 0, elev: 0.03 } }; baize.setPhase('show'); return n; }, aim); await page.waitForFunction(() => baize.phase === 'play'); await page.waitForTimeout(150); expect(await side()).toBe(true); await finish(page); await page.waitForFunction(() => baize.phase !== 'play');
+      }
+      const ms = await page.evaluate(async () => { const { knock } = await import('/games/baize/sound.js'); return ['ball', 'cue'].map(k => { const d = knock(k, 48000), all = d.reduce((a, v) => a + v * v, 0); let left = all, i = 0; while (left > all / 100) left -= d[i] ** 2, i++; return i / 48; }); });
+      expect(ms[0]).toBeLessThan(10); expect(ms[1]).toBeLessThan(20); expect(errors(log)).toEqual([]);
+    },
+  }, {
     name: 'every script of the game is kept for offline play',
     async run({ expect, SITE }) {
       const fs = require('fs'), dir = SITE + '/games/baize/', list = fs.readFileSync(dir + 'sw.js', 'utf8').match(/const FILES = \[([^\]]+)\]/)[1].match(/'[^']+'/g).map(s => s.slice(1, -1));
