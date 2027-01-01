@@ -1,20 +1,25 @@
 # Cues
 
-Five cue games in the browser: 8-ball, 9-ball, snooker, English billiards and carom billiards. Play the computer at three levels, a friend on the same device, or play on your own. Free, no account, no build step.
+Five cue games in the browser: 8-ball, 9-ball, snooker, English billiards and carom billiards. Play the computer at three levels, a friend on the same device, or practise alone. Free, no account.
 
-Play it at <https://austegard.com/games/cues/>. Links can pick a game: `?game=snooker&play=computer&level=medium`. The options are `game` (`eight`, `nine`, `snooker`, `english`, `carom`), `play` (`computer`, `friend`, `solo`; skips the menu), `level` (`easy`, `medium`, `hard`) and `guide` (`long`, `short`, `off`). The table is drawn with WebGPU, and with Canvas 2D in browsers that lack it; `?flat` forces Canvas 2D.
+Play it at <https://austegard.com/games/cues/>. A link can choose the game and skip the menu: `?game=snooker&play=computer&level=medium`. The options, all of them optional:
+
+- `game`: `eight`, `nine`, `snooker`, `english` or `carom`
+- `play`: `computer`, `friend` or `solo`; without it the menu opens, or the game you left
+- `level`, for the computer: `easy`, `medium` or `hard`
+- `guide`, how much of the stroke is drawn ahead (see Aiming aids): `long`, `short` or `off`
 
 ## Playing a turn
 
-**Standing.** Each turn starts with a view over the whole table. Drag to walk round it or to look from higher up, and pinch or scroll to come closer. Tap a ball to aim at it, or drag from the cue ball (the white) towards where it should go.
+**Standing.** Each turn starts with a view over the whole table. Drag anywhere but on your cue ball to walk round it or to look from higher up, and pinch or scroll to come closer. To aim, tap a ball, or start a drag on your cue ball and pull towards where it should go.
 
-**Calling a shot.** Tap the ball you want to pot, then a pocket. Both get a gold ring, and a dashed gold line shows the way between them. Tap the pocket again to take the call back. In 8-ball the 8 always has to go in the pocket you call. For 8-ball and 9-ball the menu can also make every shot count only as called.
+**Calling a shot.** In the games with pockets you can name the ball you want to pot and its pocket: tap the ball, which also aims at its middle, then the pocket. Both get a gold ring, and a dashed gold line shows the way between them. Lining up the cut is up to you. Tap the pocket again to take the call back. Calls are optional, except that in 8-ball the 8 has to go in the pocket you call. A menu setting for 8-ball and 9-ball makes every pot count only if you called it.
 
-**Placing the cue ball.** When you may place it yourself, as on the break and after many fouls, drag it. The view goes straight overhead while you hold it, and then down behind the cue.
+**Placing the cue ball.** When you may place it yourself, as on the break and after many fouls, drag it. The view goes straight overhead while you hold it. When you let go, the camera moves down behind the cue.
 
-**Down behind the cue.** "Get down to shoot" takes you there and "Stand up" takes you back. Drag left or right to turn the aim, and up or down to raise your eye. The slider marked Cue, with an angle beside it, raises the back of the cue, which makes the ball curve or jump. To shoot, pull down the cue in the strip at the right edge and let go. The further you pull, the harder the stroke; the number shows the cue's speed in metres per second.
+**Down behind the cue.** The button "Get down to shoot" takes you there and "Stand up" takes you back. Drag left or right to turn the aim, and up or down to raise your eye. The slider marked Cue, with an angle beside it, raises the back of the cue, which makes the cue ball curve or jump. To shoot, pull down the cue in the strip at the right edge and let go; slide it back to the top to cancel. The further you pull, the harder the stroke; the number shows the cue's speed in metres per second.
 
-**After the stroke.** The camera rises and follows the ball you struck towards its pocket, then shows the whole table. Drag to look elsewhere, or tap to speed up. On the break and in carom it goes straight to the whole table.
+**After the stroke.** The camera rises and turns with the ball that your cue ball hit, or the one you called, towards the pocket or cushion it is heading for. Then it shows the whole table. If you hit nothing, on the break and in carom, it goes straight to the whole table. Drag to look elsewhere, or tap to make the balls roll faster.
 
 ## Aiming aids
 
@@ -52,7 +57,7 @@ One game is kept. To start another, open the menu with the button at the top lef
 
 ## If it stutters
 
-If the phone or computer cannot keep up, the page draws the table less sharply and refreshes the loupes one at a time. Reload the page to get the sharp picture back.
+If the phone or computer cannot keep up, the page draws the table less sharply and refreshes the loupes one at a time. Reload the page to get the sharp picture back. The table is drawn with WebGPU, or with the simpler Canvas 2D in browsers that lack it; adding `?flat` to the address (`&flat` after other options) uses Canvas 2D everywhere, which is lighter work.
 
 If it goes on stuttering, tap "Record a log" at the bottom of the menu, or add `?log=1` to the address, and play a few strokes. The log lists the errors and the number of late frames after each stroke. Save it and attach it to a [bug report](https://github.com/oaustegard/oaustegard.github.io/issues).
 
