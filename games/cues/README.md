@@ -42,9 +42,13 @@ The rest is set by hand to match typical tables: the cue speed at full power, ho
 
 Not modelled: cloth nap and wear, dirty or unequal balls, chalk, and a bending cue. A ball that flies over a cushion always leaves the table.
 
+## Leaving and coming back
+
+The game is saved in the browser as you play: the score, the balls, your aim and call, and the last stroke, so that you can still take it back. The next time the page opens, it goes straight to the table. If you leave while the balls are rolling, the stroke is played again from its start and ends the same way. Only one game is kept, and starting a new one replaces it. On an iPhone the home-screen app and Safari keep separate games.
+
 ## If it stutters
 
-When a quarter of the animation's frames arrive late, the page draws the table in fewer pixels and updates the loupes in turn, until it is reloaded. To see what is happening, add `?log=1` to the address: the page then shows its log, with the number of late frames after each stroke.
+When a quarter of the animation's frames arrive late, the page draws the table in fewer pixels and updates the loupes in turn, until it is reloaded. To see what is happening, add `?log=1` to the address, or tap "Record a log" at the bottom of the menu: the page then shows its log, with the number of late frames after each stroke.
 
 ## Rules
 

@@ -128,7 +128,11 @@ function Page() {
     for (const k of ["pointerup", "touchend", "click", "keydown"]) addEventListener(k, () => a.sound.wake(), { passive: true });
     addEventListener("keydown", e => { if (el("dialog").open || /INPUT|SELECT|BUTTON|SUMMARY/.test(e.target.tagName) && [" ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return; if (a.key(e)) e.preventDefault(); });
     addEventListener("error", e => window.relay?.error("page", { message: e.message, at: `${e.filename}:${e.lineno}` })); addEventListener("unhandledrejection", e => window.relay?.error("promise", { message: String(e.reason?.message ?? e.reason) }));
-    (async () => { await a.open(); const who = query.get("play"); if (["computer", "friend", "solo"].includes(who)) { a.set.who = who; const g = a.saved; await a.start(g && g.who === who && g.st.game === a.set.game ? g : null); } else { await a.backdrop(a.set.game); menu(); } })();
+    (async () => { await a.open(); const who = query.get("play"), g = a.saved, asked = GAMES[query.get("game")] && query.get("game"), play = ["computer", "friend", "solo"].includes(who);
+      if (g && (!asked || asked === g.st.game) && (!play || g.who === who)) {          // straight back to the game that was left
+        for (const from of [g, { ...g, stroke: undefined, at: undefined }]) try { await a.start(from); a.say("Back where you left off"); return; } catch (e) { window.relay?.error("resume", { message: e.message, stack: String(e.stack).slice(0, 400) }); }
+      }
+      if (play) { a.set.who = who; await a.start(); } else { await a.backdrop(a.set.game); menu(); } })();
   }, []);
   const ready = !!s.game;
   return html`<canvas id="stage" ref=${refs.canvas} aria-label="The table"></canvas>

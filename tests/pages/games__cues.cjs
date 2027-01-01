@@ -48,8 +48,21 @@ module.exports = {
     async run({ page, expect, log }) {
       await ready(page); await page.keyboard.press('ArrowUp'); await page.keyboard.press(' '); await page.waitForFunction(() => cues.phase === 'play'); await finish(page); await page.waitForFunction(() => cues.st.shots === 1 && cues.phase === 'aim');
       const saved = () => page.evaluate(() => JSON.stringify(cues.saved.st.balls)); const before = await saved(); await page.getByRole('button', { name: /Replay/ }).click(); await page.waitForFunction(() => cues.phase === 'play'); await finish(page); await page.waitForFunction(() => cues.phase === 'aim'); expect(await saved()).toBe(before);
-      await page.goto('https://austegard.com/games/cues/'); await page.getByRole('button', { name: 'Resume English billiards' }).click(); await ready(page); expect(await page.evaluate(() => [cues.st.shots, cues.set.who])).toEqual([1, 'friend']); expect(await saved()).toBe(before);
+      await page.goto('https://austegard.com/games/cues/?game=nine'); await page.getByRole('button', { name: 'Resume English billiards' }).click(); await ready(page); expect(await page.evaluate(() => [cues.st.shots, cues.set.who])).toEqual([1, 'friend']); expect(await saved()).toBe(before);
       await pull(page, 0.5); await page.waitForFunction(() => cues.phase === 'play'); await finish(page); await page.waitForFunction(() => cues.st.shots === 2 && ['aim', 'choice'].includes(cues.phase)); await page.evaluate(() => cues.takeBack()); expect(await page.evaluate(() => cues.st.shots)).toBe(1); expect(errors(log)).toEqual([]);
+    },
+  }, {
+    name: 'closing the game loses nothing: the aim, the call, a stroke under way, the computer to play, and the last stroke can still be taken back', init, url: '/games/cues/?game=eight&play=friend',
+    async run({ page, expect, log }) {
+      const open = async () => { await page.goto('about:blank'); await page.goto('https://austegard.com/games/cues/'); await page.waitForFunction(() => window.cues?.st); expect(await page.locator('dialog[open]').count()).toBe(0); };
+      const state = () => page.evaluate(() => JSON.parse(JSON.stringify([cues.shot, cues.V, cues.call, cues.stand, cues.st.balls.x, cues.st.balls.y, cues.st.shots, cues.st.turn, Array.from(cues.pose.quat, v => +v.toFixed(3) + 0)])));
+      await ready(page); await pull(page, 0.7); await page.waitForFunction(() => cues.phase === 'play'); const end = await page.evaluate(() => [[...cues.rec.end.x], [...cues.rec.end.y]]);
+      await open(); await expect(page.locator('#app')).toContainText('Back where you left off'); await page.waitForFunction(() => cues.phase === 'play'); expect(await page.evaluate(() => [[[...cues.rec.end.x], [...cues.rec.end.y]], cues.st.shots])).toEqual([end, 0]);   // the same stroke once more
+      await finish(page); await page.waitForFunction(() => cues.st.shots === 1 && ['aim', 'choice'].includes(cues.phase));
+      await page.evaluate(() => { const s = cues.st; s.choice = null; s.inHand = null; s.turn = 0; s.phase = 'play'; cues.next(); const i = s.balls.st.findIndex((v, k) => k > 0 && k !== 8 && v === s.balls.st[0]); cues.aimBall(i); cues.callPocket(2); cues.turnBy(0.0123); cues.call = { ball: i, pocket: 2 }; cues.setView('cue'); cues.setTip(0.2, -0.3); cues.V = 2.345; cues.touch(); });
+      await page.waitForFunction(() => !cues.running && !cues.blend); await page.waitForTimeout(600); const kept = await state(); expect(kept[2].pocket).toBe(2); expect(kept[3]).toBe(false); await open(); await standing(page); expect(await state()).toEqual(kept);
+      await page.evaluate(() => cues.takeBack()); expect(await page.evaluate(() => cues.st.shots)).toBe(0);
+      await page.evaluate(() => { cues.who = 'computer'; cues.st.turn = 1; cues.st.phase = 'play'; cues.st.inHand = null; cues.phase = 'x'; cues.keep(); }); await open(); await page.waitForFunction(() => cues.who === 'computer' && ['think', 'strike', 'play'].includes(cues.phase), null, { timeout: 20000 }); expect(errors(log)).toEqual([]);
     },
   }, {
     name: 'taking a stroke back restores the score, a reload goes on with the game, and the menu does not change it', init, url: '/games/cues/?game=carom&play=friend',

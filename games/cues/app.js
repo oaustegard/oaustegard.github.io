@@ -21,13 +21,15 @@ function orbit({ eye, at, up }) {
   return { at: eye.map((v, i) => v + f[i] / l * d), d, el, az: flat > 1e-3 ? Math.atan2(f[1], f[0]) : Math.atan2(up[1], up[0]) };
 }
 
+const short = (q) => Array.from(q, v => +v.toFixed(5));
+
 export class App {
   constructor({ canvas, tipCanvas, hitCanvas, overCanvas, tipSvg, hitSvg, field, notify }) {
     Object.assign(this, { canvas, tipCanvas, hitCanvas, overCanvas, tipSvg, hitSvg, field, notify });
     const old = this.#read(); this.set = { ...DEFAULTS, ...old.set }; this.stats = old.stats ?? {}; this.saved = old.game ?? null; this.who = this.set.who;   // who plays the game on the table; the menu may already show the next one
     this.phase = "menu"; this.st = null; this.shot = { aim: 0, side: 0, vert: 0, elev: 0 }; this.V = 1.6; this.pull = 0; this.call = {}; this.push = false; this.pose = new Pose(); this.sound = new Sound(); this.sound.on = this.set.sound;
     this.message = null; this.zoom = 0.92; this.tilt = null; this.cam = null; this.blend = null; this.scale = Math.min(2, devicePixelRatio || 1); this.slow = 0; this.beat = 1; this.watchAz = 0; this.low = false; this.high = false; this.stand = true; this.orbit = { ...STAND }; this.placing = null; this.running = false; this.pre = null; this.dirty = true;
-    new ResizeObserver(() => this.touch()).observe(canvas); new ResizeObserver(() => this.touch()).observe(field); document.addEventListener("visibilitychange", () => { if (!document.hidden) { this.stale = true; this.touch(); } });
+    new ResizeObserver(() => this.touch()).observe(canvas); new ResizeObserver(() => this.touch()).observe(field); document.addEventListener("visibilitychange", () => { if (!document.hidden) { this.stale = true; this.touch(); } else this.#leave(); }); addEventListener("pagehide", () => this.#leave());
   }
   #read() { try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; } }
   store() { try { localStorage.setItem(KEY, JSON.stringify({ set: this.set, stats: this.stats, game: this.saved })); } catch { /* private mode: nothing is kept */ } }
@@ -60,11 +62,20 @@ export class App {
     const st = saved ? R.load(saved.st) : R.create(S.game, { first: S.who === "solo" ? 0 : S.first, reds: S.reds, target: S.game === "carom" ? S.caroms : S.points, cushions: S.cushions, call: S.calls && ["eight", "nine"].includes(S.game) }, (Math.random() * 2 ** 31) >>> 0);
     if (saved) Object.assign(S, { game: st.game, who: saved.who, level: saved.level ?? S.level }); else if (S.who !== "solo") S.first = 1 - S.first; const who = S.who;
     await this.dress(st.game); if (token !== this.token) return;
-    this.st = st; this.who = who; this.E = engineOf(st); this.holes = pocketHoles(this.T); if (!saved && who === "solo") R.keepTable(st); if (!saved && st.game === "snooker") R.place(st, ...openingShot(st, Math.random, this.E).place); this.pose.scatter(st.balls.n, rng(st.seed)).rest(st.balls);
-    this.rec = null; this.undo = null; this.message = null; this.cam = null; this.watchAz = 0; this.orbit = { ...STAND }; this.shot = { aim: 0, side: 0, vert: 0, elev: 0 }; this.V = this.T.cue.vMax * 0.34; this.keep(); this.store(); relay().log(saved ? "resume" : "start", { game: st.game, who, level: S.level, guide: S.guide });
-    document.title = `${R.GAMES[st.game].name} · Cues`; this.next();
+    this.st = st; this.who = who; this.E = engineOf(st); this.holes = pocketHoles(this.T); if (!saved && who === "solo") R.keepTable(st); if (!saved && st.game === "snooker") R.place(st, ...openingShot(st, Math.random, this.E).place); this.pose.scatter(st.balls.n, rng(st.seed)).rest(st.balls); if (saved?.quat?.length === this.pose.quat.length) this.pose.quat.set(saved.quat);
+    this.rec = null; this.undo = saved?.undo ?? null; this.message = null; this.cam = null; this.watchAz = 0; this.orbit = { ...STAND }; this.shot = { aim: 0, side: 0, vert: 0, elev: 0 }; this.V = this.T.cue.vMax * 0.34; if (!saved) this.keep(); this.store(); relay().log(saved ? "resume" : "start", { game: st.game, who, level: S.level, guide: S.guide, from: saved?.stroke ? "stroke" : saved?.at ? "aim" : "turn" });
+    document.title = `${R.GAMES[st.game].name} · Cues`; if (saved?.stroke) { this.#again(saved.stroke); return; } this.next(); if (saved?.at && this.phase === "aim") this.#pickUp(saved.at);
   }
-  keep() { this.saved = this.st.over ? null : { st: R.save(this.st), who: this.who, level: this.set.level }; this.store(); }
+  // A stroke that was under way when the game was left is played again from its start: the physics gives the same result.
+  #again({ shot, call, V }) { Object.assign(this.shot, { aim: shot.aim, side: shot.side, vert: shot.vert, elev: shot.elev }); this.V = V; this.call = {}; this.push = false; this.pre = null; this.placing = null; this.stand = true; this.#strike(shot, call); }
+  // The player was lining up: the same aim, spin, call and place at the table.
+  #pickUp({ shot, V, call, push, orbit, stand }) { if (!stand) { this.setView("cue"); this.blend = null; } Object.assign(this.shot, shot); this.V = V; this.call = { ...call }; this.push = push && !!this.st.canPush; this.orbit = { ...STAND, ...orbit }; this.turned = false; this.stale = true; this.touch(); this.notify(); }
+  // Everything needed to go on later. stroke: the one just played, while its balls still roll (the rest is then as it was before it).
+  keep(stroke) {
+    const u = !stroke && this.who !== "computer" && this.undo, at = this.phase === "aim" ? { shot: this.shot, V: this.V, call: this.call, push: this.push, orbit: this.orbit, stand: this.stand } : undefined;
+    this.saved = this.st.over ? null : structuredClone({ st: R.save(this.st), who: this.who, level: this.set.level, quat: short(stroke ? this.undo.quat : this.pose.quat), undo: u ? { ...u, quat: short(u.quat) } : undefined, at, stroke }); this.store();
+  }
+  #leave() { clearTimeout(this.keepTimer); if (this.st && this.phase === "aim") this.keep(); }   // in every other phase the last keep() still holds
   get names() { return { computer: ["You", "Computer"], friend: ["Player 1", "Player 2"], solo: ["You", this.strokes ? "Strokes" : "Fouls"] }[this.who]; }
   get strokes() { return ["eight", "nine", "carom"].includes(this.st?.game); }
   get mine() { return this.st && (this.who !== "computer" || this.st.turn === 0); }
@@ -129,7 +140,7 @@ export class App {
     this.rec = record(this.E, st.balls, shot, st.cue, this.pose); this.rec.quat0 = this.undo.quat; this.rec.call = call; this.rec.kind = "live"; this.hitAt = { t: now(), pull }; relay().log("stroke", { by: st.turn, V: +shot.V.toFixed(2), side: +shot.side.toFixed(2), vert: +shot.vert.toFixed(2), elev: +shot.elev.toFixed(2), ms: Math.round(performance.now() - t0), s: +this.rec.duration.toFixed(1) });
     if (this.mine) { this.watchAz = shot.aim; this.orbit = { ...STAND }; }   // the computer's strokes are watched from where the player last stood
     this.low = this.mine && !this.stand && this.rec.duration < 2.6; this.hold = 0.085 + clamp(this.rec.out.tFirst + 0.3, 0.45, 1.1);   // stay down for the contact, then rise
-    this.clock = 0; this.rate = 1; this.nextEvent = 0; this.setPhase("strike"); this.hitAt.pull = pull;
+    this.clock = 0; this.rate = 1; this.nextEvent = 0; this.setPhase("strike"); this.hitAt.pull = pull; this.keep({ shot, call, V: this.V });
   }
   #finish() {
     const { st, rec } = this; if (rec.kind === "replay") { this.pose.quat.set(this.keepQuat); this.pose.rest(st.balls); this.phase = "play"; this.setPhase(this.back); this.stale = true; return; }
@@ -249,7 +260,7 @@ export class App {
   #tick() {
     const t = now(), dt = Math.min(0.05, t - (this.last ?? t)); if (this.last !== undefined && (this.phase === "play" || this.blend)) this.#pace(t - this.last); this.last = t; this.dirty = false;
     try { this.#step(t, dt); if (this.scene) this.#draw(t, dt); this.faults = 0; } catch (e) { this.#fault(e); }
-    if (this.dirty) this.#frame(); else { this.running = false; this.last = undefined; }
+    if (this.dirty) this.#frame(); else { this.running = false; this.last = undefined; clearTimeout(this.keepTimer); if (this.phase === "aim") this.keepTimer = setTimeout(() => this.#leave(), 400); }   // iOS can end the app without a word, so the aim is kept whenever the picture comes to rest
   }
   // One bad frame is skipped. After five in a row the stroke is ruled on without the rest of its playback. The last fault is kept for the next log.
   #fault(e) {
