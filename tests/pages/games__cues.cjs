@@ -88,6 +88,14 @@ module.exports = {
       const aim = () => page.evaluate(() => cues.shot.aim), a = await aim(), box = await page.locator('.loupe.over').boundingBox(); await page.mouse.move(box.x + 60, box.y + 60); await page.mouse.down(); await page.mouse.move(box.x + 90, box.y + 60, { steps: 4 }); await page.mouse.up(); expect(Math.abs(await aim() - a)).toBeGreaterThan(1e-4); expect(errors(log)).toEqual([]);
     },
   }, {
+    name: 'a drag to the right turns the aim to the right, in the cue view and on either side of the white in the top view', init, phone: true, url: '/games/cues/?game=eight&play=solo',
+    async run({ page, log, expect }) {
+      await ready(page); const turn = async (x, y) => { const aim = () => page.evaluate(() => cues.shot.aim), a = await aim(); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 30, y, { steps: 4 }); await page.mouse.up(); await page.waitForTimeout(100); return Math.sin(await aim() - a); };
+      expect(await turn(60, 330)).toBeLessThan(-0.001); await page.evaluate(() => cues.setView('top')); await page.waitForFunction(() => !cues.blend && !cues.running);
+      const at = await page.evaluate(() => { const s = cues.st.balls, r = cues.canvas.getBoundingClientRect(); cues.st.inHand = null; cues.aimBall(1); const q = cues.main.place([s.x[0], s.y[0], cues.T.R]); return [q[0] + r.left, q[1] + r.top]; });
+      for (const dy of [-90, 45]) expect(await turn(at[0] - 15, at[1] + dy)).toBeLessThan(-0.01); expect(errors(log)).toEqual([]);
+    },
+  }, {
     name: 'after a stroke the camera stays down for the contact and then rises slowly; nothing piles up over ten strokes', init: init + `
       window.made = 0; for (const k of ['createBiquadFilter', 'createGain']) { const f = BaseAudioContext.prototype[k]; BaseAudioContext.prototype[k] = function () { made++; return f.call(this); }; }`, url: '/games/cues/?game=eight&play=solo',
     async run({ page, expect, log }) {
