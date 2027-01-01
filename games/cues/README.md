@@ -44,11 +44,15 @@ Not modelled: cloth nap and wear, dirty or unequal balls, chalk, and a bending c
 
 ## Leaving and coming back
 
-The game is saved in the browser as you play: the score, the balls, your aim and call, and the last stroke, so that you can still take it back. The next time the page opens, it goes straight to the table. If you leave while the balls are rolling, the stroke is played again from its start and ends the same way. Only one game is kept, and starting a new one replaces it. On an iPhone the home-screen app and Safari keep separate games.
+The game is saved in the browser as you play: the score, the balls, and your aim and call. The next time the page opens, it skips the menu and shows the table as you left it. You can also take back the last stroke after coming back, except against the computer. If you leave while the balls are rolling, the stroke is played again from its start and ends the same way.
+
+One game is kept. To start another, open the menu with the button at the top left and choose New game; it replaces the saved one. On an iPhone the home-screen app and Safari keep separate games.
 
 ## If it stutters
 
-When a quarter of the animation's frames arrive late, the page draws the table in fewer pixels and updates the loupes in turn, until it is reloaded. To see what is happening, add `?log=1` to the address, or tap "Record a log" at the bottom of the menu: the page then shows its log, with the number of late frames after each stroke.
+If the phone or computer cannot keep up, the page draws the table less sharply and refreshes the loupes one at a time. Reload the page to get the sharp picture back.
+
+If it goes on stuttering, tap "Record a log" at the bottom of the menu, or add `?log=1` to the address, and play a few strokes. The log lists the errors and the number of late frames after each stroke. Save it and attach it to a [bug report](https://github.com/oaustegard/oaustegard.github.io/issues).
 
 ## Rules
 
