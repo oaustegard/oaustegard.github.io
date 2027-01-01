@@ -82,7 +82,7 @@ function Menu({ s, app, refs, close }) {
   const begin = () => { close(); app.sound.wake(); app.start(); }, resume = () => { close(); app.sound.wake(); if (!playing && s.saved) app.start(s.saved); };
   const left = !playing && s.saved ? GAMES[s.saved.st.game].name : null;
   return html`<dialog ref=${refs.dialog} aria-labelledby="title" onCancel=${e => { if (!closable) e.preventDefault(); }} onClose=${() => { if (app.phase === "menu") refs.dialog.current.showModal(); }}><div class="menu">
-    <header><div><h1 id="title">Baize</h1><p>Five cue games with real physics. Free, no account.</p></div>${closable && html`<button class="icon" aria-label="Close" onClick=${close}>✕</button>`}</header>
+    <header><div><h1 id="title">Cues</h1><p>Five cue games with real physics. Free, no account.</p></div>${closable && html`<button class="icon" aria-label="Close" onClick=${close}>✕</button>`}</header>
     <div class="games" role="radiogroup" aria-label="Game">${Object.keys(ABOUT).map(k => html`<label key=${k}><input type="radio" name="game" checked=${g === k} onChange=${() => pick(k)} /><b>${ABOUT[k][0]}</b><span>${ABOUT[k][1]}</span></label>`)}</div>
     <fieldset><legend>Against</legend><${Seg} name="who" value=${S.who} options=${[["computer", "Computer"], ["friend", "A friend here"], ["solo", "On my own"]]} on=${set("who")} />${S.who === "computer" && html`<${Seg} name="level" label="Level" value=${S.level} options=${[["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"]]} on=${set("level")} />`}</fieldset>
     ${g === "snooker" && html`<fieldset><legend>Reds</legend><${Seg} name="reds" value=${S.reds} options=${[[15, "15"], [10, "10"], [6, "6, a short frame"]]} on=${set("reds")} /></fieldset>`}
@@ -98,7 +98,7 @@ function Menu({ s, app, refs, close }) {
       <li>Raise the cue to make the ball swerve or jump. An asterisk means a cushion or ball behind the cue ball forces the cue up.</li>
       <li>Keys: left and right arrows aim (with Shift, finely), up and down set the power, Space shoots, V changes the view.</li></ul></details>
     <details><summary>${ABOUT[g][0]} rules</summary><ul>${RULES[g].map(r => html`<li>${r}</li>`)}</ul></details>
-    <details><summary>About the physics</summary><p>Friction, cushions and ball contacts follow published measurements of snooker and pool tables; the carom table is an estimate. Spin, throw, cue-ball deflection, swerve and jumps come out of the same equations, for you, the guide and the computer alike. <a href="https://github.com/oaustegard/oaustegard.github.io/tree/main/games/baize">Sources and code</a> · <a href="/games/">More games</a></p></details></div>
+    <details><summary>About the physics</summary><p>Friction, cushions and ball contacts follow published measurements of snooker and pool tables; the carom table is an estimate. Spin, throw, cue-ball deflection, swerve and jumps come out of the same equations, for you, the guide and the computer alike. <a href="https://github.com/oaustegard/oaustegard.github.io/tree/main/games/cues">Sources and code</a> · <a href="/games/">More games</a></p></details></div>
     <div class="go">${playing ? html`<button onClick=${begin}>New game</button><button class="primary" onClick=${close}>Back to the table</button>` : html`${left && html`<button onClick=${resume}>Resume ${left}</button>`}<button class="primary" onClick=${begin}>Play ${ABOUT[g][0]}</button>`}</div>
   </div></dialog>`;
 }
@@ -107,7 +107,7 @@ function Page() {
   const [s, setS] = useState({ phase: "boot" }), app = useRef(null), refs = { canvas: useRef(), tipCanvas: useRef(), hitCanvas: useRef(), tipSvg: useRef(), hitSvg: useRef(), field: useRef(), dialog: useRef() };
   const menu = () => { const d = refs.dialog.current; if (!d) requestAnimationFrame(menu); else if (!d.open) d.showModal(); }, close = () => refs.dialog.current.close();
   useEffect(() => {
-    let due = false; const el = (k) => refs[k].current, a = (app.current = window.baize = new App({ canvas: el("canvas"), tipCanvas: el("tipCanvas"), hitCanvas: el("hitCanvas"), tipSvg: el("tipSvg"), hitSvg: el("hitSvg"), field: el("field"), notify: () => { if (due) return; due = true; queueMicrotask(() => { due = false; setS(a.snapshot()); }); } }));
+    let due = false; const el = (k) => refs[k].current, a = (app.current = window.cues = new App({ canvas: el("canvas"), tipCanvas: el("tipCanvas"), hitCanvas: el("hitCanvas"), tipSvg: el("tipSvg"), hitSvg: el("hitSvg"), field: el("field"), notify: () => { if (due) return; due = true; queueMicrotask(() => { due = false; setS(a.snapshot()); }); } }));
     if (GAMES[query.get("game")]) a.set.game = query.get("game"); if (["easy", "medium", "hard"].includes(query.get("level"))) a.set.level = query.get("level"); if (["long", "short", "off"].includes(query.get("guide"))) a.set.guide = query.get("guide"); if (["cue", "top"].includes(query.get("view"))) a.set.view = query.get("view");
     const c = el("canvas"), at = (e) => { const r = c.getBoundingClientRect(); return [e.pointerId, e.clientX - r.left, e.clientY - r.top]; };
     c.addEventListener("pointerdown", e => { c.setPointerCapture(e.pointerId); a.down(...at(e)); }); c.addEventListener("pointermove", e => a.move(...at(e))); for (const k of ["pointerup", "pointercancel"]) c.addEventListener(k, e => a.up(e.pointerId));

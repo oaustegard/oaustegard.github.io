@@ -8,7 +8,7 @@ import { FlatScene } from "./flat.js";
 import { Pose, record, poseAt, preview, contacts, polyline, circle } from "./stroke.js";
 import { Sound } from "./sound.js";
 
-const KEY = "baize-v1", relay = () => window.relay ?? { log() {}, warn() {}, error() {} };
+const KEY = "cues-v1", relay = () => window.relay ?? { log() {}, warn() {}, error() {} };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, u) => a + (b - a) * u, smooth = (u) => u * u * (3 - 2 * u), wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI)), now = () => performance.now() / 1000;
 const GOLD = [1.0, 0.62, 0.10], CHALK = [0.90, 0.95, 1.0];
 export const DEFAULTS = { game: "eight", who: "computer", level: "easy", guide: "long", sound: true, cloth: null, reds: 15, points: 100, cushions: 3, caroms: 10, view: "cue", first: 0 };
@@ -34,10 +34,10 @@ export class App {
 
   // ---- getting a table up
   async open() {
-    if (!new URLSearchParams(location.search).has("flat") && !sessionStorage.getItem("baize-flat")) try {
+    if (!new URLSearchParams(location.search).has("flat") && !sessionStorage.getItem("cues-flat")) try {
       const ad = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" }); this.device = (await ad?.requestDevice()) ?? null;
       this.device?.addEventListener?.("uncapturederror", (e) => relay().error("webgpu", { message: String(e.error?.message).slice(0, 400) }));
-      this.device?.lost.then((i) => { relay().error("device lost", { reason: i.reason, message: i.message }); if (i.reason === "destroyed") return; if (sessionStorage.getItem("baize-lost")) sessionStorage.setItem("baize-flat", "1"); sessionStorage.setItem("baize-lost", "1"); location.reload(); });
+      this.device?.lost.then((i) => { relay().error("device lost", { reason: i.reason, message: i.message }); if (i.reason === "destroyed") return; if (sessionStorage.getItem("cues-lost")) sessionStorage.setItem("cues-flat", "1"); sessionStorage.setItem("cues-lost", "1"); location.reload(); });
     } catch (e) { relay().error("no webgpu", { message: e.message }); }
     relay().log("open", { gpu: !!this.device, dpr: devicePixelRatio, w: innerWidth, h: innerHeight });
   }
@@ -45,7 +45,7 @@ export class App {
     const g = R.GAMES[game], T = R.TABLES[g.table];
     if (this.scene?.game !== game) {
       this.views?.forEach(v => v.destroy()); this.scene?.destroy(); this.scene = null; let s = null;
-      if (this.device) try { const t0 = performance.now(); s = await Scene.create(this.device, T, marksFor(game, T)); relay().log("scene", { game, ms: Math.round(performance.now() - t0) }); } catch (e) { relay().error("scene", { game, message: e.message.slice(0, 600) }); this.device = null; if (this.canvas.dataset.used) { sessionStorage.setItem("baize-flat", "1"); location.reload(); return; } }
+      if (this.device) try { const t0 = performance.now(); s = await Scene.create(this.device, T, marksFor(game, T)); relay().log("scene", { game, ms: Math.round(performance.now() - t0) }); } catch (e) { relay().error("scene", { game, message: e.message.slice(0, 600) }); this.device = null; if (this.canvas.dataset.used) { sessionStorage.setItem("cues-flat", "1"); location.reload(); return; } }
       s ??= new FlatScene(T, game); this.canvas.dataset.used = 1; s.game = game; s.setBalls(g.balls); this.scene = s; this.views = [this.canvas, this.tipCanvas, this.hitCanvas].map(c => s.view(c)); [this.main, this.tip, this.hit] = this.views;
     }
     this.T = T; this.scene.setCloth(CLOTHS[clothOf(this.set)]);
@@ -60,7 +60,7 @@ export class App {
     await this.dress(st.game); if (token !== this.token) return;
     this.st = st; this.who = who; this.E = engineOf(st); this.holes = pocketHoles(this.T); if (!saved && who === "solo") R.keepTable(st); if (!saved && st.game === "snooker") R.place(st, ...openingShot(st, Math.random, this.E).place); this.pose.scatter(st.balls.n, rng(st.seed)).rest(st.balls);
     this.rec = null; this.undo = null; this.message = null; this.cam = null; this.watchAz = 0; this.shot = { aim: 0, side: 0, vert: 0, elev: 0 }; this.V = this.T.cue.vMax * 0.34; this.keep(); this.store(); relay().log(saved ? "resume" : "start", { game: st.game, who, level: S.level, guide: S.guide });
-    document.title = `${R.GAMES[st.game].name} · Baize`; this.next();
+    document.title = `${R.GAMES[st.game].name} · Cues`; this.next();
   }
   keep() { this.saved = this.st.over ? null : { st: R.save(this.st), who: this.who, level: this.set.level }; this.store(); }
   get names() { return { computer: ["You", "Computer"], friend: ["Player 1", "Player 2"], solo: ["You", this.strokes ? "Strokes" : "Fouls"] }[this.who]; }

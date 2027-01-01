@@ -1,8 +1,8 @@
-// Rules tests for games/baize: strokes are written by hand as event lists, so no physics is involved.
-// Run: node tests/baize-rules.mjs
+// Rules tests for games/cues: strokes are written by hand as event lists, so no physics is involved.
+// Run: node tests/cues-rules.mjs
 import assert from 'node:assert/strict';
-import * as R from '../games/baize/rules.js';
-import { copyBalls, GONE, REST } from '../games/baize/physics.js';
+import * as R from '../games/cues/rules.js';
+import { copyBalls, GONE, REST } from '../games/cues/physics.js';
 
 let failed = 0;
 function test(name, fn) { try { fn(); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, '\n    ', e.stack.split('\n').slice(0, 4).join('\n     ')); } }

@@ -1,4 +1,4 @@
-// Table physics for every game in Baize, in double precision and SI units.
+// Table physics for every game in Cues, in double precision and SI units.
 //
 // x runs along the table (0 to L) and y across it (0 to W), z up from the cloth. Between contacts a ball
 // moves on an exact parabola (sliding or flying) or a straight decelerating line (rolling), so the clock

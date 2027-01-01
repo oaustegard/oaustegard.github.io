@@ -1,0 +1,86 @@
+// The games run without a GPU: with navigator.gpu gone the page draws its table with Canvas 2D instead.
+const init = `Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });`;
+const ready = (page) => page.waitForFunction(() => window.cues?.phase === 'aim' && cues.pre, null, { timeout: 20000 });
+const errors = (log) => log.filter(l => l.startsWith('pageerror'));
+// Pulls the power strip down by a share of its length and lets go.
+async function pull(page, share, back = false) {
+  const b = await page.locator('.slot').boundingBox(), x = b.x + b.width / 2, y = b.y + 30; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + b.height * 0.82 * share, { steps: 4 });
+  if (back) await page.mouse.move(x, y, { steps: 3 }); await page.mouse.up();
+}
+const finish = (page) => page.evaluate(() => { cues.clock = 1e3; });
+module.exports = {
+  page: '/games/cues/',
+  checks: [{
+    name: 'the menu starts a game, a pull on the power strip plays the break, and the computer answers', init, phone: true,
+    async run({ page, expect, log }) {
+      await page.locator('.games label', { hasText: '9-ball' }).click(); await page.getByRole('button', { name: 'Play 9-ball' }).click(); await ready(page);
+      await expect(page.locator('.now')).toContainText('Break: hit the 1'); await expect(page.locator('.cap.hit')).toContainText('Full ball');
+      await pull(page, 0.5, true); expect(await page.evaluate(() => [cues.phase, cues.st.shots])).toEqual(['aim', 0]);      // back to the top cancels
+      await pull(page, 0.8); await page.waitForFunction(() => cues.phase === 'play'); expect(await page.evaluate(() => [cues.rec.out.first, cues.rec.shot.V > 3])).toEqual([1, true]); await finish(page);
+      await page.waitForFunction(() => cues.st.shots === 1 && cues.phase !== 'play'); await page.evaluate(() => { cues.st.turn = 1; cues.st.choice = null; cues.next(); });
+      await page.waitForFunction(() => cues.phase === 'play' && cues.st.shots === 1, null, { timeout: 30000 }); await finish(page); await page.waitForFunction(() => cues.st.shots === 2, null, { timeout: 10000 }); expect(errors(log)).toEqual([]);
+    },
+  }, {
+    name: 'the loupes: dragging the tip gives spin, dragging the contact moves the aim by fractions of a millimetre', init, phone: true, url: '/games/cues/?game=eight&play=solo',
+    async run({ page, expect, log }) {
+      await ready(page); const tip = await page.locator('.loupe.tipl').boundingBox(), cx = tip.x + tip.width / 2, cy = tip.y + tip.height / 2;
+      await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx + 24, cy + 30, { steps: 5 }); await page.mouse.up(); await expect(page.locator('.cap.tipl')).toHaveText(/Draw \d+%, right \d+%/);
+      await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx + 200, cy, { steps: 5 }); await page.mouse.up(); expect(await page.evaluate(() => Math.hypot(cues.shot.side, cues.shot.vert))).toBeLessThan(0.5);   // never past the miscue ring
+      await page.evaluate(() => { cues.setTip(0, 0); cues.aimBall(cues.st.balls.st.findIndex((s, i) => i > 0 && cues.pre.ball === i)); }); await expect(page.locator('.cap.hit')).toContainText('Full ball');
+      const hit = await page.locator('.loupe.hit').boundingBox(), off = () => page.evaluate(() => cues.pre.off * cues.T.D * 1000), hx = hit.x + hit.width / 2, hy = hit.y + hit.height / 2;
+      await page.mouse.move(hx, hy); await page.mouse.down(); await page.mouse.move(hx + 21, hy, { steps: 7 }); await page.mouse.up(); await page.waitForTimeout(100);
+      const mm = await off(); expect(mm).toBeGreaterThan(3); expect(mm).toBeLessThan(12); await expect(page.locator('.cap.hit')).toContainText(/cut [\d.]+° left/); expect(errors(log)).toEqual([]);
+    },
+  }, {
+    name: 'on the table: a tap aims at a ball, a drag turns the cue, and the white can be placed', init, phone: true, url: '/games/cues/?game=snooker&play=solo&view=top',
+    async run({ page, expect, log }) {
+      await ready(page); const at = (i) => page.evaluate((i) => { const s = cues.st.balls, r = cues.canvas.getBoundingClientRect(), q = cues.main.place([s.x[i], s.y[i], cues.T.R]); return [q[0] + r.left, q[1] + r.top]; }, i);
+      await page.waitForFunction(() => !cues.blend && cues.main.vp); await page.mouse.click(...await at(19)); await page.waitForTimeout(100); expect(await page.evaluate(() => cues.pre.ball)).toBe(19);   // the blue, full in the face
+      const a = await page.evaluate(() => cues.shot.aim); await page.mouse.move(200, 200); await page.mouse.down(); await page.mouse.move(240, 200, { steps: 4 }); await page.mouse.up(); expect(await page.evaluate(() => cues.shot.aim)).toBeLessThan(a);
+      const w = await at(0); await page.mouse.move(...w); await page.mouse.down(); await page.mouse.move(w[0] - 18, w[1] + 200, { steps: 6 }); await page.mouse.up();
+      const p = await page.evaluate(() => [cues.st.balls.x[0], cues.st.balls.y[0], cues.T.W / 2]); expect(p[0]).toBeLessThanOrEqual(0.7371); expect(Math.hypot(p[0] - 0.737, p[1] - p[2])).toBeLessThan(0.2921); expect(errors(log)).toEqual([]);   // still inside the D
+    },
+  }, {
+    name: 'a game left in the middle can be resumed, and the last stroke replayed and taken back', init, url: '/games/cues/?game=english&play=friend',
+    async run({ page, expect, log }) {
+      await ready(page); await page.keyboard.press('ArrowUp'); await page.keyboard.press(' '); await page.waitForFunction(() => cues.phase === 'play'); await finish(page); await page.waitForFunction(() => cues.st.shots === 1 && cues.phase === 'aim');
+      const saved = () => page.evaluate(() => JSON.stringify(cues.saved.st.balls)); const before = await saved(); await page.getByRole('button', { name: /Replay/ }).click(); await page.waitForFunction(() => cues.phase === 'play'); await finish(page); await page.waitForFunction(() => cues.phase === 'aim'); expect(await saved()).toBe(before);
+      await page.goto('https://austegard.com/games/cues/'); await page.getByRole('button', { name: 'Resume English billiards' }).click(); await ready(page); expect(await page.evaluate(() => [cues.st.shots, cues.set.who])).toEqual([1, 'friend']); expect(await saved()).toBe(before);
+      await pull(page, 0.5); await page.waitForFunction(() => cues.phase === 'play'); await finish(page); await page.waitForFunction(() => cues.st.shots === 2 && ['aim', 'choice'].includes(cues.phase)); await page.evaluate(() => cues.takeBack()); expect(await page.evaluate(() => cues.st.shots)).toBe(1); expect(errors(log)).toEqual([]);
+    },
+  }, {
+    name: 'taking a stroke back restores the score, a reload goes on with the game, and the menu does not change it', init, url: '/games/cues/?game=carom&play=friend',
+    async run({ page, expect, log }) {
+      await ready(page); await page.evaluate(() => { const real = cues.st; cues.undo = { st: JSON.parse(JSON.stringify(cues.saved.st)), quat: cues.pose.quat.slice(), shot: { ...cues.shot }, V: 2 }; real.scores[0] = 3; real.innings[0] = 2; cues.takeBack(); }); expect(await page.evaluate(() => [cues.st.scores, cues.st.innings])).toEqual([[0, 0], [0, 0]]);
+      await pull(page, 0.5); await page.waitForFunction(() => cues.phase === 'play'); await finish(page); await page.waitForFunction(() => cues.st.shots === 1 && cues.phase === 'aim'); const seed = await page.evaluate(() => cues.st.seed);
+      await page.reload(); await ready(page); expect(await page.evaluate(() => [cues.st.seed, cues.st.shots])).toEqual([seed, 1]);
+      await page.getByRole('button', { name: 'Menu' }).click(); await page.locator('dialog label', { hasText: 'Computer' }).click(); await page.getByRole('button', { name: 'Back to the table' }).click(); await expect(page.locator('.bar')).toContainText('Player 2'); expect(errors(log)).toEqual([]);
+    },
+  }, {
+    name: 'snooker: the white stays where it was placed, and a free ball is not nominated when the aim is on a red', init, phone: true, url: '/games/cues/?game=snooker&play=friend',
+    async run({ page, expect, log }) {
+      await ready(page); const pos = () => page.evaluate(() => [cues.st.balls.x[0], cues.st.balls.y[0]].map(v => +v.toFixed(3)));
+      await page.evaluate(async () => { const R = await import('/games/cues/rules.js'); R.place(cues.st, 0.6, 1.0); cues.keep(); }); await page.reload(); await ready(page); expect(await pos()).toEqual([0.6, 1]);
+      await pull(page, 0.4); await page.waitForFunction(() => cues.phase === 'play'); await finish(page); await page.waitForFunction(() => cues.st.shots === 1 && cues.phase !== 'play'); await page.evaluate(() => cues.takeBack()); expect(await pos()).toEqual([0.6, 1]);
+      await page.evaluate(() => { const s = cues.st, b = s.balls; for (let i = 2; i < 16; i++) b.st[i] = 3; Object.assign(s, { free: true, on: 'red', shots: 3, inHand: null }); [b.x[0], b.y[0], b.x[1], b.y[1]] = [1.2, 0.4, 1.8, 0.5]; cues.next(); cues.aimBall(21); cues.aimBall(1); });
+      await page.waitForFunction(() => cues.pre?.ball === 1); await pull(page, 0.4); await page.waitForFunction(() => cues.phase === 'play'); await finish(page); await page.waitForFunction(() => cues.phase !== 'play'); expect(await page.evaluate(() => [cues.rec.call.ball ?? null, cues.ruling.foul && /hit the red/.test(cues.ruling.text)])).toEqual([null, false]); expect(errors(log)).toEqual([]);
+    },
+  }, {
+    name: 'the table keeps its side while the computer plays, whichever way it shoots, and no sound rings', init, phone: true, url: '/games/cues/?game=eight&play=computer',
+    async run({ page, expect, log }) {
+      await ready(page); await pull(page, 0.5); await page.waitForFunction(() => cues.phase === 'play'); await finish(page); await page.waitForFunction(() => cues.st.shots === 1 && cues.phase !== 'play');
+      for (const aim of [0.3, 3.0, -2.5]) {
+        await page.evaluate((aim) => { Object.assign(cues.st, { turn: 1, choice: null, inHand: null, over: null }); cues.next(); clearTimeout(cues.wait); cues.job++; cues.blend = null; cues.shot.aim = aim; cues.touch(); }, aim); const side = () => page.evaluate(() => cues.cam.eye[0] < cues.T.L / 2);
+        await page.waitForTimeout(100); expect(await side()).toBe(true); await page.evaluate((aim) => { const n = cues.st.shots; cues.shot.aim = aim; cues.show = { t: -9, from: aim, by: 0, shot: { aim, V: 1, side: 0, vert: 0, elev: 0.03 } }; cues.setPhase('show'); return n; }, aim); await page.waitForFunction(() => cues.phase === 'play'); await page.waitForTimeout(150); expect(await side()).toBe(true); await finish(page); await page.waitForFunction(() => cues.phase !== 'play');
+      }
+      const ms = await page.evaluate(async () => { const { knock } = await import('/games/cues/sound.js'); return ['ball', 'cue'].map(k => { const d = knock(k, 48000), all = d.reduce((a, v) => a + v * v, 0); let left = all, i = 0; while (left > all / 100) left -= d[i] ** 2, i++; return i / 48; }); });
+      expect(ms[0]).toBeLessThan(10); expect(ms[1]).toBeLessThan(20); expect(errors(log)).toEqual([]);
+    },
+  }, {
+    name: 'every script of the game is kept for offline play',
+    async run({ expect, SITE }) {
+      const fs = require('fs'), dir = SITE + '/games/cues/', list = fs.readFileSync(dir + 'sw.js', 'utf8').match(/const FILES = \[([^\]]+)\]/)[1].match(/'[^']+'/g).map(s => s.slice(1, -1));
+      const js = (d) => fs.readdirSync(dir + d).filter(f => f.endsWith('.js') && f !== 'sw.js').map(f => d + f); expect([...js(''), ...js('vendor/')].filter(f => !list.includes(f))).toEqual([]); expect(list.filter(f => !fs.existsSync(dir + f))).toEqual([]);
+    },
+  }],
+};

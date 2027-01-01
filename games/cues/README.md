@@ -1,8 +1,8 @@
-# Baize
+# Cues
 
 Five cue games in the browser: 8-ball, 9-ball, snooker, English billiards and carom billiards. Play the computer at three levels, a friend on the same device, or play on your own. Free, no account, no build step.
 
-Play it at <https://austegard.com/games/baize/>. Links can pick a game: `?game=snooker&play=computer&level=medium`. The options are `game` (`eight`, `nine`, `snooker`, `english`, `carom`), `play` (`computer`, `friend`, `solo`; starts at once), `level` (`easy`, `medium`, `hard`), `guide` (`long`, `short`, `off`) and `view` (`cue`, `top`). `?flat` draws with Canvas 2D instead of WebGPU.
+Play it at <https://austegard.com/games/cues/>. Links can pick a game: `?game=snooker&play=computer&level=medium`. The options are `game` (`eight`, `nine`, `snooker`, `english`, `carom`), `play` (`computer`, `friend`, `solo`; starts at once), `level` (`easy`, `medium`, `hard`), `guide` (`long`, `short`, `off`) and `view` (`cue`, `top`). `?flat` draws with Canvas 2D instead of WebGPU.
 
 ## Aiming
 
@@ -58,9 +58,9 @@ The engine and the picture grew out of the [snooker break simulator](../../fun-a
 Tests, from the top of the repository:
 
 ```
-node tests/baize-physics.mjs
-node tests/baize-rules.mjs
-node tests/pages/run.cjs games/baize/index.html
+node tests/cues-physics.mjs
+node tests/cues-rules.mjs
+node tests/pages/run.cjs games/cues/index.html
 ```
 
 When you publish a change, raise the build number in both `index.html` and `build.json`.

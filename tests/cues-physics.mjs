@@ -1,9 +1,9 @@
-// Physics tests for games/baize. Run: node tests/baize-physics.mjs
+// Physics tests for games/cues. Run: node tests/cues-physics.mjs
 import assert from 'node:assert/strict';
-import * as P from '../games/baize/physics.js';
-import * as R from '../games/baize/rules.js';
-import { ENGINES, LEVELS, openingShot, solveContact, think } from '../games/baize/ai.js';
-import { preview, record, poseAt, Pose } from '../games/baize/stroke.js';
+import * as P from '../games/cues/physics.js';
+import * as R from '../games/cues/rules.js';
+import { ENGINES, LEVELS, openingShot, solveContact, think } from '../games/cues/ai.js';
+import { preview, record, poseAt, Pose } from '../games/cues/stroke.js';
 
 let failed = 0;
 function test(name, fn) { try { fn(); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, '\n    ', e.message); } }
