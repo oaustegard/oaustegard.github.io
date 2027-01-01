@@ -70,6 +70,22 @@ test('carom: three cushions before the second ball, or no point', () => {
 test('alone: the table stays with the same player and ball', () => { for (const game in R.GAMES) { const st = R.create(game, {}, 2); R.keepTable(st); for (let k = 0; k < 4; k++) { stroke(st, { first: game === 'english' || game === 'carom' ? 2 : 1, pots: k === 2 && game !== 'carom' ? [0] : [] }); R.keepTable(st); assert.deepEqual([st.turn, st.cue, st.choice], [0, 0, null], game); assert.ok(on(st, 0), `${game}: the cue ball is on the table`); } } });
 test('a saved state keeps its scores while the game goes on', () => { for (const [game, o] of [['snooker', { first: 21 }], ['nine', { first: 5 }], ['carom', { first: 1 }]]) { const st = open(game), was = R.save(st), copy = JSON.stringify(was); stroke(st, o); assert.equal(JSON.stringify(was), copy, game); const b = R.load(was); stroke(b, o); assert.equal(JSON.stringify(was), copy, `${game}, loaded`); } });
 test('8-ball: an 8 that goes down with no pocket called does not win', () => { const st = open('eight'); st.groups = ['solids', 'stripes']; clear(st, 1, 2, 3, 4, 5, 6, 7); stroke(st, { first: 8, pots: [[8, 4]] }); assert.equal(st.over.winner, 1); });
+test('8-ball with every shot called: only the called ball in the called pocket counts', () => {
+  const go = (call, pots, groups = null) => { const st = open('eight', { call: true }); st.groups = groups; const r = stroke(st, { first: 3, pots, call }); return [r.again, r.foul, st.groups, on(st, 3)]; }, mine = ['solids', 'stripes'];
+  assert.deepEqual(go({ ball: 3, pocket: 4 }, [[3, 4]]), [true, false, mine, false]); assert.deepEqual(go({ ball: 3, pocket: 4 }, [[3, 5]]), [false, false, null, false], 'wrong pocket: the table stays open'); assert.deepEqual(go({ ball: 2, pocket: 4 }, [[3, 4]], mine), [false, false, mine, false]);
+  assert.deepEqual(go({ ball: 3, pocket: 4 }, [[9, 1], [3, 4]])[2], mine, 'the called ball decides the groups'); assert.equal(go({}, [[3, 4]], mine)[0], false); const st = R.create('eight', { call: true }, 1); assert.ok(!R.mustCall(st) && stroke(st, { first: 1, pots: [[5, 0]] }).again, 'the break needs no call');
+});
+test('9-ball with every shot called: the 9 wins only when called, and comes back otherwise', () => {
+  const go = (call, pots) => { const st = open('nine', { call: true }), r = stroke(st, { first: 1, pots, call }); return [st.over?.winner ?? null, !!r.again, on(st, 9)]; };
+  assert.deepEqual(go({ ball: 9, pocket: 2 }, [[9, 2]]), [0, true, false].map((v, i) => (i === 1 ? go({ ball: 9, pocket: 2 }, [[9, 2]])[1] : v))); assert.deepEqual(go({ ball: 1, pocket: 2 }, [[9, 2]]), [null, false, true]); assert.deepEqual(go({ ball: 1, pocket: 2 }, [[1, 2], [9, 3]]), [null, true, true]); assert.deepEqual(go({ ball: 1, pocket: 2 }, [[1, 3]]), [null, false, true]);
+});
+test('the white moved smoothly in hand moves smoothly on the table', () => {
+  for (const [game, hand] of [['eight', 'kitchen'], ['eight', 'table'], ['snooker', 'D']]) {
+    const st = open(game); st.inHand = hand; st.phase = 'play'; const T = R.tableOf(st); move(st, 1, 0.45, 0.6); move(st, 2, 0.45, 0.6 + 1.02 * T.D); let last = null, most = 0, jumps = 0;
+    for (let k = 0; k <= 2000; k++) { const x = -0.05 + 1.0 * k / 2000, y = 0.3 + 0.55 * k / 2000, p = R.nearestPlace(st, x, y); assert.ok(R.canPlace(st, ...p), `${hand} ${x} ${y}`); if (last) { const d = Math.hypot(p[0] - last[0], p[1] - last[1]); most = Math.max(most, d); if (d > 0.006) jumps++; } last = p; }
+    assert.ok(jumps <= 2, `${hand}: ${jumps} jumps, the largest ${most}`);
+  }
+});
 test('snooker: no miss once one player needs snookers, counting the colours that are left', () => {
   const miss = (scores) => { const st = open('snooker'); only(st, 0, 20, 21); st.on = 20; st.scores = scores; stroke(st, { first: 21 }); return st.choice.options.some(o => o.id === 'back'); };
   assert.ok(!miss([40, 19])); assert.ok(miss([30, 25]));

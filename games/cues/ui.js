@@ -26,7 +26,7 @@ function Bar({ s, app, menu }) {
     <button class="icon" aria-label="Menu" onClick=${menu}><${Icon} d="M4 7h16M4 12h16M4 17h16" /></button>
     ${[0, 1].map(p => html`<div key=${p} class=${`player ${s.turn === p && !s.over ? "on" : ""}`}>${["english", "carom"].includes(s.game) && !(p && s.who === "solo") && html`<u style=${{ "--c": GAMES[s.game].balls[p].css }}></u>`}<span>${s.names[p]}</span>${p && s.who === "solo" && s.strokes ? html`<b>${s.shots}</b>` : s.rows ? html`<${Dots} game=${s.game} list=${s.rows[p]} />` : ["eight", "nine"].includes(s.game) ? null : html`<b>${s.scores[p]}</b>`}</div>`)}
     <button class="icon" aria-label="Replay the last stroke in slow motion" disabled=${!s.canReplay} onClick=${() => app.replay()}><${Icon} d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5M10.5 9v6l5-3z" /></button>
-    <div class="now" role="status">${s.common && html`<${Dots} game=${s.game} list=${s.common} />`}<span>${s.status}</span>${s.brk > 0 && html`<i>${s.game === "carom" ? "Run" : "Break"} ${s.brk}</i>`}${s.inHand && html`<i>Drag the ${s.game === "english" && s.turn ? "yellow" : "white"} to place it</i>`}</div>
+    <div class="now" role="status">${s.common && html`<${Dots} game=${s.game} list=${s.common} />`}<span>${s.status}</span>${s.brk > 0 && html`<i>${s.game === "carom" ? "Run" : "Break"} ${s.brk}</i>`}${s.called && html`<i class="called">${s.called}</i>`}${s.hint && html`<i>Tap a pocket to call it</i>`}${s.inHand && html`<i>Drag the ${s.game === "english" && s.turn ? "yellow" : "white"} to place it</i>`}</div>
   </div>`;
 }
 
@@ -54,15 +54,15 @@ function Deck({ s, app, refs }) {
     <div ref=${b} class=${`loupe hit${bigB}`} role="img" aria-label=${`The object ball seen along the white's path. ${s.hitText ?? ""}`}><canvas ref=${refs.hitCanvas}></canvas><svg ref=${refs.hitSvg} viewBox="0 0 100 100" aria-hidden="true"><line class="vert" /><circle class="ghost" />${[0, 1, 2, 3].map(k => html`<circle key=${k} class=${`pocket p${k}`} r="3.1" />`)}<circle class="dot" r="1.7" /></svg></div>
     <p class="cap tipl"><b>Cue tip on the ${s.game === "english" || s.game === "carom" ? "cue ball" : "white"}</b>${s.tipText}</p><p class="cap hit"><b>Contact</b>${s.hitText}</p>
     <label class="raise">Cue ${deg}°${forced ? "*" : ""}<input type="range" min="0" max="74" step="1" value=${deg} aria-label="How far the cue is raised" aria-valuetext=${`${deg} degrees`} onInput=${e => app.current.setElev(+e.target.value * Math.PI / 180)} /></label>
-    <${Seg} name="view" label="View" value=${s.view} options=${[["cue", "Cue"], ["top", "Top"]]} on=${v => app.current.setView(v)} />
+    <button class="rise" onClick=${() => app.current.setView("stand")}>Stand up</button>
   </div>`;
 }
 
 // The stretch the object ball has to travel, from above, and the two buttons for what the table gives away.
 function Above({ s, app, refs }) {
-  const ref = useRef(), S = s.set ?? {}, big = useDrag(ref, { held: (on) => { app.current.held = on ? "over" : null; }, move: (dx) => app.current.area && app.current.swing(dx * app.current.area.r) }), on = s.phase === "aim", show = S.over && S.view === "cue";
+  const ref = useRef(), S = s.set ?? {}, big = useDrag(ref, { held: (on) => { app.current.held = on ? "over" : null; }, move: (dx) => app.current.area && app.current.swing(dx * app.current.area.r), tap: (u, v) => app.current.tapOver(u, v) }), on = s.phase === "aim", show = S.over;
   return html`<div class=${`above ${on && show ? "" : "away"}`} inert=${!on || !show}><div ref=${ref} class=${`loupe over${big}`} role="img" aria-label="The object ball and the pocket or cushion ahead of it, from above"><canvas ref=${refs.overCanvas}></canvas><svg viewBox="0 0 100 100" aria-hidden="true"></svg></div></div>
-    <div class=${`opts ${show ? "under" : ""} ${on ? "" : "away"}`} inert=${!on}><button onClick=${() => app.current.nextGuide()} aria-label=${`Aiming guide: ${S.guide}. Change it`}><b>Guide</b>${{ long: "Long", short: "Short", off: "Off" }[S.guide]}</button>${S.view === "cue" && html`<button aria-pressed=${S.over} aria-label="Overhead loupe" onClick=${() => app.current.toggleOver()}><b>Overhead</b>${S.over ? "On" : "Off"}</button>`}</div>`;
+    <div class=${`opts ${show ? "under" : ""} ${on ? "" : "away"}`} inert=${!on}><button onClick=${() => app.current.nextGuide()} aria-label=${`Aiming guide: ${S.guide}. Change it`}><b>Guide</b>${{ long: "Long", short: "Short", off: "Off" }[S.guide]}</button><button aria-pressed=${S.over} aria-label="Overhead loupe" onClick=${() => app.current.toggleOver()}><b>Overhead</b>${S.over ? "On" : "Off"}</button></div>`;
 }
 
 function Power({ s, app }) {
@@ -93,19 +93,23 @@ function Menu({ s, app, refs, close }) {
     <div class="games" role="radiogroup" aria-label="Game">${Object.keys(ABOUT).map(k => html`<label key=${k}><input type="radio" name="game" checked=${g === k} onChange=${() => pick(k)} /><b>${ABOUT[k][0]}</b><span>${ABOUT[k][1]}</span></label>`)}</div>
     <fieldset><legend>Against</legend><${Seg} name="who" value=${S.who} options=${[["computer", "Computer"], ["friend", "A friend here"], ["solo", "On my own"]]} on=${set("who")} />${S.who === "computer" && html`<${Seg} name="level" label="Level" value=${S.level} options=${[["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"]]} on=${set("level")} />`}</fieldset>
     ${g === "snooker" && html`<fieldset><legend>Reds</legend><${Seg} name="reds" value=${S.reds} options=${[[15, "15"], [10, "10"], [6, "6, a short frame"]]} on=${set("reds")} /></fieldset>`}
+    ${(g === "eight" || g === "nine") && html`<fieldset><legend>Calls that count</legend><${Seg} name="calls" value=${S.calls ? "every" : "some"} options=${[["some", g === "eight" ? "Only the 8" : "None"], ["every", "Every shot"]]} on=${v => set("calls")(v === "every")} /><p class="note">${S.calls ? "A pot keeps you at the table only if it is the ball you called, in the pocket you called." : g === "eight" ? "Any of your balls counts in any pocket; the 8 has to go where you call it." : "Any ball counts in any pocket."}${playing ? " From the next game on." : ""}</p></fieldset>`}
     ${g === "english" && html`<fieldset><legend>First to</legend><${Seg} name="points" value=${S.points} options=${[[50, "50"], [100, "100"], [200, "200"]]} on=${set("points")} /></fieldset>`}
     ${g === "carom" && html`<fieldset><legend>Cushions before the second ball</legend><${Seg} name="cushions" value=${S.cushions} options=${[[3, "Three"], [1, "One"], [0, "None"]]} on=${set("cushions")} /></fieldset><fieldset><legend>First to</legend><${Seg} name="caroms" value=${S.caroms} options=${[[5, "5"], [10, "10"], [25, "25"]]} on=${set("caroms")} /></fieldset>`}
     <fieldset><legend>Aiming guide</legend><${Seg} name="guide" value=${S.guide} options=${[["long", "Long"], ["short", "Short"], ["off", "Off"]]} on=${set("guide")} /><p class="note">${{ long: "Shows both balls' paths after the contact, and which pocket they find.", short: "Shows the line to the contact and the first 20 cm after it.", off: "No lines, rings or cut angles. The right loupe still shows where the balls meet." }[S.guide]}</p></fieldset>
     <div class="two"><fieldset><legend>Cloth</legend><div class="cloths">${Object.entries(SWATCH).map(([k, c]) => html`<label key=${k} style=${{ "--c": c }}><input type="radio" name="cloth" aria-label=${k} checked=${clothOf(S) === k} onChange=${() => set("cloth")(k)} /></label>`)}</div></fieldset><fieldset><legend>Sound</legend><label class="switch"><input type="checkbox" checked=${S.sound} onChange=${e => { set("sound")(e.target.checked); app.sound.wake(); }} />${S.sound ? "On" : "Off"}</label></fieldset></div>
     <div><details><summary>How to play</summary><ul>
-      <li>Tap a ball to aim at it, then drag on the table: the aim turns the way your finger goes. In the cue view, drag up or down to raise your eye, and pinch or scroll to move closer.</li>
+      <li>Every turn starts with you standing at the table. Drag to walk round it or look from higher up, pinch or scroll to come closer, and tap a ball to aim at it. You can also drag from the white towards where it should go.</li>
+      <li>Get down to shoot puts you behind the cue. Drag there to turn the aim the way your finger goes, or up and down to raise your eye. Stand up takes you back.</li>
+      <li>To call a shot, tap the ball you want to pot and then a pocket. Both get a gold ring, and the overhead loupe shows the way between them. Tap the pocket again to take the call back.</li>
+      <li>When the white is in hand, drag it: you look straight down on the table until you let go, and then get down behind the cue.</li>
       <li>The left loupe looks along the cue at the cue ball. Drag in it to choose where the tip lands: high for topspin, low for draw, left or right for side. Past the dashed ring the tip would slip. Tap twice to return to the centre.</li>
       <li>The right loupe looks along the cue ball's path at the ball it will hit. The white circle is the cue ball at the contact, and the white dot is where they touch. Drag sideways for the finest aim. Gold rings mark the contacts that send the ball to a pocket, and turn green when your aim is good enough.</li>
       <li>The top loupe looks straight down on the ball you are aiming at and the pocket or cushion ahead of it. Drag sideways in it to swing the ball's path. The Overhead button hides it.</li>
       <li>The Guide button changes how much is drawn ahead of the stroke: long, short or nothing at all.</li>
       <li>Pull the cue down on the right and let go to shoot. Slide back to the top to cancel.</li>
       <li>Raise the cue to make the ball swerve or jump. An asterisk means a cushion or ball behind the cue ball forces the cue up.</li>
-      <li>Keys: left and right arrows aim (with Shift, finely), up and down set the power, Space shoots, V changes the view, G the guide, O the overhead loupe.</li></ul></details>
+      <li>Keys: left and right arrows aim (with Shift, finely), up and down set the power, Space shoots, V stands up or gets down, G the guide, O the overhead loupe.</li></ul></details>
     <details><summary>${ABOUT[g][0]} rules</summary><ul>${RULES[g].map(r => html`<li>${r}</li>`)}</ul></details>
     <details><summary>About the physics</summary><p>Friction, cushions and ball contacts follow published measurements of snooker and pool tables; the carom table is an estimate. Spin, throw, cue-ball deflection, swerve and jumps come out of the same equations, for you, the guide and the computer alike. <a href="https://github.com/oaustegard/oaustegard.github.io/tree/main/games/cues">Sources and code</a> · <a href="/games/">More games</a></p></details></div>
     <div class="go">${playing ? html`<button onClick=${begin}>New game</button><button class="primary" onClick=${close}>Back to the table</button>` : html`${left && html`<button onClick=${resume}>Resume ${left}</button>`}<button class="primary" onClick=${begin}>Play ${ABOUT[g][0]}</button>`}</div>
@@ -117,10 +121,10 @@ function Page() {
   const menu = () => { const d = refs.dialog.current; if (!d) requestAnimationFrame(menu); else if (!d.open) d.showModal(); }, close = () => refs.dialog.current.close();
   useEffect(() => {
     let due = false; const el = (k) => refs[k].current, a = (app.current = window.cues = new App({ canvas: el("canvas"), tipCanvas: el("tipCanvas"), hitCanvas: el("hitCanvas"), overCanvas: el("overCanvas"), tipSvg: el("tipSvg"), hitSvg: el("hitSvg"), field: el("field"), notify: () => { if (due) return; due = true; queueMicrotask(() => { due = false; setS(a.snapshot()); }); } }));
-    if (GAMES[query.get("game")]) a.set.game = query.get("game"); if (["easy", "medium", "hard"].includes(query.get("level"))) a.set.level = query.get("level"); if (["long", "short", "off"].includes(query.get("guide"))) a.set.guide = query.get("guide"); if (["cue", "top"].includes(query.get("view"))) a.set.view = query.get("view");
+    if (GAMES[query.get("game")]) a.set.game = query.get("game"); if (["easy", "medium", "hard"].includes(query.get("level"))) a.set.level = query.get("level"); if (["long", "short", "off"].includes(query.get("guide"))) a.set.guide = query.get("guide");
     const c = el("canvas"), at = (e) => { const r = c.getBoundingClientRect(); return [e.pointerId, e.clientX - r.left, e.clientY - r.top]; };
     c.addEventListener("pointerdown", e => { c.setPointerCapture(e.pointerId); a.down(...at(e)); }); c.addEventListener("pointermove", e => a.move(...at(e))); for (const k of ["pointerup", "pointercancel"]) c.addEventListener(k, e => a.up(e.pointerId));
-    c.addEventListener("wheel", e => { e.preventDefault(); a.zoom = Math.max(0.35, Math.min(2.2, a.zoom * Math.exp(e.deltaY * 0.001))); a.touch(); }, { passive: false }); document.addEventListener("gesturestart", e => e.preventDefault());
+    c.addEventListener("wheel", e => { e.preventDefault(); a.zoomBy(Math.exp(e.deltaY * 0.001)); }, { passive: false }); document.addEventListener("gesturestart", e => e.preventDefault());
     for (const k of ["pointerup", "touchend", "click", "keydown"]) addEventListener(k, () => a.sound.wake(), { passive: true });
     addEventListener("keydown", e => { if (el("dialog").open || /INPUT|SELECT|BUTTON|SUMMARY/.test(e.target.tagName) && [" ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return; if (a.key(e)) e.preventDefault(); });
     addEventListener("error", e => window.relay?.error("page", { message: e.message, at: `${e.filename}:${e.lineno}` })); addEventListener("unhandledrejection", e => window.relay?.error("promise", { message: String(e.reason?.message ?? e.reason) }));
@@ -132,7 +136,8 @@ function Page() {
     <div class="hud" style=${{ visibility: ready ? "visible" : "hidden" }}><div class="field" ref=${refs.field}></div>
       ${ready && html`<${Bar} s=${s} app=${app.current} menu=${menu} />`}
       <${Deck} s=${s} app=${app} refs=${refs} /><${Power} s=${s} app=${app} /><${Above} s=${s} app=${app} refs=${refs} />
-      ${s.canPush && html`<button class="push" aria-pressed=${s.push} onClick=${() => app.current.togglePush()}>Push out${s.push ? ": on" : ""}</button>`}${s.canUndo && s.phase === "aim" && html`<button class="undo" onClick=${() => app.current.takeBack()}>Take it back</button>`}
+      ${s.phase === "stand" && html`<div class="standing">${s.canUndo && html`<button onClick=${() => app.current.takeBack()}>Take it back</button>`}${s.canPush && html`<button aria-pressed=${s.push} onClick=${() => app.current.togglePush()}>Push out${s.push ? ": on" : ""}</button>`}<button class="primary" onClick=${() => app.current.setView("cue")}>Get down to shoot</button></div>`}
+      ${s.phase === "aim" && s.canPush && html`<button class="push" aria-pressed=${s.push} onClick=${() => app.current.togglePush()}>Push out${s.push ? ": on" : ""}</button>`}${s.canUndo && s.phase === "aim" && html`<button class="undo" onClick=${() => app.current.takeBack()}>Take it back</button>`}
       ${s.message && html`<p class=${`toast ${s.message.kind}`} key=${s.message.id} role="status">${s.message.text}</p>`}
       ${s.phase === "play" && html`<button class="skip" onClick=${() => app.current.hurry()}>${s.replaying ? "Slow-motion replay" : s.fast ? "Speeding up" : "Tap to speed up"}</button>`}
       ${ready && html`<${Sheets} s=${s} app=${app.current} menu=${menu} />`}</div>

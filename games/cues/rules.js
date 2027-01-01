@@ -25,7 +25,7 @@ export const GAMES = {
 export const tableOf = (st) => TABLES[GAMES[st.game].table];
 export const COLOURS = [16, 17, 18, 19, 20, 21];
 const value = (i) => GAMES.snooker.balls[i]?.value ?? 0;
-const nameOf = (st, i) => GAMES[st.game].balls[i].name;
+export const nameOf = (st, i) => GAMES[st.game].balls[i].name;
 
 // ---- set-up --------------------------------------------------------------------------------------------
 const GAP = 6e-5;
@@ -70,19 +70,24 @@ export function load(o) { const T = tableOf(o), st = { ...structuredClone(o), ba
 
 // ---- where the cue ball may go ---------------------------------------------------------------------------
 export function zone(st) {
-  const T = tableOf(st), e = T.R + 1e-4;
-  if (st.inHand === "D") return { inside: (x, y) => x <= BAULK + 1e-9 && Math.hypot(x - BAULK, y - T.W / 2) <= D_RADIUS + 1e-9, home: [BAULK - 0.02, T.W / 2 + 0.11] };
-  if (st.inHand === "kitchen") return { inside: (x, y) => x >= e && x <= T.L / 4 && y >= e && y <= T.W - e, home: [T.L / 4 - 0.02, T.W / 2 - 0.12] };
-  return { inside: (x, y) => x >= e && x <= T.L - e && y >= e && y <= T.W - e, home: [T.L / 4, T.W / 2] };
+  const T = tableOf(st), e = T.R + 1e-4, box = (far) => (x, y) => [Math.max(e, Math.min(far, x)), Math.max(e, Math.min(T.W - e, y))];   // near: the point of the zone closest to (x, y)
+  if (st.inHand === "D") return { inside: (x, y) => x <= BAULK + 1e-9 && Math.hypot(x - BAULK, y - T.W / 2) <= D_RADIUS + 1e-9, near: (x, y) => { const p = Math.min(x, BAULK) - BAULK, q = y - T.W / 2, k = Math.min(1, D_RADIUS / Math.hypot(p, q)); return [BAULK + p * k, T.W / 2 + q * k]; }, home: [BAULK - 0.02, T.W / 2 + 0.11] };
+  if (st.inHand === "kitchen") return { inside: (x, y) => x >= e && x <= T.L / 4 && y >= e && y <= T.W - e, near: box(T.L / 4), home: [T.L / 4 - 0.02, T.W / 2 - 0.12] };
+  return { inside: (x, y) => x >= e && x <= T.L - e && y >= e && y <= T.W - e, near: box(T.L - e), home: [T.L / 4, T.W / 2] };
 }
 export function isFree(st, x, y, skip = st.cue) {
   const s = st.balls, D = tableOf(st).D + 2e-4; for (let i = 0; i < s.n; i++) if (i !== skip && s.st[i] !== GONE && Math.hypot(s.x[i] - x, s.y[i] - y) < D) return false; return true;
 }
 export const canPlace = (st, x, y) => zone(st).inside(x, y) && isFree(st, x, y);
 export function place(st, x, y) { if (!canPlace(st, x, y)) return false; put(st.balls, st.cue, x, y); return true; }
-// The allowed place nearest to (x, y).
+// The allowed place nearest to (x, y): back into the zone, and round the balls that are in the way.
 export function nearestPlace(st, x, y) {
-  if (canPlace(st, x, y)) return [x, y]; let best = null, d = Infinity; const T = tableOf(st);
+  const T = tableOf(st), s = st.balls, { near } = zone(st); [x, y] = near(x, y); let p = [x, y];
+  for (let n = 0; n < 12; n++) {
+    if (canPlace(st, ...p)) return p; let i = -1, l = T.D + 2e-4; for (let k = 0; k < s.n; k++) if (k !== st.cue && s.st[k] !== GONE) { const q = Math.hypot(p[0] - s.x[k], p[1] - s.y[k]); if (q < l) { l = q; i = k; } }
+    if (i < 0) break; const ux = l > 1e-9 ? (p[0] - s.x[i]) / l : -1, uy = l > 1e-9 ? (p[1] - s.y[i]) / l : 0; p = near(s.x[i] + ux * (T.D + 3e-4), s.y[i] + uy * (T.D + 3e-4));
+  }
+  let best = null, d = Infinity;
   for (let r = 0.005; r < T.L && r < d + 0.02; r += r < 0.1 ? 0.005 : 0.02) for (let k = 0; k < 32; k++) { const a = 2 * Math.PI * k / 32, p = x + r * Math.cos(a), q = y + r * Math.sin(a); if (r < d && canPlace(st, p, q)) { d = r; best = [p, q]; } }
   return best;
 }
@@ -113,6 +118,10 @@ export function legal(st, call = {}) {
   return [lowest(st)];
 }
 export const needsPocket = (st) => st.game === "eight" && st.phase !== "break" && !!st.groups && !groupLeft(st, st.turn).length;
+
+// With the option "call every shot", a pot counts only for the ball and the pocket that were called. The break is exempt.
+export const mustCall = (st) => !!st.opts.call && (st.game === "eight" || st.game === "nine") && st.phase !== "break";
+const asCalled = (c) => c.pots.some(p => p.ball === c.call.ball && p.pocket === c.call.pocket);
 
 // The snooker balls the white is touching: playing away from one counts as hitting it.
 const touching = (st) => { const s = st.balls, a = []; if (!st.inHand) for (let i = 1; i < s.n; i++) if (s.st[i] !== GONE && Math.hypot(s.x[i] - s.x[0], s.y[i] - s.y[0]) < SN.D + 3e-5) a.push(i); return a; };
@@ -233,8 +242,9 @@ const RULES = {
     }
     let text = foul ? `Foul: ${why.join(", ")}` : fell.length ? `Potted ${list(fell.map(String))}` : "", again = false;
     if (!foul && fell.length) {
-      if (!st.groups) { const g = groupOf(fell[0]), o = g === "solids" ? "stripes" : "solids"; st.groups = c.me ? [o, g] : [g, o]; text += `: ${g}`; again = true; }
-      else again = fell.some(b => groupOf(b) === st.groups[c.me]);
+      if (st.opts.call && !asCalled(c)) text += ", not as called";
+      else if (!st.groups) { const g = groupOf(st.opts.call ? call.ball : fell[0]), o = g === "solids" ? "stripes" : "solids"; st.groups = c.me ? [o, g] : [g, o]; text += `: ${g}`; again = true; }
+      else again = (st.opts.call ? [call.ball] : fell).some(b => groupOf(b) === st.groups[c.me]);
     }
     c.hand = foul ? "table" : null; return { foul, again, text };
   },
@@ -252,7 +262,9 @@ const RULES = {
       st.fouls[c.me]++; if (st.fouls[c.me] >= 3) win(st, c.you, "three fouls in a row");
       return { foul, text: `Foul: ${why.join(", ")}` + (st.fouls[c.me] === 2 ? ". One more in a row loses the game" : "") };
     }
-    st.fouls[c.me] = 0;
+    st.fouls[c.me] = 0; const wild = st.opts.call && !breaking && !push && fell.length > 0 && !asCalled(c);
+    if (nine && st.opts.call && !breaking && !push && !(call.ball === 9 && !wild)) { footSpot(st, 9); return { again: !wild, text: `Potted ${list(fell.map(String))}. The 9 was not called and goes back on its spot` }; }
+    if (wild) return { again: false, text: `Potted ${list(fell.map(String))}, not as called` };
     if (nine && !push) { win(st, c.me, breaking ? "the 9 on the break" : "potted the 9"); return { text: breaking ? "The 9 on the break" : "Potted the 9" }; }
     if (push) { c.pushed = true; return { text: "Push out" }; }
     c.weak = breaking && !fell.length && drove(c) < 4;

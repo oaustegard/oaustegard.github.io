@@ -4,16 +4,22 @@ Five cue games in the browser: 8-ball, 9-ball, snooker, English billiards and ca
 
 Play it at <https://austegard.com/games/cues/>. Links can pick a game: `?game=snooker&play=computer&level=medium`. The options are `game` (`eight`, `nine`, `snooker`, `english`, `carom`), `play` (`computer`, `friend`, `solo`; skips the menu), `level` (`easy`, `medium`, `hard`), `guide` (`long`, `short`, `off`) and `view` (`cue` from behind the cue, `top` from above). The table is drawn with WebGPU, and with Canvas 2D in browsers that lack it; `?flat` forces Canvas 2D.
 
-## Aiming
+## Playing a turn
 
-Tap a ball to aim at it, then drag on the table to turn the cue. When you may place the cue ball (the white) yourself, as on the break and after many fouls, drag it. The slider marked Cue, with an angle beside it, raises the back of the cue, which makes the ball curve or jump. The Cue button shows the table from behind the cue, and Top shows the whole table from above.
+**Standing.** Each turn starts with a view over the whole table. Drag to walk round it or to look from higher up, and pinch or scroll to come closer. Tap a ball to aim at it, or drag from the cue ball (the white) towards where it should go.
 
-To shoot, pull down the cue in the strip at the right edge and let go. The further you pull, the harder the stroke; the number shows the cue's speed in metres per second.
+**Calling a shot.** Tap the ball you want to pot, then a pocket. Both get a gold ring, and a dashed gold line shows the way between them. Tap the pocket again to take the call back. In 8-ball the 8 always has to go in the pocket you call. For 8-ball and 9-ball the menu can also make every shot count only as called.
 
-Three round magnifiers, called loupes, show the details. On an upright phone the first two are at the bottom; in a wide window they are at the left, one above the other. The third is at the top right.
+**Placing the cue ball.** When you may place it yourself, as on the break and after many fouls, drag it. The view goes straight overhead while you hold it, and then down behind the cue.
+
+**Down behind the cue.** "Get down to shoot" takes you there and "Stand up" takes you back. Drag left or right to turn the aim, and up or down to raise your eye. The slider marked Cue, with an angle beside it, raises the back of the cue, which makes the ball curve or jump. To shoot, pull down the cue in the strip at the right edge and let go. The further you pull, the harder the stroke; the number shows the cue's speed in metres per second.
+
+## Aiming aids
+
+Three round magnifiers, called loupes, show the details. On an upright phone the first two are at the bottom; in a wide window they are at the left, one above the other. The third is at the top right. They appear when you are down behind the cue.
 
 - **Cue tip: where the tip lands on the cue ball.** Drag in it to move the tip off centre, which gives the ball spin, and tap twice to return to the centre. The blue disc is the tip, drawn to the same scale as the ball, and the small dot in it is the point that touches. Past the dashed ring a real tip would slip off, so the game stops there.
-- **Contact: where the cue ball meets the ball you are aiming at.** The circle is the cue ball at the moment of contact and the dot is where the two touch. Drag sideways to aim more finely than you can on the table. The caption says how much of the ball is hit and at what angle it is sent off the cue ball's path (the cut). Gold rings mark the contacts that send it to an open pocket, and a ring turns green when your aim will pot it.
+- **Contact: where the cue ball meets the ball you are aiming at.** The circle is the cue ball at the moment of contact and the dot is where the two touch. Drag sideways to aim more finely than you can on the table. The caption says how much of the ball is hit and at what angle it is sent off the cue ball's path (the cut). Gold rings mark the contacts that send it to an open pocket (only the called one, if you called one), and a ring turns green when your aim will pot it.
 - **Overhead: where that ball goes.** It looks straight down on the ball and the stretch to the pocket or cushion ahead of it. Up is the way the cue ball travels. Drag sideways to swing the ball's path. The Overhead button hides this loupe.
 
 The **guide** is the set of lines on the table that show where the balls will go. The physics engine plays the stroke ahead of time to draw them, so they include spin, curve and the friction between the balls. The Guide button switches between long (the paths for three seconds after the contact, except on the break), short (up to the contact and about 20 cm beyond) and off, which also removes the gold rings and the cut angle.
@@ -44,7 +50,7 @@ When a quarter of the animation's frames arrive late, the page draws the table i
 
 Simplified from the usual published rules:
 
-- **8-ball**: call only the 8. The first ball potted after the break decides the groups.
+- **8-ball**: call only the 8, unless the menu says every shot. The first ball potted after the break decides the groups.
 - **9-ball**: you may push out after the break; three fouls in a row lose.
 - **Snooker**: free balls and the miss rule are in. A miss is called on every foul where the wrong ball, or none, was hit first, unless more points separate the players than are left on the table.
 - **English billiards**: 15 hazards or 75 cannons in a row end a visit.

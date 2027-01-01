@@ -10,8 +10,9 @@ import { Sound } from "./sound.js";
 
 const KEY = "cues-v1", relay = () => window.relay ?? { log() {}, warn() {}, error() {} };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, u) => a + (b - a) * u, smooth = (u) => u * u * (3 - 2 * u), wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI)), now = () => performance.now() / 1000;
+const STAND = { az: null, el: 0.95, z: 1, at: null };   // where the standing player looks from: round the table, how steeply, how near, at what
 const GOLD = [1.0, 0.62, 0.10], CHALK = [0.90, 0.95, 1.0];
-export const DEFAULTS = { game: "eight", who: "computer", level: "easy", guide: "long", over: true, sound: true, cloth: null, reds: 15, points: 100, cushions: 3, caroms: 10, view: "cue", first: 0 };
+export const DEFAULTS = { game: "eight", who: "computer", level: "easy", guide: "long", over: true, sound: true, cloth: null, reds: 15, points: 100, cushions: 3, caroms: 10, calls: false, first: 0 };
 export const clothOf = (set) => set.cloth ?? (R.GAMES[set.game].table === "snooker" ? "green" : "blue");
 
 // A view as a point on the table, and the distance, direction and height it is seen from.
@@ -25,7 +26,7 @@ export class App {
     Object.assign(this, { canvas, tipCanvas, hitCanvas, overCanvas, tipSvg, hitSvg, field, notify });
     const old = this.#read(); this.set = { ...DEFAULTS, ...old.set }; this.stats = old.stats ?? {}; this.saved = old.game ?? null; this.who = this.set.who;   // who plays the game on the table; the menu may already show the next one
     this.phase = "menu"; this.st = null; this.shot = { aim: 0, side: 0, vert: 0, elev: 0 }; this.V = 1.6; this.pull = 0; this.call = {}; this.push = false; this.pose = new Pose(); this.sound = new Sound(); this.sound.on = this.set.sound;
-    this.message = null; this.zoom = 0.92; this.tilt = null; this.cam = null; this.blend = null; this.scale = Math.min(2, devicePixelRatio || 1); this.slow = 0; this.beat = 1; this.watchAz = 0; this.low = false; this.high = false; this.running = false; this.pre = null; this.dirty = true;
+    this.message = null; this.zoom = 0.92; this.tilt = null; this.cam = null; this.blend = null; this.scale = Math.min(2, devicePixelRatio || 1); this.slow = 0; this.beat = 1; this.watchAz = 0; this.low = false; this.high = false; this.stand = true; this.orbit = { ...STAND }; this.placing = null; this.running = false; this.pre = null; this.dirty = true;
     new ResizeObserver(() => this.touch()).observe(canvas); new ResizeObserver(() => this.touch()).observe(field); document.addEventListener("visibilitychange", () => { if (!document.hidden) { this.stale = true; this.touch(); } });
   }
   #read() { try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; } }
@@ -55,30 +56,32 @@ export class App {
   // opts: what the menu chose. With `saved`, the game that was left.
   async start(saved = null) {
     const S = this.set, token = (this.token = (this.token ?? 0) + 1); this.#stopThinking(); this.setPhase("load");
-    const st = saved ? R.load(saved.st) : R.create(S.game, { first: S.who === "solo" ? 0 : S.first, reds: S.reds, target: S.game === "carom" ? S.caroms : S.points, cushions: S.cushions }, (Math.random() * 2 ** 31) >>> 0);
+    const st = saved ? R.load(saved.st) : R.create(S.game, { first: S.who === "solo" ? 0 : S.first, reds: S.reds, target: S.game === "carom" ? S.caroms : S.points, cushions: S.cushions, call: S.calls && ["eight", "nine"].includes(S.game) }, (Math.random() * 2 ** 31) >>> 0);
     if (saved) Object.assign(S, { game: st.game, who: saved.who, level: saved.level ?? S.level }); else if (S.who !== "solo") S.first = 1 - S.first; const who = S.who;
     await this.dress(st.game); if (token !== this.token) return;
     this.st = st; this.who = who; this.E = engineOf(st); this.holes = pocketHoles(this.T); if (!saved && who === "solo") R.keepTable(st); if (!saved && st.game === "snooker") R.place(st, ...openingShot(st, Math.random, this.E).place); this.pose.scatter(st.balls.n, rng(st.seed)).rest(st.balls);
-    this.rec = null; this.undo = null; this.message = null; this.cam = null; this.watchAz = 0; this.shot = { aim: 0, side: 0, vert: 0, elev: 0 }; this.V = this.T.cue.vMax * 0.34; this.keep(); this.store(); relay().log(saved ? "resume" : "start", { game: st.game, who, level: S.level, guide: S.guide });
+    this.rec = null; this.undo = null; this.message = null; this.cam = null; this.watchAz = 0; this.orbit = { ...STAND }; this.shot = { aim: 0, side: 0, vert: 0, elev: 0 }; this.V = this.T.cue.vMax * 0.34; this.keep(); this.store(); relay().log(saved ? "resume" : "start", { game: st.game, who, level: S.level, guide: S.guide });
     document.title = `${R.GAMES[st.game].name} · Cues`; this.next();
   }
   keep() { this.saved = this.st.over ? null : { st: R.save(this.st), who: this.who, level: this.set.level }; this.store(); }
   get names() { return { computer: ["You", "Computer"], friend: ["Player 1", "Player 2"], solo: ["You", this.strokes ? "Strokes" : "Fouls"] }[this.who]; }
   get strokes() { return ["eight", "nine", "carom"].includes(this.st?.game); }
   get mine() { return this.st && (this.who !== "computer" || this.st.turn === 0); }
-  get canAim() { return this.phase === "aim"; }
+  get canAim() { return this.phase === "aim" && !this.placing; }
   setPhase(p) {
-    if (this.phase === p) return; this.phase = p; this.pull = 0; const high = this.watching, live = p === "strike";
-    if (this.cam && this.set.view === "cue") { if (p === "aim") this.glide(1.4); else if (high && !this.high) this.glide(live ? 2.6 : 1.8, live ? this.hold : 0); }
+    if (this.phase === p) return; this.phase = p; this.pull = 0; const high = this.above, live = p === "strike";
+    if (this.cam) { if (high && !this.high) this.glide(live ? 2.6 : 1.6, live ? this.hold : 0); else if (!high && this.high) this.glide(1.4); else if (["aim", "choice", "over"].includes(p)) this.glide(0.6); }
     this.high = high; this.touch(); this.notify();
   }
   get watching() { return !this.low && !["aim", "menu", "load"].includes(this.phase); }   // seen from up high; low: a short stroke is watched from behind the cue
+  get above() { return this.watching || (this.phase === "aim" && this.stand); }
+  #side(tall, a = this.orbit.az) { if (a !== null) return a; const q = Math.PI / 2, w = this.watchAz; return tall ? (Math.cos(w) >= 0 ? 0 : Math.PI) : Math.round(w / q) * q; }
   glide(s = 0.9, wait = 0) { const still = matchMedia("(prefers-reduced-motion: reduce)").matches; this.blend = { from: this.cam, t: now() + wait, s: still ? 0.01 : s }; }
   say(text, kind = "", s = 3.2) { clearTimeout(this.sayTimer); this.message = text ? { text, kind, id: (this.message?.id ?? 0) + 1 } : null; if (text) this.sayTimer = setTimeout(() => { this.message = null; this.notify(); }, s * 1000); this.notify(); }
 
   // ---- whose turn it is
   next() {
-    const { st } = this; this.pose.rest(st.balls); this.push = false; this.call = {}; this.pre = null; this.low = false; this.touch();
+    const { st } = this; this.pose.rest(st.balls); this.push = false; this.call = {}; this.pre = null; this.low = false; this.placing = null; if (this.phase === "aim" && !this.stand && this.cam) { this.glide(1); this.high = true; } this.stand = true; this.touch();
     if (st.over) { this.#tally(); this.setPhase("over"); return; }
     if (st.choice && this.mine) { this.setPhase("choice"); return; }
     if (!this.mine) { this.setPhase("think"); this.#think(); return; }
@@ -109,20 +112,22 @@ export class App {
     const { st } = this; if (a.choice) { const o = st.choice.options.find(o => o.id === a.choice); this.say(`Computer: ${o.label.toLowerCase()}`); this.choose(a.choice); return; }
     if (a.place) { R.place(st, ...a.place); this.pose.rest(st.balls); }
     this.call = a.call ?? {}; const shot = { ...a.shot }; shot.elev = Math.max(shot.elev ?? 0, this.E.minElev(st.balls, shot.aim, shot.vert, st.cue));
-    Object.assign(this.shot, { side: shot.side, vert: shot.vert, elev: shot.elev }); this.show = { t: now(), from: this.shot.aim, by: wrap(shot.aim - this.shot.aim), shot }; this.setPhase("show");
+    Object.assign(this.shot, { side: shot.side, vert: shot.vert, elev: shot.elev }); this.show = { t: now(), from: this.shot.aim, by: wrap(shot.aim - this.shot.aim), shot }; const rings = [], k = this.call.pocket, s = st.balls, i = this.call.ball ?? 8; if (k !== undefined) { const [x, y, r] = this.holes[k]; circle(rings, x, y, r + 0.013, 0.004, GOLD, 0.95, this.T.railZ + 0.008, 40); circle(rings, s.x[i], s.y[i], this.T.R * 1.5, 0.0024, GOLD, 0.95, 0.0015, 32); } this.scene.setLines(rings); this.setPhase("show");
   }
 
   // ---- the stroke
   full(V = this.pull ? this.speed(this.pull) : this.V) { const s = { ...this.shot, V }; s.elev = Math.max(s.elev, this.st ? this.E.minElev(this.st.balls, s.aim, s.vert, this.st.cue) : 0); return s; }
   speed(p) { return this.T.cue.vMax * (0.03 + 0.97 * p ** 1.7); }
-  setPull(p) { if (!this.canAim) return; this.pull = clamp(p, 0, 1); this.stale = true; this.touch(); this.notify(); }
+  setPull(p) { if (!this.canAim) return; if (this.stand) { this.setView("cue"); return; } this.pull = clamp(p, 0, 1); this.stale = true; this.touch(); this.notify(); }
   release() { if (!this.canAim) return; if (this.pull < 0.04) { this.setPull(0); return; } this.V = this.speed(this.pull); this.#strike(this.full(this.V), { ...this.#called(), push: this.push }); }
-  #called() { const { st, pre } = this, c = { ...this.call }; if (st.game === "snooker" && R.mustNominate(st) && pre?.ball > 0) { if (pre.ball > 15) c.ball = pre.ball; else if (st.on === "red") delete c.ball; } if (R.needsPocket(st)) c.pocket ??= this.autoPocket; else delete c.pocket; return c; }
+  #called() { const { st, pre } = this, c = { ...this.call }; if (st.game === "snooker" && R.mustNominate(st) && pre?.ball > 0) { if (pre.ball > 15) c.ball = pre.ball; else if (st.on === "red") delete c.ball; } if (R.needsPocket(st)) c.ball = 8; if (R.needsPocket(st) || R.mustCall(st)) { c.ball ??= this.target; c.pocket ??= this.autoPocket; } return c; }
+  // the ball the stroke is meant for: the one picked, or else the one the white will reach first
+  get target() { const { st, pre, call } = this, i = R.needsPocket(st) ? 8 : call.ball ?? (pre?.ball >= 0 ? pre.ball : pre?.near?.ball); return i === undefined || st.balls.st[i] === GONE ? undefined : i; }
   #strike(shot, call) {
     const { st } = this, pull = this.pull || 0.25 + 0.5 * shot.V / this.T.cue.vMax; this.undo = { st: R.save(st), quat: this.pose.quat.slice(), shot: { ...this.shot }, V: this.V }; const t0 = performance.now();
     this.rec = record(this.E, st.balls, shot, st.cue, this.pose); this.rec.quat0 = this.undo.quat; this.rec.call = call; this.rec.kind = "live"; this.hitAt = { t: now(), pull }; relay().log("stroke", { by: st.turn, V: +shot.V.toFixed(2), side: +shot.side.toFixed(2), vert: +shot.vert.toFixed(2), elev: +shot.elev.toFixed(2), ms: Math.round(performance.now() - t0), s: +this.rec.duration.toFixed(1) });
-    if (this.mine) this.watchAz = shot.aim;   // the computer's strokes are watched from where the player last stood
-    this.low = this.mine && this.set.view === "cue" && this.rec.duration < 2.6; this.hold = 0.085 + clamp(this.rec.out.tFirst + 0.3, 0.45, 1.1);   // stay down for the contact, then rise
+    if (this.mine) { this.watchAz = shot.aim; this.orbit = { ...STAND }; }   // the computer's strokes are watched from where the player last stood
+    this.low = this.mine && !this.stand && this.rec.duration < 2.6; this.hold = 0.085 + clamp(this.rec.out.tFirst + 0.3, 0.45, 1.1);   // stay down for the contact, then rise
     this.clock = 0; this.rate = 1; this.nextEvent = 0; this.setPhase("strike"); this.hitAt.pull = pull;
   }
   #finish() {
@@ -138,9 +143,13 @@ export class App {
   hurry() { if (this.phase === "play") this.rate = this.rate > 3 ? this.rate : 6; }
 
   // ---- aiming
-  turnBy(a) { if (!this.canAim) return; this.shot.aim = wrap(this.shot.aim + a); this.stale = true; this.touch(); }
-  aimAt(x, y) { const s = this.st.balls, c = this.st.cue; this.shot.aim = Math.atan2(y - s.y[c], x - s.x[c]) - squirt(this.T, this.shot.side); this.stale = true; this.touch(); }
-  aimBall(i) { if (R.mustNominate(this.st) && i > 15) this.call.ball = i; this.shot.aim = solveContact(this.E, this.st, i, 0, this.full()); this.stale = true; this.touch(); this.notify(); }
+  turnBy(a) { if (!this.canAim) return; this.shot.aim = wrap(this.shot.aim + a); this.turned = this.stale = true; this.touch(); }
+  aimAt(x, y) { const s = this.st.balls, c = this.st.cue; this.shot.aim = Math.atan2(y - s.y[c], x - s.x[c]) - squirt(this.T, this.shot.side); this.turned = this.stale = true; this.touch(); }
+  aimBall(i) { if (this.call.ball !== i) this.call = { ball: i }; if (this.stand) { if (this.orbit.z < 1) this.glide(0.5); this.orbit.at = [this.st.balls.x[i], this.st.balls.y[i]]; } this.shot.aim = solveContact(this.E, this.st, i, 0, this.full()); this.turned = false; this.stale = true; this.touch(); this.notify(); }
+  get canCall() { return this.canAim && this.T.pockets > 0 && this.st.phase !== "break"; }
+  callPocket(k) {                                                       // for the ball picked; the same pocket again takes the call back
+    if (!this.canCall) return; const c = this.call; if (c.pocket === k) delete c.pocket; else { const i = this.target; c.pocket = k; if (i !== undefined) c.ball = i; if (!this.set.knowsCalls) { this.set.knowsCalls = true; this.store(); } } this.stale = true; this.touch(); this.notify();
+  }
   setTip(side, vert) { if (!this.canAim) return; const l = Math.hypot(side, vert), k = l > MISCUE - 0.01 ? (MISCUE - 0.01) / l : 1; this.shot.side = side * k; this.shot.vert = vert * k; this.stale = true; this.touch(); this.notify(); }
   setElev(a) { if (!this.canAim) return; this.shot.elev = clamp(a, 0, 1.3); this.stale = true; this.touch(); this.notify(); }
   // moves the point of contact sideways on the object ball by d metres, to the right as seen along the path
@@ -150,38 +159,64 @@ export class App {
   toggleOver() { this.change({ over: !this.set.over }); }
   // swings the object ball's path by d metres at its far end, to the right as the overhead loupe shows it
   swing(d) { const o = this.area; if (o) this.slip(-d * this.T.D / Math.max(0.2, o.len)); }
-  setView(v) { if (v === this.set.view) return; this.glide(); this.set.view = v; this.store(); this.touch(); this.notify(); }
+  // standing at the table ("stand"), or down behind the cue ("cue")
+  setView(v) { const up = v !== "cue"; if (!this.canAim || up === this.stand) return; this.stand = up; if (up) { this.watchAz = this.shot.aim; this.orbit = { ...STAND }; } this.glide(1.1); this.high = up; this.pull = 0; this.looked = true; this.touch(); this.notify(); }
 
   // ---- fingers, mouse, keys. p: { x, y } on the canvas
   down(id, x, y) {
-    this.fingers ??= new Map(); this.fingers.set(id, [x, y]); if (this.fingers.size === 2) { const [a, b] = this.fingers.values(); this.pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), zoom: this.zoom }; this.drag = null; return; }
+    this.fingers ??= new Map(); this.fingers.set(id, [x, y]); if (this.fingers.size === 2) { const [a, b] = this.fingers.values(); this.pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), zoom: this.above ? this.orbit.z : this.zoom }; this.drag = null; this.#putDown(); return; }
     const { st } = this; this.drag = { id, x, y, x0: x, y0: y, t: now(), moved: false }; if (!this.canAim || !this.main.vp) return;
-    if (st.inHand) { const s = st.balls, q = this.main.place([s.x[st.cue], s.y[st.cue], this.T.R]); if (q && Math.hypot(q[0] - x, q[1] - y) < 40) { const p = this.main.pick(x, y, this.T.R); if (p) this.drag.hold = [s.x[st.cue] - p[0], s.y[st.cue] - p[1]]; } }
+    const s = st.balls, q = this.main.place([s.x[st.cue], s.y[st.cue], this.T.R]), on = !!q && Math.hypot(q[0] - x, q[1] - y) < 40; this.drag.hold = on && !!st.inHand; this.drag.point = on && !st.inHand && this.stand;
   }
+  zoomTo(z) { if (this.above) this.orbit.z = clamp(z, 0.35, 1); else this.zoom = clamp(z, 0.35, 2.2); this.touch(); }
+  zoomBy(f) { this.zoomTo((this.above ? this.orbit.z : this.zoom) * f); }
   move(id, x, y) {
     if (!this.fingers?.has(id)) return; this.fingers.set(id, [x, y]);
-    if (this.pinch && this.fingers.size === 2) { const [a, b] = this.fingers.values(); this.zoom = clamp(this.pinch.zoom * this.pinch.d / Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])), 0.35, 2.2); this.touch(); return; }
-    const d = this.drag; if (!d || d.id !== id) return; if (!d.moved && Math.hypot(x - d.x0, y - d.y0) < 6) return; const px = d.x, py = d.y; d.moved = true; d.x = x; d.y = y; if (!this.canAim) return; const { st, main } = this;
+    if (this.pinch && this.fingers.size === 2) { const [a, b] = this.fingers.values(); this.zoomTo(this.pinch.zoom * this.pinch.d / Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1]))); return; }
+    const d = this.drag; if (!d || d.id !== id) return; if (!d.moved && Math.hypot(x - d.x0, y - d.y0) < 6) return; const px = d.x, py = d.y; d.moved = true; d.x = x; d.y = y; if (d.hold) { this.#carry(x - px, y - py); return; }
+    if (this.above && !d.point) { const o = this.orbit; o.az = wrap(this.#side(this.#free(true).tall) - (x - px) * 0.008); o.el = clamp(o.el + (y - py) * 0.005, 0.3, Math.PI / 2); this.touch(); return; }   // walk round the table
+    if (!this.canAim) return; const { st, main } = this;
     if (d.hold) { const p = main.pick(x, y, this.T.R), q = p && R.nearestPlace(st, clamp(p[0] + d.hold[0], 0, this.T.L), clamp(p[1] + d.hold[1], 0, this.T.W)); if (q && R.place(st, ...q)) { this.pose.rest(st.balls); this.stale = true; this.touch(); } return; }
-    if (this.set.view === "top") { const s = st.balls, c = [s.x[st.cue], s.y[st.cue]], a = main.pick(px, py, this.T.R), b = main.pick(x, y, this.T.R); if (!a || !b || Math.hypot(b[0] - c[0], b[1] - c[1]) < 0.03) return; const from = Math.atan2(a[1] - c[1], a[0] - c[0]); d.way ??= Math.cos(from - this.shot.aim) < 0 ? -1 : 1; this.turnBy(d.way * wrap(Math.atan2(b[1] - c[1], b[0] - c[0]) - from)); return; }   // behind the white too, the aim goes the way the finger goes
+    if (this.stand) { const p = main.pick(x, y, this.T.R), s = st.balls; if (p && Math.hypot(p[0] - s.x[st.cue], p[1] - s.y[st.cue]) > 0.08) this.aimAt(...p); return; }   // from the white to the finger
     const per = 2 * Math.tan(this.cam.fov / 2) / this.canvas.clientHeight, fast = Math.min(1, Math.abs(x - px) / 14); this.turnBy((px - x) * per * (0.3 + 0.9 * fast)); this.tilt = clamp((this.tilt ?? 0.4) + (y - py) * 0.0022, 0.10, 1.15); this.touch();
   }
   up(id) {
     this.fingers?.delete(id); const d = this.drag; if (this.pinch) { if (!this.fingers.size) this.pinch = null; return; } if (!d || d.id !== id) return; this.drag = null;
-    if (d.hold && d.moved) { this.keep(); return; } if (d.moved || now() - d.t > 0.6) return; if (this.phase === "play") { this.hurry(); return; } if (!this.canAim) return;
-    const { st, main, T } = this, s = st.balls; let best = null, bd = 30;
-    for (let i = 0; i < s.n; i++) { if (i === st.cue || s.st[i] === GONE) continue; const q = main.place([s.x[i], s.y[i], T.R]); if (!q) continue; const l = Math.hypot(q[0] - d.x0, q[1] - d.y0); if (l < bd) { bd = l; best = i; } }
-    if (R.needsPocket(st)) for (const [k, h] of this.holes.entries()) { const q = main.place([h[0], h[1], 0]); if (q && Math.hypot(q[0] - d.x0, q[1] - d.y0) < Math.min(34, bd)) { this.call.pocket = k; this.stale = true; this.touch(); this.notify(); return; } }
-    if (best !== null) { this.aimBall(best); return; } const p = main.pick(d.x0, d.y0, 0); if (p && p[0] > -0.15 && p[1] > -0.15 && p[0] < T.L + 0.15 && p[1] < T.W + 0.15 && Math.hypot(p[0] - s.x[st.cue], p[1] - s.y[st.cue]) > T.D) this.aimAt(...p);
+    if (this.placing) { this.#putDown(); return; } if (d.moved || now() - d.t > 0.6) return; if (this.phase === "play") { this.hurry(); return; } if (!this.canAim) return;
+    const { st, main, T } = this, s = st.balls; if (this.#touched(main, d.x0, d.y0)) return; const p = main.pick(d.x0, d.y0, 0); if (p && p[0] > -0.15 && p[1] > -0.15 && p[0] < T.L + 0.15 && p[1] < T.W + 0.15 && Math.hypot(p[0] - s.x[st.cue], p[1] - s.y[st.cue]) > T.D) this.aimAt(...p);
   }
+  // Placing the white: the player stands up and looks straight down. That view holds still, so the ball goes as far over
+  // the table as the finger goes over the glass. Then they lean back down behind the cue.
+  #carry(dx, dy) {
+    const { st, T } = this, s = st.balls, i = st.cue;
+    if (!this.placing) {
+      if (!this.canAim) return; if (!this.stand) { this.watchAz = this.shot.aim; this.orbit = { ...STAND }; } const F = this.#free(true), az = this.#side(F.tall), cam = this.#fit(az, Math.PI / 2, F), p = this.pre, ball = this.call.ball ?? (p?.ball >= 0 ? p.ball : undefined);
+      this.placing = { cam, right: [Math.sin(az), -Math.cos(az)], up: [Math.cos(az), Math.sin(az)], per: 2 * Math.tan(cam.fov / 2) * (cam.eye[2] - T.R) / this.canvas.clientHeight, at: [s.x[i], s.y[i]], ball, off: p && p.ball === ball ? p.off : 0 };
+      this.glide(0.6); this.stale = true; this.touch(); this.notify(); return;
+    }
+    const P = this.placing; P.at = R.zone(st).near(...P.at.map((v, k) => v + P.per * (P.right[k] * dx - P.up[k] * dy))); const q = R.nearestPlace(st, ...P.at); if (!q || !R.place(st, ...q)) return;
+    if (P.ball !== undefined) this.shot.aim = Math.atan2(s.y[P.ball] - s.y[i], s.x[P.ball] - s.x[i]) - squirt(T, this.shot.side); this.pose.rest(s); this.stale = true; this.touch();
+  }
+  #putDown() {
+    const P = this.placing; if (!P) return; this.placing = null; if (P.ball !== undefined) this.shot.aim = solveContact(this.E, this.st, P.ball, P.off, this.full());
+    this.stand = false; this.high = false; this.glide(1.1); this.looked = true; this.turned = false; this.stale = true; this.keep(); this.touch(); this.notify();
+  }
+  // a ball or a pocket under the finger, on the table or in the overhead loupe
+  #touched(view, x, y) {
+    const { st, T } = this, s = st.balls; let best = null, hole = null, bd = 30;
+    for (let i = 0; i < s.n; i++) { if (i === st.cue || s.st[i] === GONE) continue; const q = view.place([s.x[i], s.y[i], T.R]); if (!q) continue; const l = Math.hypot(q[0] - x, q[1] - y); if (l < bd) { bd = l; best = i; } }
+    bd = Math.min(34, best === null ? 34 : bd); if (this.canCall) for (const [k, h] of this.holes.entries()) { const q = view.place([h[0], h[1], 0]), l = q ? Math.hypot(q[0] - x, q[1] - y) : 99; if (l < bd) { bd = l; hole = k; } }
+    if (hole !== null) this.callPocket(hole); else if (best !== null) this.aimBall(best); else return false; return true;
+  }
+  tapOver(u, v) { const c = this.overCanvas; if (this.canAim && this.area) this.#touched(this.over, u * c.clientWidth, v * c.clientHeight); }
   key(e) {
-    if (e.key === "v") { this.setView(this.set.view === "cue" ? "top" : "cue"); return true; } if (this.phase === "play" && e.key === " ") { this.hurry(); return true; } if (this.canAim && e.key === "g") { this.nextGuide(); return true; } if (this.canAim && e.key === "o") { this.toggleOver(); return true; } if (!this.canAim) return false;
+    if (e.key === "v") { this.setView(this.stand ? "cue" : "stand"); return true; } if (this.phase === "play" && e.key === " ") { this.hurry(); return true; } if (this.canAim && e.key === "g") { this.nextGuide(); return true; } if (this.canAim && e.key === "o") { this.toggleOver(); return true; } if (!this.canAim) return !!this.placing;
     const fine = e.shiftKey ? 0.0002 : 0.002; if (e.key === "ArrowLeft") this.turnBy(fine); else if (e.key === "ArrowRight") this.turnBy(-fine); else if (e.key === "ArrowUp") this.setPull(Math.min(1, (this.pull || 0.3) + 0.02)); else if (e.key === "ArrowDown") this.setPull(Math.max(0, this.pull - 0.02)); else if (e.key === " ") { if (!this.pull) this.setPull(0.3); else this.release(); } else if (e.key === "Escape") this.setPull(0); else return false; return true;
   }
 
   // ---- cameras
   #free(wide) {                                                         // the part of the window the table may fill, as half screens
-    const c = this.canvas.getBoundingClientRect(), f = this.field.getBoundingClientRect(), l = f.left - c.left, t = f.top - c.top, r = wide ? c.width - 8 : f.right - c.left, b = wide ? c.height - 12 : f.bottom - c.top, x0 = wide ? 8 : l;
+    const c = this.canvas.getBoundingClientRect(), f = this.field.getBoundingClientRect(), l = f.left - c.left, t = f.top - c.top, r = wide ? c.width - 8 : f.right - c.left, b = wide ? c.height - (c.height > c.width ? 64 : 12) : f.bottom - c.top, x0 = wide ? 8 : l;
     return { w: (r - x0) / c.width, h: (b - t) / c.height, x: (x0 + r) / c.width - 1, y: 1 - (t + b) / c.height, tall: b - t > r - x0, aspect: c.width / c.height };
   }
   #fit(az, el, F, fov = 0.62) {                                          // the whole table, seen from this side and height
@@ -192,9 +227,11 @@ export class App {
     const q = box(hi); return { eye: mid.map((v, i) => v + back[i] * hi), at: mid, up, fov, shift: [F.x - (q[0] + q[1]) / 2, F.y - (q[2] + q[3]) / 2] };
   }
   #target() {
-    const { st } = this, top = this.set.view === "top", F = this.#free(this.watching && !top && this.phase !== "choice" && this.phase !== "over"); if (!st) return this.#fit(0, 0.9, F);
-    if (top) return this.#fit(F.tall ? 0 : Math.PI / 2, Math.PI / 2, F);
-    if (this.watching) { const a = this.watchAz, q = Math.PI / 2, near = F.tall ? (Math.cos(a) >= 0 ? 0 : Math.PI) : Math.round(a / q) * q; return this.#fit(near, 0.86, F); }
+    if (this.placing) return this.placing.cam; const { st } = this, F = this.#free(this.above && this.phase !== "choice" && this.phase !== "over"); if (!st) return this.#fit(0, 0.9, F);
+    if (this.above) {
+      const o = this.orbit, cam = this.#fit(this.#side(F.tall), o.el, F); if (o.z >= 1) return cam; const k = (1 - o.z) / 0.65, c = [...(o.at ?? [st.balls.x[st.cue], st.balls.y[st.cue]]), 0], at = cam.at.map((v, i) => mix(v, c[i], k));
+      return { ...cam, at, eye: at.map((v, i) => v + (cam.eye[i] - cam.at[i]) * o.z), shift: [mix(cam.shift[0], F.x, k), mix(cam.shift[1], F.y, k)] };   // closer in, the picked ball or the white moves to the middle
+    }
     const s = st.balls, c = [s.x[st.cue], s.y[st.cue]], a = this.shot.aim, ux = Math.cos(a), uy = Math.sin(a), d = this.zoom, want = F.tall ? 0.80 : 0.52, t = Math.min(1.48, Math.max((this.tilt ??= F.tall ? 0.50 : 0.36), this.full().elev + 0.28)), half = Math.tan(want / 2), look = t - Math.atan(0.42 * half);   // the cue ball sits in the lower part of the picture
     const eye = [c[0] - ux * d * Math.cos(t), c[1] - uy * d * Math.cos(t), this.T.R + d * Math.sin(t)]; return { eye, at: [eye[0] + ux * Math.cos(look), eye[1] + uy * Math.cos(look), eye[2] - Math.sin(look)], up: [0, 0, 1], fov: clamp(2 * Math.atan(half / Math.max(0.3, F.h)), 0.3, 1.6), shift: [F.x, F.y] };
   }
@@ -228,23 +265,29 @@ export class App {
     }
   }
   #look() {                                                             // plays the stroke ahead for the guide and the loupe
+    if (this.placing) { this.stale = false; this.#lines(this.pre, this.set.guide); return; }
     const { st, E } = this, shot = this.full(), G = this.set.guide, rack = st.phase === "break" || (st.game === "snooker" && !st.shots), after = G === "off" ? 0.02 : rack ? 0.15 : G === "long" ? 3 : 0.35;
-    const p = (this.pre = preview(E, st, shot, after)); this.stale = false; this.looked = true;
-    this.spots = G === "off" ? [] : contacts(E, st, p); this.autoPocket = R.needsPocket(st) ? nearPocket(this.T, st.balls, 8) : undefined;
-    if (R.needsPocket(st) && p.ball === 8) { let b = 9; for (let k = 0; k < 6; k++) { const [hx, hy] = this.T.drops[k], a = Math.abs(wrap(Math.atan2(hy - st.balls.y[8], hx - st.balls.x[8]) - p.onDir)); if (a < b) { b = a; this.autoPocket = k; } } }
+    const p = (this.pre = preview(E, st, shot, after)); this.stale = false; this.looked = true; const c = this.call;
+    if (this.turned && c.pocket === undefined && p.ball >= 0 && p.ball !== c.ball) delete c.ball; this.turned = false;   // aimed at another ball by hand: that one is meant now
+    this.spots = G === "off" ? [] : contacts(E, st, p).filter(n => c.pocket === undefined || (n.pocket === c.pocket && p.ball === this.target)); const i = R.needsPocket(st) || R.mustCall(st) ? this.target : undefined; this.autoPocket = i === undefined ? undefined : nearPocket(this.T, st.balls, i);
+    if (i !== undefined && p.ball === i) { let b = 9; for (let k = 0; k < 6; k++) { const [hx, hy] = this.T.drops[k], a = Math.abs(wrap(Math.atan2(hy - st.balls.y[i], hx - st.balls.x[i]) - p.onDir)); if (a < b) { b = a; this.autoPocket = k; } } }
     this.#lines(p, G); this.notify();
   }
   #lines(p, G) {
     const out = [], up = [], show = () => { this.clothLines = out.length / 12; this.scene.setLines([...out, ...up]); }, { st, T } = this, s = st.balls, c = [s.x[st.cue], s.y[st.cue]], z = T.R, balls = R.GAMES[st.game].balls;
     if (G !== "off" && (st.game === "eight" || st.game === "nine") && st.phase !== "break") for (const i of R.legal(st)) circle(out, s.x[i], s.y[i], T.R * 1.45, 0.0012, CHALK, 0.55, 0.0014, 28);
     if (st.inHand) { circle(out, ...c, T.R * 1.7, 0.0022, GOLD, 0.9, 0.0014, 32); if (st.inHand === "kitchen") polyline(out, Array.from({ length: 31 }, (_, k) => [T.L / 4, T.W * k / 30]), 0.0014, GOLD, 0.6, { dash: 0.03 }); }
-    if (R.needsPocket(st)) { const k = this.call.pocket ?? this.autoPocket; if (k !== undefined) { const [x, y, r] = this.holes[k]; circle(out, x, y, r + 0.013, 0.004, GOLD, 0.95, T.railZ + 0.008, 40); } }
+    const k = this.call.pocket ?? (R.needsPocket(st) || R.mustCall(st) ? this.autoPocket : undefined), i = this.target, far = (p, q, l) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); return p.map((v, j) => v + (q[j] - v) * l / d); };
+    if (k !== undefined) { const [x, y, r] = this.holes[k]; circle(out, x, y, r + 0.013, 0.004, GOLD, 0.95, T.railZ + 0.008, 40); }
+    if (i !== undefined && T.pockets && st.phase !== "break" && (k !== undefined || (G !== "off" && this.call.ball === i))) circle(out, s.x[i], s.y[i], T.R * 1.5, 0.0024, GOLD, 0.95, 0.0015, 32);
+    if (G !== "off" && i !== undefined && this.call.pocket !== undefined) { const b = [s.x[i], s.y[i]], h = T.drops[k]; polyline(out, Array.from({ length: 81 }, (_, j) => far(b, h, T.R * 1.5 + (Math.hypot(h[0] - b[0], h[1] - b[1]) - T.R * 1.5) * j / 80)), 0.0014, GOLD, 0.7, { dash: 0.02 }); }   // the line the ball has to take
+    if (this.placing) { const b = this.placing.ball; if (b !== undefined && G !== "off") polyline(out, [far(c, [s.x[b], s.y[b]], T.R * 1.7), [s.x[b], s.y[b]]], 0.0014, CHALK, 0.6); show(); return; }
     if (G === "off") { show(); return; }
     polyline(out, p.path, 0.0014, CHALK, 0.85); const g = p.ghost;
     if (g) {
       circle(up, ...g, T.R, 0.0011, CHALK, 0.9, z, 36); const css = linear(balls[p.ball].css), m = Math.max(...css), tone = css.map(v => 0.10 + 0.9 * v / Math.max(0.12, m)), short = G === "short";
       polyline(out, p.on, 0.0022, tone, 0.95, short ? { max: 0.22 } : {}); polyline(out, p.then, 0.0012, CHALK, 0.5, short ? { max: 0.14 } : { dash: 0.02 });
-      if (!short && p.pocket >= 0) { const [x, y, r] = this.holes[p.pocket]; circle(out, x, y, r + 0.011, 0.003, [0.35, 1, 0.45], 0.9, T.railZ + 0.008, 40); } if (!short && p.cueDown >= 0) { const [x, y, r] = this.holes[p.cueDown]; circle(out, x, y, r + 0.018, 0.003, [1, 0.12, 0.08], 0.9, T.railZ + 0.008, 40); }
+      if (!short && p.pocket >= 0 && (p.pocket !== k || p.ball === i)) { const [x, y, r] = this.holes[p.pocket]; circle(out, x, y, r + 0.011, 0.003, [0.35, 1, 0.45], 0.9, T.railZ + 0.008, 40); } if (!short && p.cueDown >= 0) { const [x, y, r] = this.holes[p.cueDown]; circle(out, x, y, r + 0.018, 0.003, [1, 0.12, 0.08], 0.9, T.railZ + 0.008, 40); }
     } else if (p.path.length) circle(up, ...p.path.at(-1), T.R, 0.0011, CHALK, 0.5, z, 36);
     show();
   }
@@ -256,21 +299,21 @@ export class App {
   }
   #draw(t, dt) {
     const { phase: P, st, main } = this, aiming = P === "aim"; if (st && aiming && (this.stale || !this.pre)) this.#look();
-    main.resize(this.scale); this.cam = this.#camera(t); const opt = { lines: aiming };
-    if (st && ["aim", "show", "strike"].includes(P)) { const s = this.full(), back = P === "strike" ? (0.02 + 0.24 * this.hitAt.pull) * (1 - clamp((t - this.hitAt.t) / 0.085, 0, 1) ** 2) : 0.02 + 0.24 * this.pull; opt.cue = this.#cue(P === "aim" ? s : { ...this.shot, elev: s.elev }, back); }
+    main.resize(this.scale); this.cam = this.#camera(t); const opt = { lines: aiming || P === "show" };
+    if (st && !this.placing && ["aim", "show", "strike"].includes(P)) { const s = this.full(), back = P === "strike" ? (0.02 + 0.24 * this.hitAt.pull) * (1 - clamp((t - this.hitAt.t) / 0.085, 0, 1) ** 2) : 0.02 + 0.24 * this.pull; opt.cue = this.#cue(P === "aim" ? s : { ...this.shot, elev: s.elev }, back); }
     else if (P === "play" && this.rec.kind === "live" && t - this.cueGone < 0.85) { const q = t - this.cueGone, V = this.rec.shot.V, far = 0.03 + 0.012 * V, back = 1.1 * Math.max(0, (q - 0.25) / 0.6) ** 2 - far * (1 - Math.exp(-q * 0.5 * V / far)); if (back < 0.75 * this.zoom) opt.cue = this.#cue(this.rec.shot, back); }   // the cue follows through, then draws back until it is out of the picture
-    main.draw(this.cam, this.pose, opt); if (!aiming || !this.pre) return;
+    main.draw(this.cam, this.pose, opt); if (!aiming || !this.pre || this.placing || this.stand) return;
     const size = this.canvas.clientWidth + this.tipCanvas.clientWidth + this.overCanvas.clientWidth / 1000; if (this.looked || size !== this.loupeSize) this.due = new Set(["tip", "hit", "over"]); this.loupeSize = size; this.looked = false;   // the loupes change only with the aim
-    if (!this.set.over || this.set.view !== "cue") this.due.delete("over"); const order = (this.order ??= ["tip", "hit", "over"]), list = order.filter(k => this.due.has(k)).sort((a, b) => (b === this.held) - (a === this.held));   // the one under the finger first, then the one drawn longest ago
+    if (!this.set.over) this.due.delete("over"); const order = (this.order ??= ["tip", "hit", "over"]), list = order.filter(k => this.due.has(k)).sort((a, b) => (b === this.held) - (a === this.held));   // the one under the finger first, then the one drawn longest ago
     for (const k of this.lean ? list.slice(0, this.held ? 2 : 1) : list) { order.push(...order.splice(order.indexOf(k), 1)); this.due.delete(k); if (k === "over") this.#overhead(dt); else this.#loupe(k); } if (this.due.size) this.dirty = true;
   }
   get loupeScale() { return this.scale * (devicePixelRatio >= 2 ? 1.2 : 1.6); }
   // From straight above: the object ball and the stretch to the pocket or cushion it is heading for. Up is the way the white travels.
   #overhead(dt) {
-    const { T, pre, st } = this, s = st.balls, i = pre.ball >= 0 ? pre.ball : pre.near?.ball, off = this.set.guide === "off", rack = st.phase === "break" || (st.game === "snooker" && !st.shots); this.overCanvas.parentElement.classList.toggle("none", i === undefined); if (i === undefined) { this.area = null; return; }
-    const x = s.x[i], y = s.y[i], th = rack ? pre.dir : pre.ball >= 0 ? pre.onDir : pre.near.dir, ux = Math.cos(th), uy = Math.sin(th), gap = (p, u, a, b) => (u > 1e-9 ? (b - p) / u : u < -1e-9 ? (a - p) / u : Infinity), run = Math.max(0, Math.min(gap(x, ux, T.R, T.L - T.R), gap(y, uy, T.R, T.W - T.R)));
-    let hole = null, best = 0.35; for (let k = 0; k < (rack ? 0 : T.pockets); k++) { const [hx, hy] = T.drops[k], a = Math.abs(wrap(Math.atan2(hy - y, hx - x) - th)) * (this.call.pocket === k ? 0.5 : 1); if (a < best) { best = a; hole = [hx, hy]; } }
-    const pts = [[x, y]]; if (hole) pts.push(hole); if (!hole || !off) pts.push([x + ux * run, y + uy * run]);   // with the guide off, the picture does not give the direction away when a pocket is near it
+    const { T, pre, st } = this, s = st.balls, called = this.call.pocket, i = called !== undefined ? this.target : pre.ball >= 0 ? pre.ball : pre.near?.ball, off = this.set.guide === "off", rack = st.phase === "break" || (st.game === "snooker" && !st.shots); this.overCanvas.parentElement.classList.toggle("none", i === undefined); if (i === undefined) { this.area = null; return; }
+    const x = s.x[i], y = s.y[i], th = rack ? pre.dir : called !== undefined && pre.ball !== i ? Math.atan2(T.drops[called][1] - y, T.drops[called][0] - x) : pre.ball >= 0 ? pre.onDir : pre.near.dir, ux = Math.cos(th), uy = Math.sin(th), gap = (p, u, a, b) => (u > 1e-9 ? (b - p) / u : u < -1e-9 ? (a - p) / u : Infinity), run = Math.max(0, Math.min(gap(x, ux, T.R, T.L - T.R), gap(y, uy, T.R, T.W - T.R)));
+    let hole = null, best = 0.35; for (let k = 0; k < (rack ? 0 : T.pockets); k++) { const [hx, hy] = T.drops[k], a = Math.abs(wrap(Math.atan2(hy - y, hx - x) - th)) ; if (a < best) { best = a; hole = [hx, hy]; } }
+    if (called !== undefined) hole = T.drops[called].slice(0, 2); const pts = [[x, y]]; if (hole) pts.push(hole); if (!hole || (!off && called === undefined)) pts.push([x + ux * run, y + uy * run]);   // with the guide off, the picture does not give the direction away when a pocket is near it
     const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2, want = { x: cx, y: cy, r: Math.max(0.2, ...pts.map(p => Math.hypot(p[0] - cx, p[1] - cy) + 0.1)), up: pre.dir };
     const a = this.area, k = a && a.ball === i ? 1 - Math.exp(-10 * dt) : 1, to = { ball: i, len: Math.max(run, 0.1) }; for (const q of ["x", "y", "r"]) to[q] = a ? mix(a[q], want[q], k) : want[q]; to.up = a ? a.up + wrap(want.up - a.up) * k : want.up;
     if (Math.hypot(to.x - want.x, to.y - want.y) + Math.abs(to.r - want.r) > 0.002 || Math.abs(wrap(to.up - want.up)) > 0.003) this.due.add("over"); this.area = to;
@@ -304,7 +347,8 @@ export class App {
   snapshot() {
     const { st } = this; if (!st) return { phase: this.phase, set: this.set, saved: this.saved }; const call = this.canAim ? this.#called() : this.call, left = (l) => l.filter(i => st.balls.st[i] !== GONE);
     const rows = st.game === "eight" && st.groups ? [0, 1].map(p => { const g = R.groupLeft(st, p); return g.length ? g : [8]; }) : null, common = st.game === "nine" ? left([1, 2, 3, 4, 5, 6, 7, 8, 9]) : null;
-    return { phase: this.phase, set: this.set, saved: this.saved, game: st.game, who: this.who, names: this.names, strokes: this.strokes, scores: st.scores, turn: st.turn, brk: st.brk, status: this.phase === "think" ? "Computer is thinking" : this.phase === "show" && call.pocket !== undefined ? "Going for the 8" : this.push ? "Push out: anything goes" : R.status(st, call), message: this.message, rows, common, fouls: st.fouls, innings: st.innings, target: st.target,
-      inHand: this.canAim && !!st.inHand, canPush: this.canAim && !!st.canPush, push: this.push, choice: this.phase === "choice" ? st.choice : null, over: this.phase === "over" ? st.over : null, tipText: this.tipText, hitText: this.hitText, V: this.T ? (this.pull ? this.speed(this.pull) : 0) : 0, pull: this.pull, elev: this.full().elev, raised: this.shot.elev, canReplay: !!this.rec && ["aim", "choice", "over"].includes(this.phase), canUndo: !!this.undo && this.who !== "computer" && ["aim", "choice", "over"].includes(this.phase), view: this.set.view, replaying: this.phase === "play" && this.rec?.kind === "replay", fast: this.phase === "play" && this.rate > 3, stats: this.stats[st.game], high: st.high, shots: st.shots };
+    const eight = R.needsPocket(st), named = this.canAim && call.pocket !== undefined && call.ball !== undefined && (this.call.pocket !== undefined || !eight) ? R.nameOf(st, call.ball) : "", aim = named && `${eight ? "The 8" : named[0].toUpperCase() + named.slice(1)} in the ringed pocket`;
+    return { phase: this.placing ? "place" : this.canAim && this.stand ? "stand" : this.phase, set: this.set, saved: this.saved, called: eight ? "" : aim, hint: this.canCall && !st.inHand && !this.set.knowsCalls && !eight, game: st.game, who: this.who, names: this.names, strokes: this.strokes, scores: st.scores, turn: st.turn, brk: st.brk, status: this.phase === "think" ? "Computer is thinking" : this.phase === "show" && call.pocket !== undefined ? `Going for the ${call.ball ?? 8}` : eight && aim ? aim : this.push ? "Push out: anything goes" : R.status(st, call), message: this.message, rows, common, fouls: st.fouls, innings: st.innings, target: st.target,
+      inHand: this.phase === "aim" && !!st.inHand, canPush: this.canAim && !!st.canPush, push: this.push, choice: this.phase === "choice" ? st.choice : null, over: this.phase === "over" ? st.over : null, tipText: this.tipText, hitText: this.hitText, V: this.T ? (this.pull ? this.speed(this.pull) : 0) : 0, pull: this.pull, elev: this.full().elev, raised: this.shot.elev, canReplay: !!this.rec && ["aim", "choice", "over"].includes(this.phase), canUndo: !!this.undo && this.who !== "computer" && ["aim", "choice", "over"].includes(this.phase), replaying: this.phase === "play" && this.rec?.kind === "replay", fast: this.phase === "play" && this.rate > 3, stats: this.stats[st.game], high: st.high, shots: st.shots };
   }
 }

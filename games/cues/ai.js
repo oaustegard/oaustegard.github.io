@@ -106,6 +106,7 @@ export function think(state, level = "medium", seed = 1, ms = 1200) {
   const play = (st, shot, call) => {
     sims++; const s = copyBalls(st.balls); s.R0 = st.balls.R0; E.strike(s, { ...shot, elev: Math.max(shot.elev ?? 0, E.minElev(s, shot.aim, shot.vert, st.cue)) }, st.cue);
     const out = E.simulate(s, { cue: st.cue }); if (R.needsPocket(st)) call.pocket ??= out.events.find(e => e.drop === 8)?.k ?? nearPocket(T, st.balls, 8);   // a stroke at the 8 calls the pocket it is meant for
+    else if (R.mustCall(st) && call.pocket === undefined) { const own = R.legal(st), d = out.events.filter(e => e.drop > 0), e = st.game === "nine" ? d.find(e => e.drop === 9) ?? d[0] : d.find(e => own.includes(e.drop)); if (e) call.ball = e.drop; call.pocket = e?.k ?? nearPocket(T, st.balls, call.ball); }
     const t = R.clone(st), b = standing(t, me), ruling = R.apply(t, out, s, call), w = prospects(t, lv, sd); return { v: standing(t, me) - b + (t.turn === me ? w : -w), ruling };
   };
   const cands = [], add = (st, shot, call, tag) => { const q = play(st, shot, call); cands.push({ st, shot, call, v: q.v, tag, ok: !q.ruling.foul }); };
@@ -126,7 +127,7 @@ export function think(state, level = "medium", seed = 1, ms = 1200) {
   }
   if (!tables.length) tables.push(st);
 
-  const vLow = T.id === "snooker" ? 0.55 : 0.5, top = T.cue.vMax * 0.8, call = (i, pocket) => ({ ball: i, pocket: R.needsPocket(st) ? pocket : undefined });
+  const vLow = T.id === "snooker" ? 0.55 : 0.5, top = T.cue.vMax * 0.8, call = (i, pocket) => ({ ball: i, pocket: R.needsPocket(st) || R.mustCall(st) ? pocket : undefined });
   let bestPot = 0;
   tables.forEach((st, n) => {
     const on = R.legal(st), val = (i) => (st.game === "snooker" ? R.GAMES.snooker.balls[i].value + 2 : 1), opts = potOptions(T, st.balls, st.cue, on, sd).filter(o => o.p > 0.03).sort((a, b) => b.p * val(b.ball) - a.p * val(a.ball)).slice(0, lv.pots);
@@ -156,7 +157,7 @@ export function think(state, level = "medium", seed = 1, ms = 1200) {
   const final = cands.slice(0, level === "easy" ? 5 : 9); for (const c of final) { c.sum = 0; c.n = 0; }
   for (let n = 0; n < lv.tries && !late(1.6); n++) for (const c of final) { c.sum += play(c.st, noisy(c.shot), c.call).v; c.n++; }
   for (const c of final) c.mean = c.n ? c.sum / c.n : c.v;
-  final.sort((a, b) => b.mean - a.mean); const pick = final[0] ?? { st: tables[0], shot: { aim: r() * 6.28, V: 1.5, side: 0, vert: 0.1, elev: 0.03 }, call: call(R.legal(tables[0])[0], nearPocket(T, st.balls, 8)), tag: "hope" };
+  final.sort((a, b) => b.mean - a.mean); const pick = final[0] ?? { st: tables[0], shot: { aim: r() * 6.28, V: 1.5, side: 0, vert: 0.1, elev: 0.03 }, call: call(R.legal(tables[0])[0], nearPocket(T, st.balls, R.legal(tables[0])[0])), tag: "hope" };
   return { place: st.inHand ? [pick.st.balls.x[st.cue], pick.st.balls.y[st.cue]] : null, plan: pick.shot, shot: noisy(pick.shot), call: pick.call, tag: pick.tag, value: pick.mean, sims, ms: now() - t0 };
 }
 function tip(side, vert) { const l = Math.hypot(side, vert), k = l > 0.49 ? 0.49 / l : 1; return { side: side * k, vert: vert * k }; }
