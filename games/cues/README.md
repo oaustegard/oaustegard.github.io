@@ -6,17 +6,17 @@ Play it at <https://austegard.com/games/cues/>. Links can pick a game: `?game=sn
 
 ## Aiming
 
-Tap a ball to aim at it, then drag on the table to turn the cue. When you may place the cue ball (the white) yourself, as on the break and after many fouls, drag it. The slider at the bottom raises the back of the cue, which makes the ball curve or jump. The Cue button shows the table from behind the cue, and Top shows the whole table from above.
+Tap a ball to aim at it, then drag on the table to turn the cue. When you may place the cue ball (the white) yourself, as on the break and after many fouls, drag it. The slider marked Cue, with an angle beside it, raises the back of the cue, which makes the ball curve or jump. The Cue button shows the table from behind the cue, and Top shows the whole table from above.
 
 To shoot, pull down the cue in the strip at the right edge and let go. The further you pull, the harder the stroke; the number shows the cue's speed in metres per second.
 
-Three round magnifiers, called loupes, show the details:
+Three round magnifiers, called loupes, show the details. On an upright phone the first two are at the bottom; in a wide window they are at the left, one above the other. The third is at the top right.
 
-- **Bottom left: where the tip lands on the cue ball.** Drag in it to move the tip off centre, which gives the ball spin, and tap twice to return to the centre. The blue disc is the tip, drawn to the same scale as the ball, and the small dot in it is the point that touches. Past the dashed ring a real tip would slip off, so the game stops there.
-- **Bottom right: where the cue ball meets the ball you are aiming at.** The circle is the cue ball at the moment of contact and the dot is where the two touch. Drag sideways to aim more finely than you can on the table. The caption says how much of the ball is hit and at what angle it is sent off the cue ball's path (the cut). Gold rings mark the contacts that send it to an open pocket, and a ring turns green when your aim will pot it.
-- **Top right: where that ball goes.** It looks straight down on the ball and the stretch to the pocket or cushion ahead of it. Up is the way the cue ball travels. Drag sideways to swing the ball's path. The Overhead button hides this loupe.
+- **Cue tip: where the tip lands on the cue ball.** Drag in it to move the tip off centre, which gives the ball spin, and tap twice to return to the centre. The blue disc is the tip, drawn to the same scale as the ball, and the small dot in it is the point that touches. Past the dashed ring a real tip would slip off, so the game stops there.
+- **Contact: where the cue ball meets the ball you are aiming at.** The circle is the cue ball at the moment of contact and the dot is where the two touch. Drag sideways to aim more finely than you can on the table. The caption says how much of the ball is hit and at what angle it is sent off the cue ball's path (the cut). Gold rings mark the contacts that send it to an open pocket, and a ring turns green when your aim will pot it.
+- **Overhead: where that ball goes.** It looks straight down on the ball and the stretch to the pocket or cushion ahead of it. Up is the way the cue ball travels. Drag sideways to swing the ball's path. The Overhead button hides this loupe.
 
-The **guide** is the set of lines on the table that show where the balls will go. The physics engine plays the stroke ahead of time to draw them, so they include spin, curve and the friction between the balls. The Guide button switches between long (the paths for three seconds after the contact), short (up to the contact and about 20 cm beyond) and off, which also removes the gold rings and the cut angle.
+The **guide** is the set of lines on the table that show where the balls will go. The physics engine plays the stroke ahead of time to draw them, so they include spin, curve and the friction between the balls. The Guide button switches between long (the paths for three seconds after the contact, except on the break), short (up to the contact and about 20 cm beyond) and off, which also removes the gold rings and the cut angle.
 
 ## Physics
 
