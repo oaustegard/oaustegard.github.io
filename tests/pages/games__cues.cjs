@@ -143,6 +143,21 @@ module.exports = {
       for (const f of ['none', 'sound', 'request', 'frame']) expect((await play(f))[0]).toBe(1); expect(await page.evaluate(() => JSON.parse(localStorage.getItem('cues-fault')).message)).toBe('on purpose'); expect(errors(log)).toEqual([]);
     },
   }, {
+    name: 'after a pot the camera turns with the ball to its pocket, then shows the whole table from that side; a drag lets go of the ball', init, url: '/games/cues/?game=eight&play=solo',
+    async run({ page, expect, log }) {
+      await ready(page); const shoot = () => page.evaluate(async () => {
+        const { solveContact } = await import('/games/cues/ai.js'), { record } = await import('/games/cues/stroke.js'), st = cues.st, s = st.balls, { L, W } = cues.T; for (let i = 1; i < s.n; i++) { s.x[i] = 0.1 + 0.07 * i; s.y[i] = 0.1; s.st[i] = s.st[0]; } s.x[3] = L * 0.72; s.y[3] = W * 0.62; s.x[0] = L * 0.45; s.y[0] = W * 0.62; st.phase = 'play'; st.shots = 3; st.inHand = null; st.choice = null; cues.next(); cues.setView('cue'); cues.blend = null;
+        const good = []; for (let d = -0.05; d < 0.05; d += 0.0005) { const r = record(cues.E, s, { ...cues.shot, aim: d, V: 2, elev: cues.E.minElev(s, d, 0, 0) }, 0, cues.pose), e = r.ends.find(e => e.i === 3); if (e && cues.holes[e.k][0] > L * 0.9) good.push([d, e.k]); }
+        const [aim, k] = good[0]; cues.shot.aim = aim; cues.turned = false; cues.call = { ball: 3, pocket: k }; cues.speed = () => 2; cues.pull = 0.5; cues.touch(); await new Promise(r => requestAnimationFrame(r)); cues.release(); return [aim, k];
+      });
+      const [aim, k] = await shoot(), r = await page.evaluate(async ([aim, k]) => {
+        const f = cues.follow, out = { i: f.i, k: f.k, seen: 0, n: 0, turned: 0, kept: 0 }, [hx, hy] = cues.holes[k], w = cues.canvas.clientWidth, h = cues.canvas.clientHeight; let end = null;
+        while (['strike', 'play'].includes(cues.phase)) { await new Promise(r => requestAnimationFrame(r)); const c = cues.cam, at = Math.atan2(c.at[1] - c.eye[1], c.at[0] - c.eye[0]); if (cues.follow?.on) { const p = cues.pose.pos; if (p[15]) { const q = cues.main.place([p[12], p[13], p[14]]); out.n++; out.seen += !!q && q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h; } out.turned = Math.max(out.turned, Math.abs(at - aim)); if (!cues.blend) { const q = cues.main.place([hx, hy, 0]); out.kept = q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h; } } else if (f.on) end = 1; } out.end = end; return out;
+      }, [aim, k]);
+      expect([r.i, r.k, r.kept, r.end]).toEqual([3, k, true, 1]); expect(r.n).toBeGreaterThan(2); expect(r.seen).toBe(r.n); expect(r.turned).toBeGreaterThan(0.25);
+      await shoot(); await page.waitForFunction(() => cues.follow?.on); await page.mouse.move(150, 300); await page.mouse.down(); await page.mouse.move(200, 300, { steps: 4 }); await page.mouse.up(); expect(await page.evaluate(() => [cues.follow, cues.orbit.az !== null])).toEqual([null, true]); expect(errors(log)).toEqual([]);
+    },
+  }, {
     name: 'after a stroke the camera stays down for the contact and then rises slowly; nothing piles up over ten strokes', init: init + `
       window.made = 0; for (const k of ['createBiquadFilter', 'createGain']) { const f = BaseAudioContext.prototype[k]; BaseAudioContext.prototype[k] = function () { made++; return f.call(this); }; }`, url: '/games/cues/?game=eight&play=solo',
     async run({ page, expect, log }) {

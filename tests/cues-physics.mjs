@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as P from '../games/cues/physics.js';
 import * as R from '../games/cues/rules.js';
 import { ENGINES, LEVELS, openingShot, solveContact, think } from '../games/cues/ai.js';
-import { preview, record, poseAt, Pose } from '../games/cues/stroke.js';
+import { fate, preview, record, poseAt, Pose } from '../games/cues/stroke.js';
 
 let failed = 0;
 function test(name, fn) { try { fn(); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, '\n    ', e.message); } }
@@ -55,6 +55,13 @@ test('pool: a ball rolled up and down the table goes as far as in Alciatore, TP 
 });
 test('no contact is reported with a negative speed, in the packs where it used to happen', () => {
   for (const [game, seeds] of [['snooker', [53, 54, 55]], ['eight', [1, 2]], ['nine', [1, 2]]]) for (const seed of seeds) { const st = R.create(game, {}, seed), E = ENGINES[R.GAMES[game].table]; if (seed === 53) R.place(st, 0.737, 0.833); E.strike(st.balls, seed === 53 ? { V: 2.5290642501390175, side: 0.49, vert: -0.1, elev: 0.037253707189944585, aim: -0.05866929553900273 } : shot({ V: 3, elev: 0.05 }), 0); for (const e of E.simulate(st.balls, { cue: 0 }).events) if (e.v !== undefined) assert.ok(e.v >= 0, `${game} ${seed}: ${e.v}`); }
+});
+test('where the struck ball goes is known before it gets there: its pocket, or a place on the table', () => {
+  let pots = 0; for (const game of ['eight', 'nine', 'snooker', 'english']) { const r = P.rng(5), E = ENGINES[R.GAMES[game].table]; for (let n = 0; n < 60; n++) {
+    const st = R.create(game, {}, n), s = st.balls; for (let i = 0; i < s.n; i++) { let ok; do { s.x[i] = 0.1 + r() * (E.T.L - 0.2); s.y[i] = 0.1 + r() * (E.T.W - 0.2); ok = true; for (let j = 0; j < i; j++) if (Math.hypot(s.x[i] - s.x[j], s.y[i] - s.y[j]) < E.T.D * 1.05) ok = false; } while (!ok); }
+    const a = 2 * Math.PI * r(), rec = record(E, s, shot({ aim: a, V: 1 + 3 * r(), elev: E.minElev(s, a, 0, st.cue) }), st.cue, new Pose().rest(s)), i = rec.out.first; if (i < 0) continue; const f = fate(rec, i, E.T.drops), e = rec.ends.find(e => e.i === i && e.k !== undefined);
+    assert.equal(f.k, e?.k); pots += !!e; assert.ok([...f.from, ...f.to, f.t0, f.t1].every(Number.isFinite) && f.t1 >= f.t0 && f.to[0] > -0.2 && f.to[0] < E.T.L + 0.2, `${game} ${n}: ${JSON.stringify(f)}`);
+  } } assert.ok(pots >= 5, `${pots} pots in the sample`);
 });
 test('the same stroke gives the same table to the last digit', () => {
   const play = () => { const st = R.create('eight', {}, 9), o = openingShot(st, P.rng(1)); R.place(st, ...o.place); pool.strike(st.balls, o.shot); pool.simulate(st.balls); return [...st.balls.x, ...st.balls.y]; }; assert.deepEqual(play(), play());

@@ -5,7 +5,7 @@ import * as R from "./rules.js";
 import { engineOf, nearPocket, openingShot, potOptions, solveContact, think } from "./ai.js";
 import { Scene, CLOTHS, marksFor, pocketHoles, linear } from "./scene.js";
 import { FlatScene } from "./flat.js";
-import { Pose, record, poseAt, preview, contacts, polyline, circle } from "./stroke.js";
+import { Pose, record, poseAt, fate, preview, contacts, polyline, circle } from "./stroke.js";
 import { Sound } from "./sound.js";
 
 const KEY = "cues-v1", relay = () => window.relay ?? { log() {}, warn() {}, error() {} };
@@ -82,7 +82,8 @@ export class App {
   get canAim() { return this.phase === "aim" && !this.placing; }
   setPhase(p) {
     if (this.phase === p) return; this.phase = p; this.pull = 0; const high = this.above, live = p === "strike";
-    if (this.cam) { if (high && !this.high) this.glide(live ? 2.6 : 1.6, live ? this.hold : 0); else if (!high && this.high) this.glide(1.4); else if (["aim", "choice", "over"].includes(p)) this.glide(0.6); }
+    const from = this.follow?.on; if (!live && p !== "play") this.follow = null;
+    if (this.cam) { if (high && !this.high) this.glide(live ? 2.6 : 1.6, live ? this.hold : 0); else if (!high && this.high) this.glide(1.4); else if (from && !this.follow) this.glide(1.8); else if (["aim", "choice", "over"].includes(p)) this.glide(this.blend ? 1.2 : 0.6); }
     this.high = high; this.touch(); this.notify();
   }
   get watching() { return !this.low && !["aim", "menu", "load"].includes(this.phase); }   // seen from up high; low: a short stroke is watched from behind the cue
@@ -140,6 +141,7 @@ export class App {
     this.rec = record(this.E, st.balls, shot, st.cue, this.pose); this.rec.quat0 = this.undo.quat; this.rec.call = call; this.rec.kind = "live"; this.hitAt = { t: now(), pull }; relay().log("stroke", { by: st.turn, V: +shot.V.toFixed(2), side: +shot.side.toFixed(2), vert: +shot.vert.toFixed(2), elev: +shot.elev.toFixed(2), ms: Math.round(performance.now() - t0), s: +this.rec.duration.toFixed(1) });
     if (this.mine) { this.watchAz = shot.aim; this.orbit = { ...STAND }; }   // the computer's strokes are watched from where the player last stood
     this.low = this.mine && !this.stand && this.rec.duration < 2.6; this.hold = 0.085 + clamp(this.rec.out.tFirst + 0.3, 0.45, 1.1);   // stay down for the contact, then rise
+    this.follow = this.#following(shot, call); if (this.follow) this.low = true;
     this.clock = 0; this.rate = 1; this.nextEvent = 0; this.setPhase("strike"); this.hitAt.pull = pull; this.keep({ shot, call, V: this.V });
   }
   #finish() {
@@ -152,7 +154,22 @@ export class App {
   replay() { if (!this.rec || !["aim", "choice", "over"].includes(this.phase)) return; this.back = this.phase; this.low = false; this.keepQuat = this.pose.quat.slice(); this.rec.kind = "replay"; this.clock = 0; this.rate = 0.4; this.nextEvent = 0; this.setPhase("play"); }
   takeBack() { const u = this.undo; if (!u || this.who === "computer" || !["aim", "choice", "over"].includes(this.phase)) return; this.st = R.load(u.st); this.pose.quat.set(u.quat); this.undo = null; this.rec = null; this.say(""); this.next(); Object.assign(this.shot, u.shot); this.V = u.V; this.stale = true; this.keep(); this.touch(); this.notify(); }
   togglePush() { if (!this.canAim || !this.st.canPush) return; this.push = !this.push; this.stale = true; this.touch(); this.notify(); }
-  hurry() { if (this.phase === "play") { this.rate = this.rate > 3 ? this.rate : 6; this.touch(); } }
+  // After the player's own stroke the eyes go with the ball it was meant for, towards the pocket it drops in or was called
+  // for, and only then to the whole table. Not on the break, in carom, or for a ball that hardly moves.
+  #following(shot, call) {
+    const { st, rec, T } = this; if (!this.mine || this.stand || !this.cam || !T.pockets || !st.shots || st.phase === "break" || matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
+    const first = rec.out.first, i = call?.ball > 0 && fate(rec, call.ball, this.holes) ? call.ball : first, f = i > 0 || i === 0 && st.cue !== 0 ? fate(rec, i, this.holes) : null; if (!f) return null;
+    if (f.k === undefined) { const d = (k) => Math.hypot(this.holes[k][0] - f.to[0], this.holes[k][1] - f.to[1]), k = i === call?.ball && call.pocket !== undefined ? call.pocket : this.holes.reduce((b, _, k) => (d(k) < d(b) ? k : b), 0); if (d(k) < 0.35) f.to = this.holes[k].slice(0, 2); }   // a near miss
+    const [a, b] = [f.from, f.to], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l < 0.3 && f.k === undefined) return null;
+    const az = wrap(shot.aim + clamp(0.7 * wrap(Math.atan2(b[1] - a[1], b[0] - a[0]) - shot.aim), -1, 1)); return { ...f, i, az, at: [...a], on: false };
+  }
+  #keepUp(t, dt) {                                                       // one frame of it
+    const f = this.follow; if (!f) return; if (!f.on) { if (this.clock < f.t0 + 0.05) return; f.on = true; f.since = t; this.low = false; this.high = true; this.watchAz = f.az; this.glide(1.3); }
+    const p = f.i * 4, q = this.pose.pos, b = this.clock < f.t1 && q[p + 3] ? [q[p], q[p + 1]] : f.to, k = 1 - Math.exp(-dt * 5); f.at = f.at.map((v, i) => v + (mix(b[i], f.to[i], 0.4) - v) * k);
+    if (this.clock > f.t1 + 0.5 && t - f.since > 1.7) this.#letGo(2.2);
+  }
+  #letGo(s = 1.2) { if (!this.follow) return; const on = this.follow.on; this.follow = null; if (on) this.glide(s); else if (this.low) { this.low = false; this.high = true; this.glide(s); } }
+  hurry() { if (this.phase === "play") { this.#letGo(); this.rate = this.rate > 3 ? this.rate : 6; this.touch(); } }
 
   // ---- aiming
   turnBy(a) { if (!this.canAim) return; this.shot.aim = wrap(this.shot.aim + a); this.turned = this.stale = true; this.touch(); }
@@ -180,13 +197,13 @@ export class App {
     const { st } = this; this.drag = { id, x, y, x0: x, y0: y, t: now(), moved: false }; if (!this.canAim || !this.main.vp) return;
     const s = st.balls, q = this.main.place([s.x[st.cue], s.y[st.cue], this.T.R]), on = !!q && Math.hypot(q[0] - x, q[1] - y) < 40; this.drag.hold = on && !!st.inHand; this.drag.point = on && !st.inHand && this.stand;
   }
-  zoomTo(z) { if (this.above) this.orbit.z = clamp(z, 0.35, 1); else this.zoom = clamp(z, 0.35, 2.2); this.touch(); }
+  zoomTo(z) { this.#letGo(); if (this.above) this.orbit.z = clamp(z, 0.35, 1); else this.zoom = clamp(z, 0.35, 2.2); this.touch(); }
   zoomBy(f) { this.zoomTo((this.above ? this.orbit.z : this.zoom) * f); }
   move(id, x, y) {
     if (!this.fingers?.has(id)) return; this.fingers.set(id, [x, y]);
     if (this.pinch && this.fingers.size === 2) { const [a, b] = this.fingers.values(); this.zoomTo(this.pinch.zoom * this.pinch.d / Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1]))); return; }
     const d = this.drag; if (!d || d.id !== id) return; if (!d.moved && Math.hypot(x - d.x0, y - d.y0) < 6) return; const px = d.x, py = d.y; d.moved = true; d.x = x; d.y = y; if (d.hold) { this.#carry(x - px, y - py); return; }
-    if (this.above && !d.point) { const o = this.orbit; o.az = wrap(this.#side(this.#free(true).tall) - (x - px) * 0.008); o.el = clamp(o.el + (y - py) * 0.005, 0.3, Math.PI / 2); this.touch(); return; }   // walk round the table
+    if (this.phase === "play") this.#letGo(); if (this.above && !d.point) { const o = this.orbit; o.az = wrap(this.#side(this.#free(true).tall) - (x - px) * 0.008); o.el = clamp(o.el + (y - py) * 0.005, 0.3, Math.PI / 2); this.touch(); return; }   // walk round the table
     if (!this.canAim) return; const { st, main } = this;
     if (d.hold) { const p = main.pick(x, y, this.T.R), q = p && R.nearestPlace(st, clamp(p[0] + d.hold[0], 0, this.T.L), clamp(p[1] + d.hold[1], 0, this.T.W)); if (q && R.place(st, ...q)) { this.pose.rest(st.balls); this.stale = true; this.touch(); } return; }
     if (this.stand) { const p = main.pick(x, y, this.T.R), s = st.balls; if (p && Math.hypot(p[0] - s.x[st.cue], p[1] - s.y[st.cue]) > 0.08) this.aimAt(...p); return; }   // from the white to the finger
@@ -231,15 +248,16 @@ export class App {
     const c = this.canvas.getBoundingClientRect(), f = this.field.getBoundingClientRect(), l = f.left - c.left, t = f.top - c.top, r = wide ? c.width - 8 : f.right - c.left, b = wide ? c.height - (c.height > c.width ? 64 : 12) : f.bottom - c.top, x0 = wide ? 8 : l;
     return { w: (r - x0) / c.width, h: (b - t) / c.height, x: (x0 + r) / c.width - 1, y: 1 - (t + b) / c.height, tall: b - t > r - x0, aspect: c.width / c.height };
   }
-  #fit(az, el, F, fov = 0.62) {                                          // the whole table, seen from this side and height
-    const { T } = this, o = 0.16, ce = Math.cos(el), se = Math.sin(el), ca = Math.cos(az), sa = Math.sin(az), mid = [T.L / 2, T.W / 2, 0], back = [-ca * ce, -sa * ce, se], up = [ca * se, sa * se, ce], right = [sa, -ca, 0], g = 1 / Math.tan(fov / 2);
-    const pts = []; for (const x of [-o, T.L + o]) for (const y of [-o, T.W + o]) for (const z of [-0.1 * ce, T.railZ]) pts.push([x - mid[0], y - mid[1], z]); const on = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  #fit(az, el, F, fov = 0.62, part = null, near = 0.5) {                 // the whole table, or the part between two points, seen from this side and height
+    const { T } = this, o = 0.16, ce = Math.cos(el), se = Math.sin(el), ca = Math.cos(az), sa = Math.sin(az), mid = part ? [(part[0][0] + part[1][0]) / 2, (part[0][1] + part[1][1]) / 2, 0] : [T.L / 2, T.W / 2, 0], back = [-ca * ce, -sa * ce, se], up = [ca * se, sa * se, ce], right = [sa, -ca, 0], g = 1 / Math.tan(fov / 2);
+    const pts = [], [xs, ys] = part ? [0, 1].map(i => [Math.min(part[0][i], part[1][i]) - o, Math.max(part[0][i], part[1][i]) + o]) : [[-o, T.L + o], [-o, T.W + o]]; for (const x of xs) for (const y of ys) for (const z of [-0.1 * ce, T.railZ]) pts.push([x - mid[0], y - mid[1], z]); const on = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
     const box = (d) => { let a = 9, b = -9, c = 9, e = -9; for (const p of pts) { const w = d - on(p, back); if (w < 0.1) return null; const x = on(p, right) * g / F.aspect / w, y = on(p, up) * g / w; a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, y); e = Math.max(e, y); } return [a, b, c, e]; };
-    let lo = 0.5, hi = 30; for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2, q = box(m); if (!q || q[1] - q[0] > 2 * F.w || q[3] - q[2] > 2 * F.h) lo = m; else hi = m; }
+    let lo = near, hi = 30; for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2, q = box(m); if (!q || q[1] - q[0] > 2 * F.w || q[3] - q[2] > 2 * F.h) lo = m; else hi = m; }
     const q = box(hi); return { eye: mid.map((v, i) => v + back[i] * hi), at: mid, up, fov, shift: [F.x - (q[0] + q[1]) / 2, F.y - (q[2] + q[3]) / 2] };
   }
   #target() {
     if (this.placing) return this.placing.cam; const { st } = this, F = this.#free(this.above && this.phase !== "choice" && this.phase !== "over"); if (!st) return this.#fit(0, 0.9, F);
+    if (this.follow?.on && this.above) { const f = this.follow, cam = (f.cam ??= this.#fit(f.az, 0.62, F, 0.72, [f.from, f.to], 1.7)), at = [...f.at, 0]; return { ...cam, at, eye: at.map((v, i) => v + cam.eye[i] - cam.at[i]), shift: [F.x, F.y] }; }
     if (this.above) {
       const o = this.orbit, cam = this.#fit(this.#side(F.tall), o.el, F); if (o.z >= 1) return cam; const k = (1 - o.z) / 0.65, c = [...(o.at ?? [st.balls.x[st.cue], st.balls.y[st.cue]]), 0], at = cam.at.map((v, i) => mix(v, c[i], k));
       return { ...cam, at, eye: at.map((v, i) => v + (cam.eye[i] - cam.at[i]) * o.z), shift: [mix(cam.shift[0], F.x, k), mix(cam.shift[1], F.y, k)] };   // closer in, the picked ball or the white moves to the middle
@@ -280,6 +298,7 @@ export class App {
       const r = this.rec; this.dirty = true; this.clock += dt * this.rate; poseAt(r, this.clock, this.E, this.pose, this.holes);
       while (this.nextEvent < r.out.events.length && r.out.events[this.nextEvent].t <= this.clock) { const e = r.out.events[this.nextEvent++]; if (this.rate < 4 || e.drop !== undefined) this.sound.event(e, this.T, Math.max(0, dt - (this.clock - e.t) / this.rate)); }
       if (this.clock >= r.duration + (r.kind === "replay" ? 0.3 : 0.1)) { if (r.kind !== "replay") poseAt(r, r.duration, this.E, this.pose, this.holes); this.#finish(); }
+      if (this.phase === "play") this.#keepUp(t, dt);
     }
   }
   #look() {                                                             // plays the stroke ahead for the guide and the loupe

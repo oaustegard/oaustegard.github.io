@@ -2,7 +2,7 @@
 
 Five cue games in the browser: 8-ball, 9-ball, snooker, English billiards and carom billiards. Play the computer at three levels, a friend on the same device, or play on your own. Free, no account, no build step.
 
-Play it at <https://austegard.com/games/cues/>. Links can pick a game: `?game=snooker&play=computer&level=medium`. The options are `game` (`eight`, `nine`, `snooker`, `english`, `carom`), `play` (`computer`, `friend`, `solo`; skips the menu), `level` (`easy`, `medium`, `hard`), `guide` (`long`, `short`, `off`) and `view` (`cue` from behind the cue, `top` from above). The table is drawn with WebGPU, and with Canvas 2D in browsers that lack it; `?flat` forces Canvas 2D.
+Play it at <https://austegard.com/games/cues/>. Links can pick a game: `?game=snooker&play=computer&level=medium`. The options are `game` (`eight`, `nine`, `snooker`, `english`, `carom`), `play` (`computer`, `friend`, `solo`; skips the menu), `level` (`easy`, `medium`, `hard`) and `guide` (`long`, `short`, `off`). The table is drawn with WebGPU, and with Canvas 2D in browsers that lack it; `?flat` forces Canvas 2D.
 
 ## Playing a turn
 
@@ -13,6 +13,8 @@ Play it at <https://austegard.com/games/cues/>. Links can pick a game: `?game=sn
 **Placing the cue ball.** When you may place it yourself, as on the break and after many fouls, drag it. The view goes straight overhead while you hold it, and then down behind the cue.
 
 **Down behind the cue.** "Get down to shoot" takes you there and "Stand up" takes you back. Drag left or right to turn the aim, and up or down to raise your eye. The slider marked Cue, with an angle beside it, raises the back of the cue, which makes the ball curve or jump. To shoot, pull down the cue in the strip at the right edge and let go. The further you pull, the harder the stroke; the number shows the cue's speed in metres per second.
+
+**After the stroke.** The camera rises and follows the ball you struck towards its pocket, then shows the whole table. Drag to look elsewhere, or tap to speed up. On the break and in carom it goes straight to the whole table.
 
 ## Aiming aids
 
