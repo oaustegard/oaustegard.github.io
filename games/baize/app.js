@@ -1,0 +1,268 @@
+// The game on the page: cameras, aiming, the two loupes, whose turn it is, and playing each stroke back.
+// Rules live in rules.js, physics in physics.js, the picture in scene.js (or flat.js), the buttons in ui.js.
+import { MISCUE, GONE, rng, squirt } from "./physics.js";
+import * as R from "./rules.js";
+import { engineOf, nearPocket, openingShot, potOptions, solveContact, think } from "./ai.js";
+import { Scene, CLOTHS, marksFor, pocketHoles, linear } from "./scene.js";
+import { FlatScene } from "./flat.js";
+import { Pose, record, poseAt, preview, contacts, polyline, circle } from "./stroke.js";
+import { Sound } from "./sound.js";
+
+const KEY = "baize-v1", relay = () => window.relay ?? { log() {}, warn() {}, error() {} };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, u) => a + (b - a) * u, smooth = (u) => u * u * (3 - 2 * u), wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI)), now = () => performance.now() / 1000;
+const GOLD = [1.0, 0.62, 0.10], CHALK = [0.90, 0.95, 1.0];
+export const DEFAULTS = { game: "eight", who: "computer", level: "easy", guide: "long", sound: true, cloth: null, reds: 15, points: 100, cushions: 3, caroms: 10, view: "cue", first: 0 };
+export const clothOf = (set) => set.cloth ?? (R.GAMES[set.game].table === "snooker" ? "green" : "blue");
+
+export class App {
+  constructor({ canvas, tipCanvas, hitCanvas, tipSvg, hitSvg, field, notify }) {
+    Object.assign(this, { canvas, tipCanvas, hitCanvas, tipSvg, hitSvg, field, notify });
+    const old = this.#read(); this.set = { ...DEFAULTS, ...old.set }; this.stats = old.stats ?? {}; this.saved = old.game ?? null; this.who = this.set.who;   // who plays the game on the table; the menu may already show the next one
+    this.phase = "menu"; this.st = null; this.shot = { aim: 0, side: 0, vert: 0, elev: 0 }; this.V = 1.6; this.pull = 0; this.call = {}; this.push = false; this.pose = new Pose(); this.sound = new Sound(); this.sound.on = this.set.sound;
+    this.message = null; this.zoom = 0.92; this.tilt = null; this.cam = null; this.blend = null; this.scale = Math.min(2, devicePixelRatio || 1); this.slow = 0; this.running = false; this.pre = null; this.dirty = true;
+    new ResizeObserver(() => this.touch()).observe(canvas); new ResizeObserver(() => this.touch()).observe(field);
+  }
+  #read() { try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; } }
+  store() { try { localStorage.setItem(KEY, JSON.stringify({ set: this.set, stats: this.stats, game: this.saved })); } catch { /* private mode: nothing is kept */ } }
+  change(set) { Object.assign(this.set, set); this.sound.on = this.set.sound; if (this.scene) this.scene.setCloth(CLOTHS[clothOf(this.set)]); this.stale = true; this.store(); this.touch(); this.notify(); }
+
+  // ---- getting a table up
+  async open() {
+    if (!new URLSearchParams(location.search).has("flat") && !sessionStorage.getItem("baize-flat")) try {
+      const ad = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" }); this.device = (await ad?.requestDevice()) ?? null;
+      this.device?.addEventListener?.("uncapturederror", (e) => relay().error("webgpu", { message: String(e.error?.message).slice(0, 400) }));
+      this.device?.lost.then((i) => { relay().error("device lost", { reason: i.reason, message: i.message }); if (i.reason === "destroyed") return; if (sessionStorage.getItem("baize-lost")) sessionStorage.setItem("baize-flat", "1"); sessionStorage.setItem("baize-lost", "1"); location.reload(); });
+    } catch (e) { relay().error("no webgpu", { message: e.message }); }
+    relay().log("open", { gpu: !!this.device, dpr: devicePixelRatio, w: innerWidth, h: innerHeight });
+  }
+  async dress(game) {                                                    // the scene for a game's table
+    const g = R.GAMES[game], T = R.TABLES[g.table];
+    if (this.scene?.game !== game) {
+      this.views?.forEach(v => v.destroy()); this.scene?.destroy(); this.scene = null; let s = null;
+      if (this.device) try { const t0 = performance.now(); s = await Scene.create(this.device, T, marksFor(game, T)); relay().log("scene", { game, ms: Math.round(performance.now() - t0) }); } catch (e) { relay().error("scene", { game, message: e.message.slice(0, 600) }); this.device = null; if (this.canvas.dataset.used) { sessionStorage.setItem("baize-flat", "1"); location.reload(); return; } }
+      s ??= new FlatScene(T, game); this.canvas.dataset.used = 1; s.game = game; s.setBalls(g.balls); this.scene = s; this.views = [this.canvas, this.tipCanvas, this.hitCanvas].map(c => s.view(c)); [this.main, this.tip, this.hit] = this.views;
+    }
+    this.T = T; this.scene.setCloth(CLOTHS[clothOf(this.set)]);
+  }
+  // Before the first game: the table of the game picked in the menu, racked, behind the menu.
+  async backdrop(game) { const token = (this.token = (this.token ?? 0) + 1); this.st = null; await this.dress(game); if (token !== this.token) return; const st = R.create(game, {}, 7); this.pose.scatter(st.balls.n, rng(7)).rest(st.balls); this.phase = "menu"; this.cam = null; this.blend = null; this.touch(); this.notify(); }
+  // opts: what the menu chose. With `saved`, the game that was left.
+  async start(saved = null) {
+    const S = this.set, token = (this.token = (this.token ?? 0) + 1); this.#stopThinking(); this.setPhase("load");
+    const st = saved ? R.load(saved.st) : R.create(S.game, { first: S.who === "solo" ? 0 : S.first, reds: S.reds, target: S.game === "carom" ? S.caroms : S.points, cushions: S.cushions }, (Math.random() * 2 ** 31) >>> 0);
+    if (saved) Object.assign(S, { game: st.game, who: saved.who, level: saved.level ?? S.level }); else if (S.who !== "solo") S.first = 1 - S.first; const who = S.who;
+    await this.dress(st.game); if (token !== this.token) return;
+    this.st = st; this.who = who; this.E = engineOf(st); this.holes = pocketHoles(this.T); if (!saved && who === "solo") R.keepTable(st); if (!saved && st.game === "snooker") R.place(st, ...openingShot(st, Math.random, this.E).place); this.pose.scatter(st.balls.n, rng(st.seed)).rest(st.balls);
+    this.rec = null; this.undo = null; this.message = null; this.cam = null; this.shot = { aim: 0, side: 0, vert: 0, elev: 0 }; this.V = this.T.cue.vMax * 0.34; this.keep(); this.store(); relay().log(saved ? "resume" : "start", { game: st.game, who, level: S.level, guide: S.guide });
+    document.title = `${R.GAMES[st.game].name} · Baize`; this.next();
+  }
+  keep() { this.saved = this.st.over ? null : { st: R.save(this.st), who: this.who, level: this.set.level }; this.store(); }
+  get names() { return { computer: ["You", "Computer"], friend: ["Player 1", "Player 2"], solo: ["You", this.strokes ? "Strokes" : "Fouls"] }[this.who]; }
+  get strokes() { return ["eight", "nine", "carom"].includes(this.st?.game); }
+  get mine() { return this.st && (this.who !== "computer" || this.st.turn === 0); }
+  get canAim() { return this.phase === "aim"; }
+  setPhase(p) { if (this.phase === p) return; const watched = this.watching; this.phase = p; this.pull = 0; if (this.cam && watched !== this.watching && this.set.view === "cue") this.glide(); this.touch(); this.notify(); }
+  get watching() { return !["aim", "menu", "load"].includes(this.phase); }
+  glide(s = 0.75) { this.blend = { from: this.cam, t: now(), s: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0.01 : s }; }
+  say(text, kind = "", s = 3.2) { clearTimeout(this.sayTimer); this.message = text ? { text, kind, id: (this.message?.id ?? 0) + 1 } : null; if (text) this.sayTimer = setTimeout(() => { this.message = null; this.notify(); }, s * 1000); this.notify(); }
+
+  // ---- whose turn it is
+  next() {
+    const { st } = this; this.pose.rest(st.balls); this.push = false; this.call = {}; this.pre = null; this.slowLook = false; this.lag = 0; this.touch();
+    if (st.over) { this.#tally(); this.setPhase("over"); return; }
+    if (st.choice && this.mine) { this.setPhase("choice"); return; }
+    if (!this.mine) { this.setPhase("think"); this.#think(); return; }
+    Object.assign(this.shot, { side: 0, vert: 0, elev: 0 }); this.#aimSomewhere(); this.stale = true; this.setPhase("aim");
+  }
+  choose(id) { relay().log("choice", { id }); R.choose(this.st, id); if (this.who === "solo") R.keepTable(this.st); this.keep(); this.next(); }
+  #aimSomewhere() {                                                     // at the likeliest ball, full in the face
+    const { st, T } = this, s = st.balls, on = R.legal(st), x = s.x[st.cue], y = s.y[st.cue]; let b = potOptions(T, s, st.cue, on, 0.002)[0]?.ball;
+    if (st.game === "snooker" && st.shots === 0) { this.shot.aim = solveContact(this.E, st, R.reds(st).at(-(this.set.reds === 15 ? 5 : this.set.reds === 10 ? 4 : 3)), 0.6, this.full()); return; }
+    if (st.phase === "break") b = on.reduce((a, i) => (s.x[i] < s.x[a] ? i : a), on[0]);
+    const near = [...on].sort((i, j) => Math.hypot(s.x[i] - x, s.y[i] - y) - Math.hypot(s.x[j] - x, s.y[j] - y)), aim = (i) => { this.shot.aim = solveContact(this.E, st, i, 0, this.full()); return preview(this.E, st, this.full(), 0).ball === i; };
+    if (b !== undefined && aim(b)) return; if (!near.slice(0, 6).some(aim) && near.length) aim(near[0]);
+  }
+  #tally() {
+    const { st } = this, k = st.game, s = (this.stats[k] ??= { played: 0, won: 0, high: 0 }); if (st.counted) return; st.counted = true;
+    if (this.who === "computer") { s.played++; if (st.over.winner === 0) s.won++; } s.high = Math.max(s.high, st.high[0]); this.keep(); relay().log("over", { game: k, winner: st.over.winner, why: st.over.why, scores: st.scores, shots: st.shots });
+  }
+
+  // ---- the computer
+  #stopThinking() { this.job = (this.job ?? 0) + 1; clearTimeout(this.wait); }
+  #think() {
+    const id = (this.job = (this.job ?? 0) + 1), { st } = this, ask = { id, state: R.save(st), level: this.set.level, seed: (st.seed + 7919 * st.shots + 13) >>> 0, ms: 1100 }, t0 = performance.now();
+    const answer = (a) => { if (id !== this.job) return; clearTimeout(this.wait); relay().log("think", { ms: Math.round(performance.now() - t0), tag: a.tag, sims: a.sims, choice: a.choice }); setTimeout(() => id === this.job && this.#play(a), Math.max(0, 500 - (performance.now() - t0))); };
+    const local = (why) => { relay().warn("thinking on the page", { why }); this.worker?.terminate(); this.worker = null; answer(think(R.load(ask.state), ask.level, ask.seed, 500)); };
+    try { if (!this.worker) { this.worker = new Worker(new URL("./ai-worker.js", import.meta.url), { type: "module" }); } this.worker.onerror = (e) => id === this.job && local(e.message); this.worker.onmessage = ({ data }) => { if (data.id !== this.job) return; if (data.error) local(data.error); else answer(data.answer); }; this.worker.postMessage(ask); this.wait = setTimeout(() => id === this.job && local("no answer"), 15000); } catch (e) { local(e.message); }
+  }
+  #play(a) {
+    const { st } = this; if (a.choice) { const o = st.choice.options.find(o => o.id === a.choice); this.say(`Computer: ${o.label.toLowerCase()}`); this.choose(a.choice); return; }
+    if (a.place) { R.place(st, ...a.place); this.pose.rest(st.balls); }
+    this.call = a.call ?? {}; const shot = { ...a.shot }; shot.elev = Math.max(shot.elev ?? 0, this.E.minElev(st.balls, shot.aim, shot.vert, st.cue));
+    Object.assign(this.shot, { side: shot.side, vert: shot.vert, elev: shot.elev }); this.show = { t: now(), from: this.shot.aim, by: wrap(shot.aim - this.shot.aim), shot }; this.setPhase("show");
+  }
+
+  // ---- the stroke
+  full(V = this.pull ? this.speed(this.pull) : this.V) { const s = { ...this.shot, V }; s.elev = Math.max(s.elev, this.st ? this.E.minElev(this.st.balls, s.aim, s.vert, this.st.cue) : 0); return s; }
+  speed(p) { return this.T.cue.vMax * (0.03 + 0.97 * p ** 1.7); }
+  setPull(p) { if (!this.canAim) return; this.pull = clamp(p, 0, 1); this.stale = true; this.touch(); this.notify(); }
+  release() { if (!this.canAim) return; if (this.pull < 0.04) { this.setPull(0); return; } this.V = this.speed(this.pull); this.#strike(this.full(this.V), { ...this.#called(), push: this.push }); }
+  #called() { const { st, pre } = this, c = { ...this.call }; if (st.game === "snooker" && R.mustNominate(st) && pre?.ball > 0) { if (pre.ball > 15) c.ball = pre.ball; else if (st.on === "red") delete c.ball; } if (R.needsPocket(st)) c.pocket ??= this.autoPocket; else delete c.pocket; return c; }
+  #strike(shot, call) {
+    const { st } = this, pull = this.pull || 0.25 + 0.5 * shot.V / this.T.cue.vMax; this.undo = { st: R.save(st), quat: this.pose.quat.slice(), shot: { ...this.shot }, V: this.V }; const t0 = performance.now();
+    this.rec = record(this.E, st.balls, shot, st.cue, this.pose); this.rec.quat0 = this.undo.quat; this.rec.call = call; this.rec.kind = "live"; this.hitAt = { t: now(), pull }; relay().log("stroke", { by: st.turn, V: +shot.V.toFixed(2), side: +shot.side.toFixed(2), vert: +shot.vert.toFixed(2), elev: +shot.elev.toFixed(2), ms: Math.round(performance.now() - t0), s: +this.rec.duration.toFixed(1) });
+    this.clock = 0; this.rate = 1; this.nextEvent = 0; this.setPhase("strike"); this.hitAt.pull = pull;
+  }
+  #finish() {
+    const { st, rec } = this; if (rec.kind === "replay") { this.pose.quat.set(this.keepQuat); this.pose.rest(st.balls); this.phase = "play"; this.setPhase(this.back); this.stale = true; return; }
+    const who = st.turn, r = R.apply(st, rec.out, rec.end, rec.call); this.ruling = r; if (this.who === "solo") R.keepTable(st);
+    const points = r.points && (st.game === "snooker" || st.game === "english"), text = r.text + (r.foul && points ? `. ${r.points} to ${this.who === "solo" ? "fouls" : this.names[r.to] === "You" ? "you" : this.names[r.to]}` : "");
+    relay().log("ruling", { by: who, text, points: r.points, again: r.again }); if (text) this.say(text, r.foul ? "foul" : r.again || r.points ? "good" : "", r.foul ? 4.5 : 2.8); this.keep(); this.next();
+  }
+  replay() { if (!this.rec || !["aim", "choice", "over"].includes(this.phase)) return; this.back = this.phase; this.keepQuat = this.pose.quat.slice(); this.rec.kind = "replay"; this.clock = 0; this.rate = 0.4; this.nextEvent = 0; this.setPhase("play"); }
+  takeBack() { const u = this.undo; if (!u || this.who === "computer" || !["aim", "choice", "over"].includes(this.phase)) return; this.st = R.load(u.st); this.pose.quat.set(u.quat); this.undo = null; this.rec = null; this.say(""); this.next(); Object.assign(this.shot, u.shot); this.V = u.V; this.stale = true; this.keep(); this.touch(); this.notify(); }
+  togglePush() { if (!this.canAim || !this.st.canPush) return; this.push = !this.push; this.stale = true; this.touch(); this.notify(); }
+  hurry() { if (this.phase === "play") this.rate = this.rate > 3 ? this.rate : 6; }
+
+  // ---- aiming
+  turnBy(a) { if (!this.canAim) return; this.shot.aim = wrap(this.shot.aim + a); this.stale = true; this.touch(); }
+  aimAt(x, y) { const s = this.st.balls, c = this.st.cue; this.shot.aim = Math.atan2(y - s.y[c], x - s.x[c]) - squirt(this.T, this.shot.side); this.stale = true; this.touch(); }
+  aimBall(i) { if (R.mustNominate(this.st) && i > 15) this.call.ball = i; this.shot.aim = solveContact(this.E, this.st, i, 0, this.full()); this.stale = true; this.touch(); this.notify(); }
+  setTip(side, vert) { if (!this.canAim) return; const l = Math.hypot(side, vert), k = l > MISCUE - 0.01 ? (MISCUE - 0.01) / l : 1; this.shot.side = side * k; this.shot.vert = vert * k; this.stale = true; this.touch(); this.notify(); }
+  setElev(a) { if (!this.canAim) return; this.shot.elev = clamp(a, 0, 1.3); this.stale = true; this.touch(); this.notify(); }
+  // moves the point of contact sideways on the object ball by d metres, to the right as seen along the path
+  slip(d) { const p = this.pre; if (!this.canAim || !p) return; let run = 0; for (let k = 1; k < p.path.length; k++) run += Math.hypot(p.path[k][0] - p.path[k - 1][0], p.path[k][1] - p.path[k - 1][1]); const flips = p.out.events.filter(e => e.wall === this.st.cue && e.t <= p.out.tFirst).length; this.turnBy(-(flips % 2 ? -d : d) / Math.max(0.05, run)); }
+  setView(v) { if (v === this.set.view) return; this.glide(); this.set.view = v; this.store(); this.touch(); this.notify(); }
+
+  // ---- fingers, mouse, keys. p: { x, y } on the canvas
+  down(id, x, y) {
+    this.fingers ??= new Map(); this.fingers.set(id, [x, y]); if (this.fingers.size === 2) { const [a, b] = this.fingers.values(); this.pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), zoom: this.zoom }; this.drag = null; return; }
+    const { st } = this; this.drag = { id, x, y, x0: x, y0: y, t: now(), moved: false }; if (!this.canAim || !this.main.vp) return;
+    if (st.inHand) { const s = st.balls, q = this.main.place([s.x[st.cue], s.y[st.cue], this.T.R]); if (q && Math.hypot(q[0] - x, q[1] - y) < 40) { const p = this.main.pick(x, y, this.T.R); if (p) this.drag.hold = [s.x[st.cue] - p[0], s.y[st.cue] - p[1]]; } }
+  }
+  move(id, x, y) {
+    if (!this.fingers?.has(id)) return; this.fingers.set(id, [x, y]);
+    if (this.pinch && this.fingers.size === 2) { const [a, b] = this.fingers.values(); this.zoom = clamp(this.pinch.zoom * this.pinch.d / Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])), 0.35, 2.2); this.touch(); return; }
+    const d = this.drag; if (!d || d.id !== id) return; if (!d.moved && Math.hypot(x - d.x0, y - d.y0) < 6) return; const px = d.x, py = d.y; d.moved = true; d.x = x; d.y = y; if (!this.canAim) return; const { st, main } = this;
+    if (d.hold) { const p = main.pick(x, y, this.T.R), q = p && R.nearestPlace(st, clamp(p[0] + d.hold[0], 0, this.T.L), clamp(p[1] + d.hold[1], 0, this.T.W)); if (q && R.place(st, ...q)) { this.pose.rest(st.balls); this.stale = true; this.touch(); } return; }
+    if (this.set.view === "top") { const s = st.balls, c = [s.x[st.cue], s.y[st.cue]], a = main.pick(px, py, this.T.R), b = main.pick(x, y, this.T.R); if (!a || !b || Math.hypot(b[0] - c[0], b[1] - c[1]) < 0.03) return; this.turnBy(wrap(Math.atan2(b[1] - c[1], b[0] - c[0]) - Math.atan2(a[1] - c[1], a[0] - c[0]))); return; }
+    const per = 2 * Math.tan(this.cam.fov / 2) / this.canvas.clientHeight, fast = Math.min(1, Math.abs(x - px) / 14); this.turnBy((x - px) * per * (0.3 + 0.9 * fast)); this.tilt = clamp((this.tilt ?? 0.4) + (y - py) * 0.0022, 0.10, 1.15); this.touch();
+  }
+  up(id) {
+    this.fingers?.delete(id); const d = this.drag; if (this.pinch) { if (!this.fingers.size) this.pinch = null; return; } if (!d || d.id !== id) return; this.drag = null;
+    if (d.hold && d.moved) { this.keep(); return; } if (d.moved || now() - d.t > 0.6) return; if (this.phase === "play") { this.hurry(); return; } if (!this.canAim) return;
+    const { st, main, T } = this, s = st.balls; let best = null, bd = 30;
+    for (let i = 0; i < s.n; i++) { if (i === st.cue || s.st[i] === GONE) continue; const q = main.place([s.x[i], s.y[i], T.R]); if (!q) continue; const l = Math.hypot(q[0] - d.x0, q[1] - d.y0); if (l < bd) { bd = l; best = i; } }
+    if (R.needsPocket(st)) for (const [k, h] of this.holes.entries()) { const q = main.place([h[0], h[1], 0]); if (q && Math.hypot(q[0] - d.x0, q[1] - d.y0) < Math.min(34, bd)) { this.call.pocket = k; this.stale = true; this.touch(); this.notify(); return; } }
+    if (best !== null) { this.aimBall(best); return; } const p = main.pick(d.x0, d.y0, 0); if (p && p[0] > -0.15 && p[1] > -0.15 && p[0] < T.L + 0.15 && p[1] < T.W + 0.15 && Math.hypot(p[0] - s.x[st.cue], p[1] - s.y[st.cue]) > T.D) this.aimAt(...p);
+  }
+  key(e) {
+    if (e.key === "v") { this.setView(this.set.view === "cue" ? "top" : "cue"); return true; } if (this.phase === "play" && e.key === " ") { this.hurry(); return true; } if (!this.canAim) return false;
+    const fine = e.shiftKey ? 0.0002 : 0.002; if (e.key === "ArrowLeft") this.turnBy(fine); else if (e.key === "ArrowRight") this.turnBy(-fine); else if (e.key === "ArrowUp") this.setPull(Math.min(1, (this.pull || 0.3) + 0.02)); else if (e.key === "ArrowDown") this.setPull(Math.max(0, this.pull - 0.02)); else if (e.key === " ") { if (!this.pull) this.setPull(0.3); else this.release(); } else if (e.key === "Escape") this.setPull(0); else return false; return true;
+  }
+
+  // ---- cameras
+  #free(wide) {                                                         // the part of the window the table may fill, as half screens
+    const c = this.canvas.getBoundingClientRect(), f = this.field.getBoundingClientRect(), l = f.left - c.left, t = f.top - c.top, r = wide ? c.width - 8 : f.right - c.left, b = wide ? c.height - 12 : f.bottom - c.top, x0 = wide ? 8 : l;
+    return { w: (r - x0) / c.width, h: (b - t) / c.height, x: (x0 + r) / c.width - 1, y: 1 - (t + b) / c.height, tall: b - t > r - x0, aspect: c.width / c.height };
+  }
+  #fit(az, el, F, fov = 0.62) {                                          // the whole table, seen from this side and height
+    const { T } = this, o = 0.16, ce = Math.cos(el), se = Math.sin(el), ca = Math.cos(az), sa = Math.sin(az), mid = [T.L / 2, T.W / 2, 0], back = [-ca * ce, -sa * ce, se], up = [ca * se, sa * se, ce], right = [sa, -ca, 0], g = 1 / Math.tan(fov / 2);
+    const pts = []; for (const x of [-o, T.L + o]) for (const y of [-o, T.W + o]) for (const z of [-0.1 * ce, T.railZ]) pts.push([x - mid[0], y - mid[1], z]); const on = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+    const box = (d) => { let a = 9, b = -9, c = 9, e = -9; for (const p of pts) { const w = d - on(p, back); if (w < 0.1) return null; const x = on(p, right) * g / F.aspect / w, y = on(p, up) * g / w; a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, y); e = Math.max(e, y); } return [a, b, c, e]; };
+    let lo = 0.5, hi = 30; for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2, q = box(m); if (!q || q[1] - q[0] > 2 * F.w || q[3] - q[2] > 2 * F.h) lo = m; else hi = m; }
+    const q = box(hi); return { eye: mid.map((v, i) => v + back[i] * hi), at: mid, up, fov, shift: [F.x - (q[0] + q[1]) / 2, F.y - (q[2] + q[3]) / 2] };
+  }
+  #target() {
+    const { st } = this, top = this.set.view === "top", F = this.#free(this.watching && !top && this.phase !== "choice" && this.phase !== "over"); if (!st) return this.#fit(0, 0.9, F);
+    if (top) return this.#fit(F.tall ? 0 : Math.PI / 2, Math.PI / 2, F);
+    if (this.watching) { const a = this.shot.aim, q = Math.PI / 2, near = F.tall ? (Math.cos(this.watchAz ?? a) >= 0 ? 0 : Math.PI) : Math.round((this.watchAz ?? a) / q) * q; return this.#fit(near, 0.86, F); }
+    const s = st.balls, c = [s.x[st.cue], s.y[st.cue]], a = this.shot.aim, ux = Math.cos(a), uy = Math.sin(a), d = this.zoom, want = F.tall ? 0.80 : 0.52, t = Math.min(1.48, Math.max((this.tilt ??= F.tall ? 0.50 : 0.36), this.full().elev + 0.28)), half = Math.tan(want / 2), look = t - Math.atan(0.42 * half);   // the cue ball sits in the lower part of the picture
+    const eye = [c[0] - ux * d * Math.cos(t), c[1] - uy * d * Math.cos(t), this.T.R + d * Math.sin(t)]; return { eye, at: [eye[0] + ux * Math.cos(look), eye[1] + uy * Math.cos(look), eye[2] - Math.sin(look)], up: [0, 0, 1], fov: clamp(2 * Math.atan(half / Math.max(0.3, F.h)), 0.3, 1.6), shift: [F.x, F.y] };
+  }
+  #camera(t) {
+    const q = this.#target(), b = this.blend; if (!b) return q; const u = (t - b.t) / b.s; if (u >= 1) { this.blend = null; return q; }
+    const k = smooth(clamp(u, 0, 1)), m = (x, y) => x.map((v, i) => mix(v, y[i], k)); this.dirty = true; return { eye: m(b.from.eye, q.eye), at: m(b.from.at, q.at), up: m(b.from.up, q.up), fov: mix(b.from.fov, q.fov, k), shift: m(b.from.shift, q.shift) };
+  }
+
+  // ---- drawing
+  touch() { this.dirty = true; if (!this.running) { this.running = true; requestAnimationFrame(() => this.#tick()); } }
+  #tick() {
+    const t = now(), dt = Math.min(0.05, t - (this.last ?? t)); if (this.phase !== "play" || this.last === undefined) this.slow = 0; else this.#pace(t - this.last); this.last = t; this.dirty = false;
+    try { this.#step(t, dt); if (this.scene) this.#draw(t); } catch (e) { relay().error("frame", { message: e.message, stack: String(e.stack).slice(0, 600) }); console.error(e); this.running = false; return; }
+    if (this.dirty) requestAnimationFrame(() => this.#tick()); else { this.running = false; this.last = undefined; }
+  }
+  #pace(h) { if (h > 0.25) return; this.slow = this.slow * 0.95 + (h > 0.030 ? 0.05 : 0); if (this.slow > 0.6 && this.scale > 0.8) { this.scale = Math.max(0.8, this.scale * 0.8); this.slow = 0; relay().log("fewer pixels", { scale: +this.scale.toFixed(2) }); } }
+  #step(t, dt) {
+    if (this.phase === "show") { const q = this.show, u = clamp((t - q.t) / 0.75, 0, 1); this.shot.aim = q.from + q.by * smooth(u); this.pull = t - q.t > 0.9 ? clamp((t - q.t - 0.9) / 0.45, 0, 1) * (0.2 + 0.6 * q.shot.V / this.T.cue.vMax) : 0; this.dirty = true; if (t - q.t > 1.45) { const p = this.pull; this.shot.aim = q.shot.aim; this.pull = p; this.#strike(q.shot, this.call); } }
+    if (this.phase === "strike") { this.dirty = true; if (t - this.hitAt.t > 0.085) { const V = this.rec.shot.V / this.T.cue.vMax; this.sound.play("cue", 0.15 + 0.7 * V); this.watchAz = this.shot.aim; this.setPhase("play"); this.cueGone = t; } return; }
+    if (this.phase === "play") {
+      const r = this.rec; this.dirty = true; this.clock += dt * this.rate; poseAt(r, this.clock, this.E, this.pose, this.holes);
+      while (this.nextEvent < r.out.events.length && r.out.events[this.nextEvent].t <= this.clock) { const e = r.out.events[this.nextEvent++]; if (this.rate < 4 || e.drop !== undefined) this.sound.event(e, this.T); }
+      if (this.clock >= r.duration + (r.kind === "replay" ? 0.3 : 0.1)) { if (r.kind !== "replay") poseAt(r, r.duration, this.E, this.pose, this.holes); this.#finish(); }
+    }
+  }
+  #look() {                                                             // plays the stroke ahead for the guide and the loupe
+    const t0 = performance.now(), { st, E } = this, shot = this.full(), G = this.set.guide, rack = st.phase === "break" || (st.game === "snooker" && !st.shots), after = rack || this.slowLook ? 0.15 : G === "long" ? 3 : 0.35;
+    const p = (this.pre = preview(E, st, shot, after)); this.lag = (this.lag ?? 0) * 0.7 + 0.3 * (performance.now() - t0); if (this.lag > 22 && !rack) this.slowLook = true; this.stale = false;   // a crowded table on a slow phone: look less far ahead until the next stroke
+    this.spots = G === "off" ? [] : contacts(E, st, p); this.autoPocket = R.needsPocket(st) ? nearPocket(this.T, st.balls, 8) : undefined;
+    if (R.needsPocket(st) && p.ball === 8) { let b = 9; for (let k = 0; k < 6; k++) { const [hx, hy] = this.T.drops[k], a = Math.abs(wrap(Math.atan2(hy - st.balls.y[8], hx - st.balls.x[8]) - p.onDir)); if (a < b) { b = a; this.autoPocket = k; } } }
+    this.#lines(p, G); this.notify();
+  }
+  #lines(p, G) {
+    const out = [], up = [], show = () => { this.clothLines = out.length / 12; this.scene.setLines([...out, ...up]); }, { st, T } = this, s = st.balls, c = [s.x[st.cue], s.y[st.cue]], z = T.R, balls = R.GAMES[st.game].balls;
+    if (G !== "off" && (st.game === "eight" || st.game === "nine") && st.phase !== "break") for (const i of R.legal(st)) circle(out, s.x[i], s.y[i], T.R * 1.45, 0.0012, CHALK, 0.55, 0.0014, 28);
+    if (st.inHand) { circle(out, ...c, T.R * 1.7, 0.0022, GOLD, 0.9, 0.0014, 32); if (st.inHand === "kitchen") polyline(out, Array.from({ length: 31 }, (_, k) => [T.L / 4, T.W * k / 30]), 0.0014, GOLD, 0.6, { dash: 0.03 }); }
+    if (R.needsPocket(st)) { const k = this.call.pocket ?? this.autoPocket; if (k !== undefined) { const [x, y, r] = this.holes[k]; circle(out, x, y, r + 0.013, 0.004, GOLD, 0.95, T.railZ + 0.008, 40); } }
+    if (G === "off") { polyline(out, [c, [c[0] + Math.cos(p.shot.aim) * 0.4, c[1] + Math.sin(p.shot.aim) * 0.4]], 0.0014, CHALK, 0.6, { fade: 0.2 }); show(); return; }
+    polyline(out, p.path, 0.0014, CHALK, 0.85); const g = p.ghost;
+    if (g) {
+      circle(up, ...g, T.R, 0.0011, CHALK, 0.9, z, 36); const css = linear(balls[p.ball].css), m = Math.max(...css), tone = css.map(v => 0.10 + 0.9 * v / Math.max(0.12, m)), short = G === "short";
+      polyline(out, p.on, 0.0022, tone, 0.95, short ? { max: 0.22 } : {}); polyline(out, p.then, 0.0012, CHALK, 0.5, short ? { max: 0.14 } : { dash: 0.02 });
+      if (!short && p.pocket >= 0) { const [x, y, r] = this.holes[p.pocket]; circle(out, x, y, r + 0.011, 0.003, [0.35, 1, 0.45], 0.9, T.railZ + 0.008, 40); } if (!short && p.cueDown >= 0) { const [x, y, r] = this.holes[p.cueDown]; circle(out, x, y, r + 0.018, 0.003, [1, 0.12, 0.08], 0.9, T.railZ + 0.008, 40); }
+    } else if (p.path.length) circle(up, ...p.path.at(-1), T.R, 0.0011, CHALK, 0.5, z, 36);
+    show();
+  }
+  // the axis the cue lies on, and the point where its leather meets the ball
+  #cue(shot, back) {
+    const { T } = this, s = this.st.balls, i = this.st.cue, a = shot.aim, e = shot.elev, ce = Math.cos(e), se = Math.sin(e), dir = [Math.cos(a) * ce, Math.sin(a) * ce, -se], right = [Math.sin(a), -Math.cos(a), 0], up = [Math.cos(a) * se, Math.sin(a) * se, ce], c = [s.x[i], s.y[i], T.R];
+    const h = Math.sqrt(1 - shot.side ** 2 - shot.vert ** 2), k = 1 + T.cue.dome / T.R, at = (r, v, d) => c.map((x, j) => x + T.R * (right[j] * r + up[j] * v) + dir[j] * d);
+    return { dir, right, up, c, at, touch: at(shot.side, shot.vert, -T.R * h), tip: at(shot.side * k, shot.vert * k, -(T.R + T.cue.dome) * h + T.cue.dome - back) };
+  }
+  #draw(t) {
+    const { phase: P, st, main } = this, aiming = P === "aim"; if (st && aiming && (this.stale || !this.pre)) this.#look();
+    main.resize(this.scale); this.cam = this.#camera(t); const opt = { lines: aiming };
+    if (st && ["aim", "show", "strike"].includes(P)) { const s = this.full(), back = P === "strike" ? (0.02 + 0.24 * this.hitAt.pull) * (1 - clamp((t - this.hitAt.t) / 0.085, 0, 1) ** 2) : 0.02 + 0.24 * this.pull; opt.cue = this.#cue(P === "aim" ? s : { ...this.shot, elev: s.elev }, back); }
+    main.draw(this.cam, this.pose, opt); if (aiming && this.pre) this.#loupes();
+  }
+  #loupes() {
+    const { st, T, pose, pre } = this, s = st.balls, R0 = T.R, shot = this.full(), q = this.#cue(shot, 0), res = Math.min(2, devicePixelRatio || 1) * 1.6;
+    const room = (x, y, a, far) => { const ux = -Math.cos(a), uy = -Math.sin(a); let d = far; if (ux) d = Math.min(d, ((ux > 0 ? T.L : 0) - x) / ux); if (uy) d = Math.min(d, ((uy > 0 ? T.W : 0) - y) / uy); return Math.max(R0, d); };
+    // the white from behind the cue
+    const far = 0.55, tip = this.tip, behind = []; for (let i = 0; i < s.n; i++) if (i !== st.cue && s.st[i] !== GONE && (s.x[i] - q.c[0]) * Math.cos(shot.aim) + (s.y[i] - q.c[1]) * Math.sin(shot.aim) < 0) behind.push(i);
+    tip.resize(res); tip.draw({ eye: q.c.map((v, i) => v - q.dir[i] * far), at: q.c, up: q.up, fov: 2 * Math.atan(1.3 * R0 / far), near: Math.max(0.02, far - room(q.c[0], q.c[1], shot.aim, far) / Math.max(0.2, Math.cos(shot.elev))) }, pose, { hide: behind, clear: true });
+    const S = (v, svg, p) => { const a = v.place(p), w = v.canvas.clientWidth || 1, h = v.canvas.clientHeight || 1; return a ? [a[0] / w * 100, a[1] / h * 100] : [-99, -99]; }, A = (svg, id, o) => { const e = svg.querySelector(id); for (const k in o) e.setAttribute(k, typeof o[k] === "number" ? o[k].toFixed(2) : o[k]); };
+    const g = this.tipSvg, c = S(tip, g, q.at(0, 0, -R0)), m = S(tip, g, q.at(MISCUE, 0, -R0 * 0.866)), d = S(tip, g, q.touch), ax = q.tip.map((v, i) => v + q.dir[i] * 0), a = S(tip, g, ax), e = S(tip, g, ax.map((v, i) => v + q.right[i] * T.cue.tip));
+    A(g, ".mis", { cx: c[0], cy: c[1], r: m[0] - c[0] }); A(g, ".tip", { cx: a[0], cy: a[1], r: e[0] - a[0] }); A(g, ".dot", { cx: d[0], cy: d[1] }); A(g, ".vert", { x1: c[0], x2: c[0] }); A(g, ".level", { y1: c[1], y2: c[1] });
+    // the object ball from along the white's path
+    const hit = pre.ball >= 0, i = hit ? pre.ball : pre.near?.ball, H = this.hitSvg; H.classList.toggle("none", i === undefined); if (i === undefined) { this.hitWidth = 0; return; }
+    const o = [s.x[i], s.y[i], R0], dir = hit ? pre.dir : pre.near.dir, gh = hit ? pre.ghost : pre.near.at, back = 0.6, lift = 0.10, v = this.hit, eye = [o[0] - Math.cos(dir) * back * Math.cos(lift), o[1] - Math.sin(dir) * back * Math.cos(lift), R0 + back * Math.sin(lift)], right = [Math.sin(dir), -Math.cos(dir), 0];
+    v.resize(res); v.draw({ eye, at: o, up: [0, 0, 1], fov: 2 * Math.atan(2.7 * R0 / back), near: Math.max(0.02, back - room(o[0], o[1], dir, back)) }, pose, { hide: [st.cue], lines: this.set.guide === "off" ? 0 : this.clothLines, clear: true });
+    const G = [...gh, R0], gc = S(v, H, G), ge = S(v, H, G.map((x, k) => x + right[k] * R0)), oc = S(v, H, o), oe = S(v, H, o.map((x, k) => x + right[k] * R0)); this.hitWidth = (oe[0] - oc[0]) / R0; // units per metre
+    A(H, ".ghost", { cx: gc[0], cy: gc[1], r: ge[0] - gc[0] }); A(H, ".vert", { x1: oc[0], x2: oc[0], y1: oc[1] - 24, y2: oc[1] + 24 }); const cp = hit ? S(v, H, G.map((x, k) => (x + o[k]) / 2)) : [-99, -99]; A(H, ".dot", { cx: cp[0], cy: cp[1] });
+    const list = hit ? this.spots.slice(0, 4) : []; for (let k = 0; k < 4; k++) { const n = list[k], p = n ? S(v, H, [o[0] - R0 * Math.cos(n.line), o[1] - R0 * Math.sin(n.line), R0]) : [-99, -99]; A(H, `.p${k}`, { cx: p[0], cy: p[1], class: `pocket p${k}${n && Math.abs(n.off) < n.half * 0.85 ? " on" : ""}` }); }
+  }
+
+  // ---- what the buttons show
+  get tipText() { const { side, vert } = this.shot, p = (v) => Math.round(Math.abs(v) / (MISCUE - 0.01) * 100), a = []; if (p(vert) > 1) a.push(`${vert > 0 ? "Top" : "Draw"} ${p(vert)}%`); if (p(side) > 1) a.push(`${side > 0 ? "right" : "left"} ${p(side)}%`); const t = a.join(", "); return t ? t[0].toUpperCase() + t.slice(1) : "Centre ball"; }
+  get hitText() {
+    const p = this.pre; if (!p) return ""; if (p.ball < 0) return p.near ? `Misses by ${(p.near.miss * 1000).toFixed(p.near.miss < 0.01 ? 1 : 0)} mm` : "No ball on this line";
+    const full = 1 - Math.abs(p.off), name = [[1, "Full ball"], [0.75, "¾ ball"], [0.5, "½ ball"], [0.25, "¼ ball"]].find(([v]) => Math.abs(full - v) < 0.012)?.[1] ?? `${Math.round(full * 100)}% of the ball`, deg = p.cut * 180 / Math.PI; return deg < 0.5 ? name : `${name}, cut ${deg < 10 ? deg.toFixed(1) : Math.round(deg)}° ${p.off > 0 ? "left" : "right"}`;
+  }
+  snapshot() {
+    const { st } = this; if (!st) return { phase: this.phase, set: this.set, saved: this.saved }; const call = this.canAim ? this.#called() : this.call, left = (l) => l.filter(i => st.balls.st[i] !== GONE);
+    const rows = st.game === "eight" && st.groups ? [0, 1].map(p => { const g = R.groupLeft(st, p); return g.length ? g : [8]; }) : null, common = st.game === "nine" ? left([1, 2, 3, 4, 5, 6, 7, 8, 9]) : null;
+    return { phase: this.phase, set: this.set, saved: this.saved, game: st.game, who: this.who, names: this.names, strokes: this.strokes, scores: st.scores, turn: st.turn, brk: st.brk, status: this.phase === "think" ? "Computer is thinking" : this.phase === "show" && call.pocket !== undefined ? "Going for the 8" : this.push ? "Push out: anything goes" : R.status(st, call), message: this.message, rows, common, fouls: st.fouls, innings: st.innings, target: st.target,
+      inHand: this.canAim && !!st.inHand, canPush: this.canAim && !!st.canPush, push: this.push, choice: this.phase === "choice" ? st.choice : null, over: this.phase === "over" ? st.over : null, tipText: this.tipText, hitText: this.hitText, V: this.T ? (this.pull ? this.speed(this.pull) : 0) : 0, pull: this.pull, elev: this.full().elev, raised: this.shot.elev, canReplay: !!this.rec && ["aim", "choice", "over"].includes(this.phase), canUndo: !!this.undo && this.who !== "computer" && ["aim", "choice", "over"].includes(this.phase), view: this.set.view, replaying: this.phase === "play" && this.rec?.kind === "replay", fast: this.phase === "play" && this.rate > 3, stats: this.stats[st.game], high: st.high, shots: st.shots };
+  }
+}
