@@ -6,36 +6,39 @@ Play it at <https://austegard.com/games/cues/>. Links can pick a game: `?game=sn
 
 ## Aiming
 
-Tap a ball to aim at it, then drag on the table to turn the cue. Drag the white to place it when it is in hand. The slider raises the cue, which makes the ball swerve (curve) or jump, and the Cue and Top buttons change the view.
+Tap a ball to aim at it, then drag on the table to turn the cue. When you may place the cue ball (the white) yourself, as on the break and after many fouls, drag it. The slider at the bottom raises the back of the cue, which makes the ball curve or jump. The Cue button shows the table from behind the cue, and Top shows the whole table from above.
 
-Three round magnifiers, the loupes, show the stroke up close:
+To shoot, pull down the cue in the strip at the right edge and let go. The further you pull, the harder the stroke; the number shows the cue's speed in metres per second.
 
-- **Left loupe: where the tip lands.** It looks along the cue at the cue ball. The blue disc is the cue tip at its true size, and the white dot is the point where its curved end touches the ball. Past the dashed ring, half a ball radius from the centre, a real tip would slip, so the game lets you go no further. Drag in the loupe to move the tip, and tap twice to centre it.
-- **Right loupe: where the balls meet.** It looks along the cue ball's path at the ball it will hit. The white circle is the cue ball at the moment of contact and the white dot is the contact point. Drag sideways for the finest aim. The caption gives how much of the ball is hit and the cut angle. Gold rings mark the contacts that send the ball to an open pocket, corrected for throw (friction between the balls pulling the object ball off the line of centres), and turn green when the aim is good enough.
-- **Overhead loupe: where the ball goes.** It looks straight down on the ball you are aiming at and the stretch to the pocket or cushion ahead of it, with the white's direction of travel pointing up. Drag sideways in it to swing the ball's path. The Overhead button hides it.
-- **Guide.** The physics engine plays the stroke ahead of time to draw it, so the line bends when the ball will swerve and the object ball's line includes throw. The Guide button on the table switches it between long, short (up to the contact and 20 cm beyond) and off. Off also removes the gold rings and the cut angle; the right loupe still shows where the balls meet.
-- **Power.** Pull the cue down at the right and let go. The number shows the cue's speed.
+Three round magnifiers, called loupes, show the details:
+
+- **Bottom left: where the tip lands on the cue ball.** Drag in it to move the tip off centre, which gives the ball spin, and tap twice to return to the centre. The blue disc is the tip, drawn to the same scale as the ball, and the small dot in it is the point that touches. Past the dashed ring a real tip would slip off, so the game stops there.
+- **Bottom right: where the cue ball meets the ball you are aiming at.** The circle is the cue ball at the moment of contact and the dot is where the two touch. Drag sideways to aim more finely than you can on the table. The caption says how much of the ball is hit and at what angle it is sent off the cue ball's path (the cut). Gold rings mark the contacts that send it to an open pocket, and a ring turns green when your aim will pot it.
+- **Top right: where that ball goes.** It looks straight down on the ball and the stretch to the pocket or cushion ahead of it. Up is the way the cue ball travels. Drag sideways to swing the ball's path. The Overhead button hides this loupe.
+
+The **guide** is the set of lines on the table that show where the balls will go. The physics engine plays the stroke ahead of time to draw them, so they include spin, curve and the friction between the balls. The Guide button switches between long (the paths for three seconds after the contact), short (up to the contact and about 20 cm beyond) and off, which also removes the gold rings and the cut angle.
 
 ## Physics
 
-There are three tables: a snooker table, also used for English billiards, a pool table for 8-ball and 9-ball, and a carom table without pockets.
+There are three tables: a snooker table, also used for English billiards, a pool table for 8-ball and 9-ball, and a table without pockets for carom billiards.
 
-The engine works in metres, kilograms and seconds, in double precision. Between contacts, a ball's motion is solved exactly (sliding, rolling or flying), so the clock jumps from one event to the next. Contacts are followed in steps of 12.5 microseconds with an elastic force, because in a rack many contacts overlap in time.
+Between contacts, a ball's motion is solved exactly (sliding, rolling or flying), so the clock jumps from one event to the next. Contacts are followed in steps of 12.5 microseconds with an elastic force, because when the racked balls are broken many contacts overlap in time.
 
 | what | how | source |
 | --- | --- | --- |
-| snooker table: cloth friction, bounce of balls and cushions | measured values | Mathavan, Jackson and Parkin: *Application of high-speed imaging to determine the dynamics of billiards* (2009) and *Numerical simulations of the frictional collisions of solid balls on a rough surface* (2014) |
-| all tables: how a ball leaves a cushion | impulse equations, with the cushion touching the ball above its middle | the same authors: *A theoretical analysis of billiard ball dynamics under cushion impacts* (2010) |
-| pool table: cloth, and cushions fitted so that a ball travels as many table lengths as in his note TP B.6, within 4% from 1.5 to 20 mph; all tables: throw and squirt (side spin pushing the cue ball off the cue's line) | measured values and formulas | Dave Alciatore, <https://billiards.colostate.edu> |
-| carom table | pool values, adjusted by hand to run faster, as on a heated table | estimate |
+| snooker table: cloth friction, bounce between balls, and cushions up to 2 m/s | measured values | Mathavan, Jackson and Parkin: *Application of high-speed imaging to determine the dynamics of billiards* (2009) and *Numerical simulations of the frictional collisions of solid balls on a rough surface* (2014) |
+| pool table: cloth friction and bounce between balls | measured values | Dave Alciatore, <https://billiards.colostate.edu> |
+| pool table: cushions | fitted so that a ball rolls as many table lengths as he calculates, within 4% from 0.7 to 9 m/s | Alciatore, [TP B.6](https://billiards.colostate.edu/technical_proofs/new/TP_B-6.pdf) |
+| all tables: how a ball leaves a cushion | impulse equations, with the cushion touching the ball above its middle | Mathavan, Jackson and Parkin: *A theoretical analysis of billiard ball dynamics under cushion impacts* (2010) |
+| all tables: throw (friction between two balls turning the struck one slightly off its line) and squirt (side spin pushing the cue ball off the cue's line) | formulas | Alciatore |
 
-Two things were set by hand to match typical table speeds: the cue speed at full power, and, on the snooker and carom tables, how much speed a cushion takes from a fast ball.
+The rest is set by hand to match typical tables: the cue speed at full power, how much more a snooker cushion takes from a ball faster than 2 m/s, and the carom table, which starts from the pool values and runs faster, because carom tables are usually heated.
 
-Not modelled: cloth nap and wear, dirty or unequal balls, chalk, a bending cue, and balls bouncing off the top of the cushion back onto the table.
+Not modelled: cloth nap and wear, dirty or unequal balls, chalk, and a bending cue. A ball that flies over a cushion always leaves the table.
 
-## Keeping it smooth
+## If it stutters
 
-The page draws only when something changes. The loupes are redrawn when the aim changes, and each pixel of the cloth looks only at the balls near enough to shade it. If a quarter of the frames arrive late, the picture drops to fewer pixels and the loupes are redrawn one per frame. With `?log=1` in the address the page shows its log, including how many frames came late in each stroke.
+When a quarter of the animation's frames arrive late, the page draws the table in fewer pixels and updates the loupes in turn, until it is reloaded. To see what is happening, add `?log=1` to the address: the page then shows its log, with the number of late frames after each stroke.
 
 ## Rules
 
