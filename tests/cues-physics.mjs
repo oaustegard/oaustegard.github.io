@@ -48,6 +48,11 @@ test('a steep cue jumps over a ball, a level one does not', () => {
 test('full power crosses the table 3 to 6 times', () => {
   for (const [id, E] of Object.entries(ENGINES)) { const { T } = E, s = P.newBalls(1, T.R); s.x[0] = T.L * 0.2; s.y[0] = T.W * 0.37; s.st[0] = P.REST; E.strike(s, shot({ V: T.cue.vMax })); let d = 0, x = s.x[0]; E.simulate(s, { record: { frame(s) { d += Math.abs(s.x[0] - x); x = s.x[0]; } } }); within(d / T.L, 3, 6, id); }
 });
+test('pool: a ball rolled up and down the table goes as far as in Alciatore, TP B.6', () => {
+  const E = pool, { T } = E; for (const [mph, want] of [[1.5, 0.903], [3, 1.684], [7, 3.005], [12, 3.69], [20, 4.715]]) {
+    const v = mph * 0.44704, s = P.newBalls(1, T.R); s.x[0] = T.R + 0.001; s.y[0] = T.W * 0.3; s.vx[0] = v; s.wy[0] = v / T.R; s.st[0] = P.ROLL; const n = E.simulate(s).events.filter(e => e.wall === 0).length, at = (s.x[0] - T.R) / (T.L - T.D); within((n + (n % 2 ? 1 - at : at)) / want, 0.96, 1.04, `${mph} mph, share of the published distance`);
+  }
+});
 test('the same stroke gives the same table to the last digit', () => {
   const play = () => { const st = R.create('eight', {}, 9), o = openingShot(st, P.rng(1)); R.place(st, ...o.place); pool.strike(st.balls, o.shot); pool.simulate(st.balls); return [...st.balls.x, ...st.balls.y]; }; assert.deepEqual(play(), play());
 });

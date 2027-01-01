@@ -29,7 +29,7 @@ const SPECS = {
   pool: {
     L: 2.54, W: 1.27, R: 0.028575, M: 0.170, pocketStyle: "cut", mouthC: 0.121, mouthM: 0.131, cutC: 38, cutM: 76, rho: 0.006, shelfC: 0.040, shelfM: 0.006,
     nose: 1.27,
-    P: { muS: 0.20, aRoll: 0.098, aSpin: 10.9, eBB: 0.94, eC: 0.92, eCv: 0.035, eMin: 0.72, muC: 0.16 },             // A
+    P: { muS: 0.20, aRoll: 0.098, aSpin: 10.9, eBB: 0.94, eC: 0.76, eCv: 0, eMin: 0.76, muC: 0.16 },                 // A; cushion fitted to the table lengths of his TP B.6
     cue: { mass: 0.54, tip: 0.0064, dome: 0.0098, end: 30, vMax: 6.6 },
   },
   carom: {

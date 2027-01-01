@@ -5,6 +5,9 @@
 export const N = 22;
 const f = (v) => { const s = String(v); return /[.e]/.test(s) ? s : s + ".0"; };
 const v3 = (a) => `vec3f(${a.map(f).join(",")})`;
+// A grid over the table that says which balls lie near each cell, one bit per ball. A pixel then looks only at the
+// balls that can shade it, instead of at all of them.
+const GX = 32, GY = 16, EDGE = 0.2, NEAR2 = 0.03;                     // NEAR2: the square of how far a ball's shadow reaches
 const CUSH = 0.05, RAIL = 0.105, DROP_Z = -0.13, LAMP_Z = 1.35;
 const LOOK = {                                                        // linear light
   snooker: { woodA: [0.046, 0.0135, 0.0060], woodB: [0.125, 0.042, 0.0165], line: 1, sights: 0, shaft: [0.60, 0.43, 0.22], butt: [0.012, 0.009, 0.008], tip: 0.0048, end: 0.0143 },
@@ -26,9 +29,11 @@ const LAMPS = array<vec2f, 6>(${lamps.map(l => `vec2f(${f(l[0])},${f(l[1])})`).j
 const ARCS = array<vec3f, 12>(${(P ? arcs : Array(12).fill([9, 9, 0.01])).map(v3).join(",")});
 const HOLES = array<vec3f, 6>(${(P ? holes : Array(6).fill([9, 9, 0.01])).map(v3).join(",")});
 const NOSE_C = ${f(T.noseC)}; const NOSE_M = ${f(T.noseM)};
-struct Frame { vp: mat4x4f, eye: vec4f, misc: vec4f, view: vec4f, cloth: vec4f, balls: array<vec4f, ${N}>, quat: array<vec4f, ${N}>, skin: array<vec4f, ${N}> };
+struct Frame { vp: mat4x4f, eye: vec4f, misc: vec4f, view: vec4f, cloth: vec4f, balls: array<vec4f, ${N}>, quat: array<vec4f, ${N}>, skin: array<vec4f, ${N}>, cells: array<vec4u, ${GX * GY / 4}> };
 @group(0) @binding(0) var<uniform> F: Frame;
 fn count() -> i32 { return i32(F.misc.y); }
+fn around(p: vec2f) -> u32 { let g = vec2u(clamp((p + ${f(EDGE)}) * vec2f(${f(GX)} / (L + ${f(2 * EDGE)}), ${f(GY)} / (W + ${f(2 * EDGE)})), vec2f(0.0), vec2f(${f(GX - 1)}, ${f(GY - 1)}))); let k = g.y * ${GX}u + g.x; return F.cells[k >> 2u][k & 3u]; }
+fn rim(p: vec2f) -> f32 { return min(min(p.x, L - p.x), min(p.y, W - p.y)); }
 fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 fn noise(p: vec2f) -> f32 { let i = floor(p); let g = fract(p); let u = g * g * (3.0 - 2.0 * g);
   return mix(mix(hash(i), hash(i + vec2f(1.0, 0.0)), u.x), mix(hash(i + vec2f(0.0, 1.0)), hash(i + vec2f(1.0, 1.0)), u.x), u.y); }
@@ -39,8 +44,8 @@ fn hide(p: vec3f, l: vec3f, aL: f32, b: vec3f) -> f32 {     // how much of a lam
   return (1.0 - smoothstep(abs(aB - aL), aB + aL, g)) * min(1.0, (aB * aB) / (aL * aL));
 }
 fn light(p: vec3f, n: vec3f, own: i32) -> f32 {
-  var near = 0u; let c = count();
-  for (var i = 0; i < c; i++) { let b = F.balls[i]; let d = b.xy - p.xy; let h = max(0.0, b.z - R); if (i != own && b.w > 0.0 && dot(d, d) < 0.03 + h && b.z + R > p.z) { near |= 1u << u32(i); } }
+  var near = 0u; var some = around(p.xy);
+  while (some != 0u) { let i = firstTrailingBit(some); some &= some - 1u; let b = F.balls[i]; let d = b.xy - p.xy; let h = max(0.0, b.z - R); if (i32(i) != own && dot(d, d) < ${f(NEAR2)} + h && b.z + R > p.z) { near |= 1u << i; } }
   var e = 0.0;
   for (var k = 0; k < 6; k++) {
     let q = vec3f(LAMPS[k], LAMP_Z) - p; let d = length(q); let l = q / d; let nl = dot(n, l) * 0.94 + 0.06; if (nl <= 0.0) { continue; }
@@ -118,13 +123,14 @@ fn mark(d: f32, half: f32, w: f32) -> f32 { return clamp((half - abs(d)) / w + 0
 @fragment fn fs(v: V) -> @location(0) vec4f {
   let p = v.p; let e = normalize(F.eye.xyz - p); let n = normalize(v.n); let w = max(1e-5, length(fwidth(p.xy)) * 0.75); var c = vec3f(0.0); let cloth = F.cloth.rgb;
   if (v.id == 0u) {
-    let h = hole(p.xy); let edge = clamp(h / w + 0.5, 0.0, 1.0); if (edge <= 0.0) { discard; }
+    let inside = rim(p.xy) > 0.12; var h = 1.0; var s = 1.0; if (!inside) { h = hole(p.xy); s = shut(p.xy); }   // pockets and cushions matter only near the edge
+    let edge = clamp(h / w + 0.5, 0.0, 1.0); if (edge <= 0.0) { discard; }
     let fine = 1.0 / (1.0 + w * 900.0); let nap = noise(p.xy * vec2f(700.0, 1100.0)) - 0.5; let wash = noise(p.xy * 7.0) - 0.5;
     c = cloth * (1.0 + 0.42 * nap * fine + 0.07 * wash); var line = 0.0;
     ${marks}
     c = mix(c, vec3f(0.62, 0.66, 0.60), 0.85 * line);
-    let s = shut(p.xy); let under = mix(0.30, 1.0, smoothstep(-0.004, 0.050, s)); let sheen = pow(1.0 - max(0.0, e.z), 4.0) * 0.55;
-    var ao = 1.0; let m = count(); for (var i = 0; i < m; i++) { let b = F.balls[i]; if (b.w > 0.0 && b.z > 0.0) { ao *= 1.0 - 0.62 * exp(-dot(p.xy - b.xy, p.xy - b.xy) / (0.32 * R * R)) * exp(-max(0.0, b.z - R) * 40.0); } }
+    let under = mix(0.30, 1.0, smoothstep(-0.004, 0.050, s)); let sheen = pow(1.0 - max(0.0, e.z), 4.0) * 0.55;
+    var ao = 1.0; var m = around(p.xy); while (m != 0u) { let b = F.balls[firstTrailingBit(m)]; m &= m - 1u; if (b.z > 0.0) { ao *= 1.0 - 0.62 * exp(-dot(p.xy - b.xy, p.xy - b.xy) / (0.32 * R * R)) * exp(-max(0.0, b.z - R) * 40.0); } }
     c = c * (light(p, vec3f(0.0, 0.0, 1.0), -1) * (1.0 + sheen) * under + 0.10 * under * ao) * vec3f(1.0, 0.985, 0.95) * mix(0.55, 1.0, ao);
     c *= mix(0.25, 1.0, smoothstep(0.0, 0.012, h));
     return vec4f(film(c).rgb, edge);
@@ -166,7 +172,7 @@ struct O { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) r
 @vertex fn vs(@builtin(vertex_index) k: u32, @location(0) a: vec4f, @location(1) b: vec4f, @location(2) c: vec4f) -> O {
   let q = vec2f(f32(k & 1u), f32((k >> 1u) & 1u) * 2.0 - 1.0); let d = b.xyz - a.xyz; let len = length(d); let u = d / max(len, 1e-6);
   let m = mix(a.xyz, b.xyz, q.x); let eye = normalize(F.eye.xyz - m); let flat = abs(u.z) < 0.5 && a.z < 0.01;
-  let s = select(normalize(cross(u, eye)), normalize(vec3f(-u.y, u.x, 0.0) + vec3f(0.0, 0.0, 1e-9)), flat); let px = length(F.eye.xyz - m) * F.view.w; let hw = max(a.w, px * 0.75);
+  let s = select(normalize(cross(u, eye)), normalize(vec3f(-u.y, u.x, 0.0) + vec3f(0.0, 0.0, 1e-9)), flat); let px = length(F.eye.xyz - m) * F.view.w; let hw = max(a.w, px * (0.75 + F.misc.w));
   var o: O; o.pos = F.vp * vec4f(m + u * hw * (q.x * 2.0 - 1.0) + s * q.y * hw, 1.0); o.uv = vec2f(q.x, q.y); o.rgba = c * vec4f(1.0, 1.0, 1.0, min(1.0, a.w / hw + 0.25)); return o;
 }
 @fragment fn fs(o: O) -> @location(0) vec4f { let a = 1.0 - smoothstep(0.55, 1.0, abs(o.uv.y)); return vec4f(o.rgba.rgb * o.rgba.a * a, o.rgba.a * a); }`;
@@ -203,7 +209,6 @@ function tableMesh(T, HOLES) {
   const { L, W, noseZ, railZ } = T, out = [];                          // x y z nx ny nz id
   const tri = (...p) => { for (const q of p) out.push(...q); }, quad = (a, b, c, d) => tri(a, b, c, a, c, d);
   const plate = (x0, y0, x1, y1, z, id) => quad([x0, y0, z, 0, 0, 1, id], [x1, y0, z, 0, 0, 1, id], [x1, y1, z, 0, 0, 1, id], [x0, y1, z, 0, 0, 1, id]);
-  plate(-0.09, -0.09, L + 0.09, W + 0.09, 0, 0); plate(-30, -30, L + 30, W + 30, -0.85, 5);
   // cushions: a profile (distance behind the nose, height) swept along the nose and round into the pockets. Each
   // point of the path may stop at depth hi, so that the two sides of a pocket jaw meet in a mitre.
   const prof = [[0.016, 0], [0.004, 0.73 * noseZ], [0, 0.91 * noseZ], [0.0006, noseZ + 0.0015], [0.006, noseZ + 0.0032], [CUSH, railZ - 0.0004]];
@@ -261,6 +266,7 @@ function tableMesh(T, HOLES) {
       }
     }
   });
+  plate(-0.09, -0.09, L + 0.09, W + 0.09, 0, 0); plate(-30, -30, L + 30, W + 30, -0.85, 5);   // the bed and the floor last: what the rails and the bed hide is then not shaded at all
   const table = out.length / 7;
   // the lamps: a bright panel under a dark shade. Left out when the eye is above them.
   const hx = 0.46 * L / 3.569, hy = 0.2 * W / 1.778; for (const cx of [L / 6, L / 2, 5 * L / 6]) for (const q of [-0.186, 0.186]) {
@@ -313,8 +319,9 @@ export class Scene {
   static async create(device, T, marks) {
     const s = new Scene(), B = GPUBufferUsage, look = LOOK[T.id], holes = pocketHoles(T), C = common(T, holes); s.device = device; s.T = T; s.format = navigator.gpu.getPreferredCanvasFormat();
     const buf = (data, usage) => { const b = device.createBuffer({ size: (data.byteLength ?? data) + 3 & ~3, usage: usage | B.COPY_DST }); if (data.byteLength) device.queue.writeBuffer(b, 0, data); return b; }; s.buf = buf;
-    const sp = sphere(), tm = tableMesh(T, holes), cm = cueMesh(); s.nIx = sp.ix.length; s.nTable = tm.table; s.nAll = tm.v.length / 7; s.nCue = cm.length / 3;
-    s.bSphere = buf(sp.v, B.VERTEX); s.bIx = buf(sp.ix, B.INDEX); s.bTable = buf(tm.v, B.VERTEX); s.bCue = buf(cm, B.VERTEX); s.maxLines = 6000; s.bLines = buf(s.maxLines * 48, B.VERTEX); s.uCue = buf(32, B.UNIFORM);
+    const sp = sphere(), few = sphere(30, 18), tm = tableMesh(T, holes), cm = cueMesh(); s.nIx = sp.ix.length; s.nTable = tm.table; s.nAll = tm.v.length / 7; s.nCue = cm.length / 3;
+    s.bSphere = buf(sp.v, B.VERTEX); s.bIx = buf(sp.ix, B.INDEX); s.bFew = buf(few.v, B.VERTEX); s.iFew = buf(few.ix, B.INDEX); s.nFew = few.ix.length;   // few: a lighter ball for views where balls are small
+    s.bTable = buf(tm.v, B.VERTEX); s.bCue = buf(cm, B.VERTEX); s.maxLines = 6000; s.bLines = buf(s.maxLines * 48, B.VERTEX); s.uCue = buf(32, B.UNIFORM);
     s.atlas = atlas(device); s.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" });
     const VS = GPUShaderStage.VERTEX, FS = GPUShaderStage.FRAGMENT; s.layout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VS | FS, buffer: {} }, { binding: 1, visibility: FS, texture: {} }, { binding: 2, visibility: FS, sampler: {} }, { binding: 3, visibility: VS | FS, buffer: {} }] });
     const layout = device.createPipelineLayout({ bindGroupLayouts: [s.layout] }), ds = (write, cmp = "less") => ({ format: "depth24plus", depthWriteEnabled: write, depthCompare: cmp }), over = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
@@ -332,27 +339,34 @@ export class Scene {
   setCloth(rgb) { this.cloth = rgb; const film = (c) => { const x = c * 0.5 * this.exposure; return Math.pow(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 1 / 2.2); }; this.tint = { r: film(rgb[0]), g: film(rgb[1]), b: film(rgb[2]), a: 1 }; }
   setLines(arr) { this.nLines = Math.min(this.maxLines, arr.length / 12); if (this.nLines) this.device.queue.writeBuffer(this.bLines, 0, arr instanceof Float32Array ? arr : new Float32Array(arr), 0, this.nLines * 12); }
   view(canvas) { return new View(this, canvas); }
-  destroy() { for (const b of [this.bSphere, this.bIx, this.bTable, this.bCue, this.bLines, this.uCue, this.atlas]) b.destroy(); }
+  destroy() { for (const b of [this.bSphere, this.bIx, this.bFew, this.iFew, this.bTable, this.bCue, this.bLines, this.uCue, this.atlas]) b.destroy(); }
 }
 
 export class View {
   constructor(scene, canvas) {
     this.scene = scene; this.canvas = canvas; this.ctx = canvas.getContext("webgpu"); this.ctx.configure({ device: scene.device, format: scene.format, alphaMode: "opaque" });
-    this.frame = new Float32Array(16 + 16 + 3 * N * 4); this.u = scene.buf(this.frame.byteLength, GPUBufferUsage.UNIFORM);
+    this.frame = new Float32Array(16 + 16 + 3 * N * 4 + GX * GY); this.cells = new Uint32Array(this.frame.buffer, (32 + N * 12) * 4); this.u = scene.buf(this.frame.byteLength, GPUBufferUsage.UNIFORM);
     this.bind = scene.device.createBindGroup({ layout: scene.layout, entries: [{ binding: 0, resource: { buffer: this.u } }, { binding: 1, resource: scene.atlas.createView() }, { binding: 2, resource: scene.sampler }, { binding: 3, resource: { buffer: scene.uCue } }] });
   }
   resize(scale) {
     const w = Math.max(1, Math.round(this.canvas.clientWidth * scale)), h = Math.max(1, Math.round(this.canvas.clientHeight * scale)); if (this.canvas.width === w && this.canvas.height === h && this.msaa) return;
     this.canvas.width = w; this.canvas.height = h; this.msaa?.destroy(); this.depth?.destroy(); const t = (format) => this.scene.device.createTexture({ size: [w, h], sampleCount: 4, format, usage: GPUTextureUsage.RENDER_ATTACHMENT }); this.msaa = t(this.scene.format); this.depth = t("depth24plus");
   }
-  // pose: { pos: x y z visible, quat } per ball; opt: { lines: true or how many, cue: { tip, dir }, hide: balls left out, clear: a cloth-coloured background }
+  #sort() {                                                             // which balls are near each cell of the grid
+    const { frame: q, cells } = this, { L, W, R } = this.scene.T, cx = (L + 2 * EDGE) / GX, cy = (W + 2 * EDGE) / GY, lim = (v, n) => Math.max(0, Math.min(n - 1, Math.floor(v))); cells.fill(0);
+    for (let i = 0; i < this.scene.n; i++) {
+      const a = 32 + i * 4; if (!(q[a + 3] > 0)) continue; const x = q[a] + EDGE, y = q[a + 1] + EDGE, r = Math.sqrt(NEAR2 + Math.max(0, q[a + 2] - R)), y1 = lim((y + r) / cy, GY), x1 = lim((x + r) / cx, GX);
+      for (let j = lim((y - r) / cy, GY); j <= y1; j++) for (let k = lim((x - r) / cx, GX); k <= x1; k++) { const dx = Math.max(0, k * cx - x, x - (k + 1) * cx), dy = Math.max(0, j * cy - y, y - (j + 1) * cy); if (dx * dx + dy * dy <= r * r * 1.0001) cells[j * GX + k] |= 1 << i; }
+    }
+  }
+  // pose: { pos: x y z visible, quat } per ball; opt: { lines: true or how many, cue: { tip, dir }, hide: balls left out, clear: a cloth-coloured background, near: balls fill the view, bold: pixels added to every line }
   draw(cam, pose, opt = {}) {
     const s = this.scene, { frame, canvas } = this, aspect = canvas.width / canvas.height, vp = viewProj(cam, aspect); this.vp = vp; this.cam = cam;
-    frame.set(vp.M, 0); frame.set([...cam.eye, 1, 0, s.n, s.exposure, 0, 0, 0, aspect, 2 * Math.tan(cam.fov / 2) / canvas.height, ...s.cloth, 0], 16); frame.set(pose.pos, 32); frame.set(pose.quat, 32 + N * 4); frame.set(s.skin, 32 + N * 8);
-    for (const i of opt.hide ?? []) frame[32 + i * 4 + 3] = 0; s.device.queue.writeBuffer(this.u, 0, frame);
+    frame.set(vp.M, 0); frame.set([...cam.eye, 1, 0, s.n, s.exposure, opt.bold ?? 0, 0, 0, aspect, 2 * Math.tan(cam.fov / 2) / canvas.height, ...s.cloth, 0], 16); frame.set(pose.pos, 32); frame.set(pose.quat, 32 + N * 4); frame.set(s.skin, 32 + N * 8);
+    for (const i of opt.hide ?? []) frame[32 + i * 4 + 3] = 0; this.#sort(); s.device.queue.writeBuffer(this.u, 0, frame);
     if (opt.cue) s.device.queue.writeBuffer(s.uCue, 0, new Float32Array([...opt.cue.tip, 1, ...opt.cue.dir, 1]));
     const enc = s.device.createCommandEncoder(), p = enc.beginRenderPass({ colorAttachments: [{ view: this.msaa.createView(), resolveTarget: this.ctx.getCurrentTexture().createView(), clearValue: opt.clear ? s.tint : s.dark, loadOp: "clear", storeOp: "discard" }], depthStencilAttachment: { view: this.depth.createView(), depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" } });
-    p.setBindGroup(0, this.bind); p.setPipeline(s.pBalls); p.setVertexBuffer(0, s.bSphere); p.setIndexBuffer(s.bIx, "uint16"); p.drawIndexed(s.nIx, s.n);
+    p.setBindGroup(0, this.bind); p.setPipeline(s.pBalls); p.setVertexBuffer(0, opt.near ? s.bSphere : s.bFew); p.setIndexBuffer(opt.near ? s.bIx : s.iFew, "uint16"); p.drawIndexed(opt.near ? s.nIx : s.nFew, s.n);
     if (opt.cue) { p.setPipeline(s.pCue); p.setVertexBuffer(0, s.bCue); p.draw(s.nCue); }
     p.setPipeline(s.pTable); p.setVertexBuffer(0, s.bTable); p.draw(cam.eye[2] < LAMP_Z - 0.05 && !opt.clear ? s.nAll : s.nTable);
     const lines = opt.lines === true ? s.nLines : Math.min(s.nLines, opt.lines || 0); if (lines) { p.setPipeline(s.pLines); p.setVertexBuffer(0, s.bLines); p.draw(4, lines); }

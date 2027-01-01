@@ -1,7 +1,7 @@
 // The sounds of a stroke, synthesized. Nothing plays until the first press on the page.
 // Solid balls do not ring at a pitch anyone can hear: what reaches the ear is one short knock. So each sound is the
 // push of the contact itself (shorter means brighter) and a body whose tones die out within a few thousandths of a second.
-const P = 2 * Math.PI, TAKES = 4;
+const P = 2 * Math.PI, TAKES = 4, VOICES = 16;
 // push: contact time in s; body: [Hz, level, decay in s]; air: [level, decay in s, low-pass in Hz] of the noise around it
 const KINDS = {
   ball: { len: 0.05, push: [0.00034, 1.0], body: [[780, 0.42, 0.0030], [1240, 0.50, 0.0022], [1870, 0.34, 0.0014], [260, 0.16, 0.006]], air: [0.20, 0.005, 1800] },
@@ -28,11 +28,14 @@ export class Sound {
     if (!this.ac) { const AC = window.AudioContext ?? window.webkitAudioContext; if (!AC) return; this.ac = new AC(); this.out = this.ac.createDynamicsCompressor(); this.out.threshold.value = -9; this.out.ratio.value = 8; this.out.attack.value = 0.001; this.out.release.value = 0.08; this.out.connect(this.ac.destination); this.#make(); }
     if (this.ac.state !== "running") this.ac.resume().catch(() => {});
   }
-  #make() { const r = this.ac.sampleRate; this.b = {}; for (const k in KINDS) this.b[k] = Array.from({ length: TAKES }, () => { const d = knock(k, r), b = this.ac.createBuffer(1, d.length, r); b.getChannelData(0).set(d); return b; }); }
+  #make() { const r = this.ac.sampleRate; this.b = {}; for (const k in KINDS) this.b[k] = Array.from({ length: TAKES }, () => { const d = knock(k, r), b = this.ac.createBuffer(1, d.length, r); b.getChannelData(0).set(d); return b; });
+    // A fixed set of voices, used in turn: a filter and a gain made for every knock would stay in the audio graph long after it.
+    this.voices = Array.from({ length: VOICES }, () => { const f = this.ac.createBiquadFilter(), g = this.ac.createGain(); f.type = "lowpass"; f.Q.value = 0.5; f.connect(g).connect(this.out); return { f, g, until: 0 }; });
+  }
   // v: loudness, 0 to 1. Softer is duller too, as the contact lasts longer. wait: seconds from now.
   play(kind, v = 1, rate = 1, wait = 0) {
-    if (!this.on || this.ac?.state !== "running" || v < 0.004) return; const { ac } = this, s = ac.createBufferSource(), g = ac.createGain(), f = ac.createBiquadFilter(), l = Math.min(1, v);
-    s.buffer = this.b[kind][Math.random() * TAKES | 0]; s.playbackRate.value = rate * (0.97 + Math.random() * 0.06); f.type = "lowpass"; f.Q.value = 0.5; f.frequency.value = 900 + 4600 * l; g.gain.value = 0.8 * l; s.connect(f).connect(g).connect(this.out); s.start(ac.currentTime + wait);
+    if (!this.on || this.ac?.state !== "running" || v < 0.004) return; const { ac } = this, s = ac.createBufferSource(), l = Math.min(1, v), at = ac.currentTime + wait, q = this.voices.reduce((a, b) => (b.until < a.until ? b : a));
+    s.buffer = this.b[kind][Math.random() * TAKES | 0]; s.playbackRate.value = rate * (0.97 + Math.random() * 0.06); q.f.frequency.value = 900 + 4600 * l; q.g.gain.value = 0.8 * l; q.until = at + s.buffer.duration / s.playbackRate.value; s.connect(q.f); s.onended = () => s.disconnect(); s.start(at);
   }
   // the sounds of one event of a stroke; bigger balls knock lower
   event(e, T, wait = 0) {

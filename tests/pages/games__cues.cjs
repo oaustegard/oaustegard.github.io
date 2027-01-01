@@ -77,6 +77,30 @@ module.exports = {
       expect(ms[0]).toBeLessThan(10); expect(ms[1]).toBeLessThan(20); expect(errors(log)).toEqual([]);
     },
   }, {
+    name: 'the guide and the overhead loupe can be switched from the table, and off means no help at all', init, phone: true, url: '/games/cues/?game=eight&play=solo',
+    async run({ page, expect, log }) {
+      await ready(page); await page.evaluate(() => { const s = cues.st, b = s.balls; s.phase = 'play'; s.inHand = null; for (let i = 2; i < 16; i++) b.st[i] = 3; [b.x[0], b.y[0], b.x[1], b.y[1]] = [0.9, 0.6, 1.5, 0.75]; cues.next(); cues.blend = null; cues.aimBall(1); });
+      const idle = () => page.waitForFunction(() => !cues.running && !cues.stale); await idle(); await page.evaluate(() => cues.slip(0.02)); const seen = () => page.evaluate(() => { const s = cues.st.balls, c = cues.overCanvas, q = cues.over.place([s.x[1], s.y[1], 0]), d = cues.area; return { lines: cues.scene.lines.length, rings: cues.spots.length, in: Math.hypot(q[0] / c.clientWidth - 0.5, q[1] / c.clientHeight - 0.5), below: q[1] > c.clientHeight / 2, far: d.r }; });
+      await idle(); const long = await seen(); expect(long.rings).toBeGreaterThan(0); expect(long.in).toBeLessThan(0.5); expect(long.below).toBe(true); expect(long.far).toBeLessThan(1.4); await expect(page.locator('.cap.hit')).toContainText('cut');
+      const guide = page.locator('.opts button', { hasText: 'Guide' }), above = page.locator('.opts button', { hasText: 'Overhead' }); await guide.click(); await expect(guide).toContainText('Short'); await idle(); const short = await seen(); expect(short.lines).toBeLessThan(long.lines);
+      await guide.click(); await expect(guide).toContainText('Off'); await idle(); const off = await seen(); expect([off.lines, off.rings]).toEqual([0, 0]); await expect(page.locator('.cap.hit')).not.toContainText('cut'); await page.reload(); await ready(page); expect(await page.evaluate(() => cues.set.guide)).toBe('off');
+      await expect(page.locator('.above')).not.toHaveClass(/away/); await above.click(); await expect(page.locator('.above')).toHaveClass(/away/); await above.click(); await expect(page.locator('.above')).not.toHaveClass(/away/);
+      const aim = () => page.evaluate(() => cues.shot.aim), a = await aim(), box = await page.locator('.loupe.over').boundingBox(); await page.mouse.move(box.x + 60, box.y + 60); await page.mouse.down(); await page.mouse.move(box.x + 90, box.y + 60, { steps: 4 }); await page.mouse.up(); expect(Math.abs(await aim() - a)).toBeGreaterThan(1e-4); expect(errors(log)).toEqual([]);
+    },
+  }, {
+    name: 'after a stroke the camera stays down for the contact and then rises slowly; nothing piles up over ten strokes', init: init + `
+      window.made = 0; for (const k of ['createBiquadFilter', 'createGain']) { const f = BaseAudioContext.prototype[k]; BaseAudioContext.prototype[k] = function () { made++; return f.call(this); }; }`, url: '/games/cues/?game=eight&play=solo',
+    async run({ page, expect, log }) {
+      await ready(page); await page.keyboard.press('Shift'); const path = await page.evaluate(async () => {
+        const frame = () => new Promise(r => requestAnimationFrame(r)), out = []; await cues.sound.ac.resume(); for (let t0 = performance.now(), l = t0, slow = false; performance.now() - t0 < 4000 && !(slow && performance.now() - l < 50);) { cues.touch(); await frame(); slow ||= performance.now() - l > 500; l = performance.now(); }   // software graphics freeze once, for seconds, soon after the browser starts
+        cues.pull = 0.9; cues.release(); while (cues.phase !== 'play') await frame(); for (let t0 = performance.now(), t; (t = (performance.now() - t0) / 1000) < 5 && cues.phase === 'play';) { out.push([t, cues.clock - cues.rec.out.tFirst, ...cues.cam.eye]); await frame(); } return out;
+      });
+      const touch = path.find(p => p[1] >= 0), up = (p) => p[4]; expect(up(touch)).toBeLessThan(up(path[0]) + 0.05); expect(up(path.at(-1))).toBeGreaterThan(up(path[0]) + 1.5);
+      const moving = path.filter(p => up(p) > up(path[0]) + 0.02 && up(p) < up(path.at(-1)) - 0.02); expect(moving.at(-1)[0] - moving[0][0]).toBeGreaterThan(1.6);
+      const made = await page.evaluate(async () => { const frame = () => new Promise(r => requestAnimationFrame(r)), n = made; for (let k = 0; k < 10; k++) { cues.pull = 0.6; if (cues.phase === 'aim') cues.release(); while (cues.phase !== 'play') await frame(); await frame(); for (const e of cues.rec.out.events) cues.sound.event(e, cues.T); cues.clock = 1e3; while (cues.phase === 'play') await frame(); if (cues.phase === 'over') await cues.start(); while (cues.phase !== 'aim') await frame(); } return made - n; });
+      expect(made).toBe(0); expect(errors(log)).toEqual([]);
+    },
+  }, {
     name: 'every script of the game is kept for offline play',
     async run({ expect, SITE }) {
       const fs = require('fs'), dir = SITE + '/games/cues/', list = fs.readFileSync(dir + 'sw.js', 'utf8').match(/const FILES = \[([^\]]+)\]/)[1].match(/'[^']+'/g).map(s => s.slice(1, -1));
