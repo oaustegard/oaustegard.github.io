@@ -231,7 +231,7 @@ export function createEngine(T) {
     let inContact = false, flying = false;
     const noteHit = (i, j, vn) => {
       if (out.first < 0 && (i === cue || j === cue)) { out.first = i === cue ? j : i; out.tFirst = s.t; }
-      events.push({ t: s.t, hit: i < j ? [i, j] : [j, i], v: vn });
+      events.push({ t: s.t, hit: i < j ? [i, j] : [j, i], v: Math.max(0, vn) });   // in a cluster, balls can be parting by a hair when their contact is noted
     };
     const bounce = (i, nx, ny) => {
       if (s.vx[i] * nx + s.vy[i] * ny <= 0) return;

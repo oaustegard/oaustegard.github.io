@@ -40,7 +40,8 @@ export class App {
       this.device?.addEventListener?.("uncapturederror", (e) => relay().error("webgpu", { message: String(e.error?.message).slice(0, 400) }));
       this.device?.lost.then((i) => { relay().error("device lost", { reason: i.reason, message: i.message }); if (i.reason === "destroyed") return; if (sessionStorage.getItem("cues-lost")) sessionStorage.setItem("cues-flat", "1"); sessionStorage.setItem("cues-lost", "1"); location.reload(); });
     } catch (e) { relay().error("no webgpu", { message: e.message }); }
-    relay().log("open", { gpu: !!this.device, dpr: devicePixelRatio, w: innerWidth, h: innerHeight });
+    relay().log("open", { gpu: !!this.device, dpr: devicePixelRatio, w: innerWidth, h: innerHeight, screen: screen.height, app: matchMedia("(display-mode: standalone)").matches });
+    if (new URLSearchParams(location.search).get("log") === "1") try { const f = localStorage.getItem("cues-fault"); if (f) { relay().warn("a fault before this log", JSON.parse(f)); localStorage.removeItem("cues-fault"); } } catch { /* nothing kept */ }
   }
   async dress(game) {                                                    // the scene for a game's table
     const g = R.GAMES[game], T = R.TABLES[g.table];
@@ -140,7 +141,7 @@ export class App {
   replay() { if (!this.rec || !["aim", "choice", "over"].includes(this.phase)) return; this.back = this.phase; this.low = false; this.keepQuat = this.pose.quat.slice(); this.rec.kind = "replay"; this.clock = 0; this.rate = 0.4; this.nextEvent = 0; this.setPhase("play"); }
   takeBack() { const u = this.undo; if (!u || this.who === "computer" || !["aim", "choice", "over"].includes(this.phase)) return; this.st = R.load(u.st); this.pose.quat.set(u.quat); this.undo = null; this.rec = null; this.say(""); this.next(); Object.assign(this.shot, u.shot); this.V = u.V; this.stale = true; this.keep(); this.touch(); this.notify(); }
   togglePush() { if (!this.canAim || !this.st.canPush) return; this.push = !this.push; this.stale = true; this.touch(); this.notify(); }
-  hurry() { if (this.phase === "play") this.rate = this.rate > 3 ? this.rate : 6; }
+  hurry() { if (this.phase === "play") { this.rate = this.rate > 3 ? this.rate : 6; this.touch(); } }
 
   // ---- aiming
   turnBy(a) { if (!this.canAim) return; this.shot.aim = wrap(this.shot.aim + a); this.turned = this.stale = true; this.touch(); }
@@ -243,11 +244,17 @@ export class App {
   }
 
   // ---- drawing
-  touch() { this.dirty = true; if (!this.running) { this.running = true; requestAnimationFrame(() => this.#tick()); } }
+  touch() { this.dirty = true; if (!this.running || now() - this.beatAt > 1) this.#frame(); }   // a phone may drop the frame that was asked for: ask again
+  #frame() { this.running = true; this.beatAt = now(); cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(() => this.#tick()); }
   #tick() {
     const t = now(), dt = Math.min(0.05, t - (this.last ?? t)); if (this.last !== undefined && (this.phase === "play" || this.blend)) this.#pace(t - this.last); this.last = t; this.dirty = false;
-    try { this.#step(t, dt); if (this.scene) this.#draw(t, dt); } catch (e) { relay().error("frame", { message: e.message, stack: String(e.stack).slice(0, 600) }); console.error(e); this.running = false; return; }
-    if (this.dirty) requestAnimationFrame(() => this.#tick()); else { this.running = false; this.last = undefined; }
+    try { this.#step(t, dt); if (this.scene) this.#draw(t, dt); this.faults = 0; } catch (e) { this.#fault(e); }
+    if (this.dirty) this.#frame(); else { this.running = false; this.last = undefined; }
+  }
+  // One bad frame is skipped. After five in a row the stroke is ruled on without the rest of its playback. The last fault is kept for the next log.
+  #fault(e) {
+    const f = { message: e.message, stack: String(e.stack).slice(0, 600), phase: this.phase, game: this.st?.game, build: window.BUILD, at: new Date().toISOString() }; this.faults = (this.faults ?? 0) + 1; this.dirty = this.faults < 5; if (this.faults > 1 && this.faults !== 5) return;
+    relay().error("frame", f); console.error(e); try { localStorage.setItem("cues-fault", JSON.stringify(f)); } catch { /* private mode */ } if (this.faults === 5 && this.phase === "play") try { this.#finish(); } catch (e) { console.error(e); }
   }
   // Frames that come late, against the shortest recent one: a phone saving power runs at half rate, which is not late. When a
   // quarter of them are, the picture gets fewer pixels, and the loupes are redrawn in turn instead of all in one frame.

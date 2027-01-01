@@ -53,6 +53,9 @@ test('pool: a ball rolled up and down the table goes as far as in Alciatore, TP 
     const v = mph * 0.44704, s = P.newBalls(1, T.R); s.x[0] = T.R + 0.001; s.y[0] = T.W * 0.3; s.vx[0] = v; s.wy[0] = v / T.R; s.st[0] = P.ROLL; const n = E.simulate(s).events.filter(e => e.wall === 0).length, at = (s.x[0] - T.R) / (T.L - T.D); within((n + (n % 2 ? 1 - at : at)) / want, 0.96, 1.04, `${mph} mph, share of the published distance`);
   }
 });
+test('no contact is reported with a negative speed, in the packs where it used to happen', () => {
+  for (const [game, seeds] of [['snooker', [53, 54, 55]], ['eight', [1, 2]], ['nine', [1, 2]]]) for (const seed of seeds) { const st = R.create(game, {}, seed), E = ENGINES[R.GAMES[game].table]; if (seed === 53) R.place(st, 0.737, 0.833); E.strike(st.balls, seed === 53 ? { V: 2.5290642501390175, side: 0.49, vert: -0.1, elev: 0.037253707189944585, aim: -0.05866929553900273 } : shot({ V: 3, elev: 0.05 }), 0); for (const e of E.simulate(st.balls, { cue: 0 }).events) if (e.v !== undefined) assert.ok(e.v >= 0, `${game} ${seed}: ${e.v}`); }
+});
 test('the same stroke gives the same table to the last digit', () => {
   const play = () => { const st = R.create('eight', {}, 9), o = openingShot(st, P.rng(1)); R.place(st, ...o.place); pool.strike(st.balls, o.shot); pool.simulate(st.balls); return [...st.balls.x, ...st.balls.y]; }; assert.deepEqual(play(), play());
 });

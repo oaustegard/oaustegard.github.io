@@ -120,6 +120,16 @@ module.exports = {
       await finish(page); await page.waitForFunction(() => cues.phase === 'aim'); expect(await page.evaluate(() => [cues.stand, cues.call.pocket ?? null])).toEqual([true, null]); expect(errors(log)).toEqual([]);
     },
   }, {
+    name: 'a stroke plays to its end with sound on, and goes on after a frame, a sound or a frame request that fails', init, url: '/games/cues/?game=snooker&play=friend',
+    async run({ page, log, expect }) {
+      await ready(page); await page.keyboard.press('Shift'); const play = (fault) => page.evaluate(async (fault) => {
+        const R = await import('/games/cues/rules.js'), st = R.create('snooker', {}, 53); cues.st = st; R.place(st, 0.737, 0.833); cues.next(); cues.stand = false; await cues.sound.ac.resume(); Object.assign(cues.shot, { side: 0.49, vert: -0.1, elev: 0.037253707189944585, aim: -0.05866929553900273 }); cues.speed = () => 2.5290642501390175; cues.pull = 0.5; cues.release();
+        const wait = (f) => new Promise((ok, no) => { const t0 = performance.now(), go = () => (f() ? ok() : performance.now() - t0 > 9000 ? no(new Error('stuck at ' + cues.clock)) : setTimeout(go, 10)); go(); }); await wait(() => cues.phase === 'play'); cues.rec.out.events.filter(e => e.hit)[3].v = -1e-6;
+        if (fault === 'frame') { const d = cues.main.draw; let n = 0; cues.main.draw = function (...a) { if (++n === 3) throw new Error('on purpose'); return d.apply(this, a); }; } if (fault === 'sound') { const v = cues.sound.voices; cues.sound.voices = null; setTimeout(() => { cues.sound.voices = v; }, 1500); }
+        if (fault === 'request') { cancelAnimationFrame(cues.raf); await new Promise(r => setTimeout(r, 1200)); cues.hurry(); } cues.rate = 6; await wait(() => cues.phase !== 'play'); return [st.shots, cues.running]; }, fault);
+      for (const f of ['none', 'sound', 'request', 'frame']) expect((await play(f))[0]).toBe(1); expect(await page.evaluate(() => JSON.parse(localStorage.getItem('cues-fault')).message)).toBe('on purpose'); expect(errors(log)).toEqual([]);
+    },
+  }, {
     name: 'after a stroke the camera stays down for the contact and then rises slowly; nothing piles up over ten strokes', init: init + `
       window.made = 0; for (const k of ['createBiquadFilter', 'createGain']) { const f = BaseAudioContext.prototype[k]; BaseAudioContext.prototype[k] = function () { made++; return f.call(this); }; }`, url: '/games/cues/?game=eight&play=solo',
     async run({ page, expect, log }) {

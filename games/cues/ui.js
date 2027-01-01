@@ -111,7 +111,7 @@ function Menu({ s, app, refs, close }) {
       <li>Raise the cue to make the ball swerve or jump. An asterisk means a cushion or ball behind the cue ball forces the cue up.</li>
       <li>Keys: left and right arrows aim (with Shift, finely), up and down set the power, Space shoots, V stands up or gets down, G the guide, O the overhead loupe.</li></ul></details>
     <details><summary>${ABOUT[g][0]} rules</summary><ul>${RULES[g].map(r => html`<li>${r}</li>`)}</ul></details>
-    <details><summary>About the physics</summary><p>Friction, cushions and ball contacts follow published measurements of snooker and pool tables; the carom table is an estimate. Spin, throw, cue-ball deflection, swerve and jumps come out of the same equations, for you, the guide and the computer alike. <a href="https://github.com/oaustegard/oaustegard.github.io/tree/main/games/cues">Sources and code</a> · <a href="/games/">More games</a></p></details></div>
+    <details><summary>About the physics</summary><p>Friction, cushions and ball contacts follow published measurements of snooker and pool tables; the carom table is an estimate. Spin, throw, cue-ball deflection, swerve and jumps come out of the same equations, for you, the guide and the computer alike. <a href="https://github.com/oaustegard/oaustegard.github.io/tree/main/games/cues">Sources and code</a> · <a href="/games/">More games</a> · <a href="?log=1">Record a log</a></p></details></div>
     <div class="go">${playing ? html`<button onClick=${begin}>New game</button><button class="primary" onClick=${close}>Back to the table</button>` : html`${left && html`<button onClick=${resume}>Resume ${left}</button>`}<button class="primary" onClick=${begin}>Play ${ABOUT[g][0]}</button>`}</div>
   </div></dialog>`;
 }

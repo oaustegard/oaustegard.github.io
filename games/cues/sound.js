@@ -34,11 +34,12 @@ export class Sound {
   }
   // v: loudness, 0 to 1. Softer is duller too, as the contact lasts longer. wait: seconds from now.
   play(kind, v = 1, rate = 1, wait = 0) {
-    if (!this.on || this.ac?.state !== "running" || v < 0.004) return; const { ac } = this, s = ac.createBufferSource(), l = Math.min(1, v), at = ac.currentTime + wait, q = this.voices.reduce((a, b) => (b.until < a.until ? b : a));
+    if (!this.on || this.ac?.state !== "running" || !(v >= 0.004)) return; const { ac } = this, s = ac.createBufferSource(), l = Math.min(1, v), at = ac.currentTime + wait, q = this.voices.reduce((a, b) => (b.until < a.until ? b : a));
     s.buffer = this.b[kind][Math.random() * TAKES | 0]; s.playbackRate.value = rate * (0.97 + Math.random() * 0.06); q.f.frequency.value = 900 + 4600 * l; q.g.gain.value = 0.8 * l; q.until = at + s.buffer.duration / s.playbackRate.value; s.connect(q.f); s.onended = () => s.disconnect(); s.start(at);
   }
   // the sounds of one event of a stroke; bigger balls knock lower
-  event(e, T, wait = 0) {
+  event(e, T, wait = 0) { try { this.#event(e, T, wait); } catch (err) { window.relay?.error("sound", { message: err.message, event: JSON.stringify(e) }); } }   // a sound that fails must not stop the game
+  #event(e, T, wait) {
     if (e.hit) this.play("ball", 0.9 * (e.v / 4) ** 0.7, 0.02625 / T.R * 0.5 + 0.5, wait); else if (e.wall !== undefined) this.play("cushion", 0.75 * (e.v / 4) ** 0.8, 1, wait); else if (e.drop !== undefined) this.play("pocket", 0.6, 1, wait); else if (e.off !== undefined) this.play("cushion", 0.9, 0.7, wait);
   }
 }
