@@ -93,6 +93,17 @@ module.exports = {
       expect(ms[0]).toBeLessThan(10); expect(ms[1]).toBeLessThan(20); expect(errors(log)).toEqual([]);
     },
   }, {
+    name: 'a stroke too soft to reach the called ball still shows that ball in the contact loupe, not one beside the path', init, phone: true, url: '/games/cues/?game=snooker&play=solo',
+    async run({ page, expect, log, shoot }) {
+      await ready(page); await page.evaluate(() => {
+        const s = cues.st, b = s.balls, put = (i, x, y) => { b.x[i] = x; b.y[i] = y; b.st[i] = 0; }; b.st.fill(3); put(0, 1.2, 0.75); put(19, 3.2, 0.35); put(20, 3.1, 0.9); put(21, 2.7, 0.335); s.on = 19; s.shots = 40; s.phase = 'play'; s.inHand = null;
+        cues.next(); cues.setView('cue'); cues.blend = null; cues.aimBall(19); cues.V = 0.6; const [x, y] = [b.x[19], b.y[19]], d = (k) => Math.hypot(cues.T.drops[k][0] - x, cues.T.drops[k][1] - y); cues.callPocket([0, 1, 2, 3, 4, 5].reduce((a, k) => (d(k) < d(a) ? k : a), 0));
+      });
+      const idle = () => page.waitForFunction(() => !cues.running && !cues.stale), at = (i) => page.evaluate((i) => { const b = cues.st.balls, q = cues.hit.place([b.x[i], b.y[i], cues.T.R]), c = cues.hitCanvas; return [q[0] / c.clientWidth, q[1] / c.clientHeight]; }, i);
+      await idle(); await page.evaluate(() => cues.slip(0.02)); await idle(); await expect(page.locator('.cap.hit')).toContainText(/Stops \d+ c?m+ short/); const [x, y] = await at(19); expect(Math.abs(x - 0.5) + Math.abs(y - 0.5)).toBeLessThan(0.02); const ring = () => page.evaluate(() => +cues.hitSvg.querySelector('.ghost').getAttribute('cx')), soft = await ring(); if (shoot) await shoot();
+      await page.evaluate(() => { cues.V = 3; cues.stale = true; cues.touch(); }); await idle(); await expect(page.locator('.cap.hit')).toContainText('cut'); expect(Math.abs(await ring() - soft)).toBeLessThan(1); expect(errors(log)).toEqual([]);
+    },
+  }, {
     name: 'the guide and the overhead loupe can be switched from the table, and off means no help at all', init, phone: true, url: '/games/cues/?game=eight&play=solo',
     async run({ page, expect, log }) {
       await ready(page); await page.evaluate(() => { const s = cues.st, b = s.balls; s.phase = 'play'; s.inHand = null; for (let i = 2; i < 16; i++) b.st[i] = 3; [b.x[0], b.y[0], b.x[1], b.y[1]] = [0.9, 0.6, 1.5, 0.75]; cues.next(); cues.setView('cue'); cues.blend = null; cues.aimBall(1); });

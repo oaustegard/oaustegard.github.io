@@ -182,7 +182,7 @@ export class App {
   setTip(side, vert) { if (!this.canAim) return; const l = Math.hypot(side, vert), k = l > MISCUE - 0.01 ? (MISCUE - 0.01) / l : 1; this.shot.side = side * k; this.shot.vert = vert * k; this.stale = true; this.touch(); this.notify(); }
   setElev(a) { if (!this.canAim) return; this.shot.elev = clamp(a, 0, 1.3); this.stale = true; this.touch(); this.notify(); }
   // moves the point of contact sideways on the object ball by d metres, to the right as seen along the path
-  slip(d) { const p = this.pre; if (!this.canAim || !p) return; let run = 0; for (let k = 1; k < p.path.length; k++) run += Math.hypot(p.path[k][0] - p.path[k - 1][0], p.path[k][1] - p.path[k - 1][1]); const flips = p.out.events.filter(e => e.wall === this.st.cue && e.t <= p.out.tFirst).length; this.turnBy(-(flips % 2 ? -d : d) / Math.max(0.05, run)); }
+  slip(d) { const p = this.pre; if (!this.canAim || !p) return; let run = 0; for (let k = 1; k < p.path.length; k++) run += Math.hypot(p.path[k][0] - p.path[k - 1][0], p.path[k][1] - p.path[k - 1][1]); if (p.ball < 0) run += p.near?.short ?? 0; const flips = p.out.events.filter(e => e.wall === this.st.cue && e.t <= p.out.tFirst).length; this.turnBy(-(flips % 2 ? -d : d) / Math.max(0.05, run)); }
   // the guide and the overhead loupe, from the buttons on the table
   nextGuide() { const g = ["long", "short", "off"]; this.change({ guide: g[(g.indexOf(this.set.guide) + 1) % 3] }); }
   toggleOver() { this.change({ over: !this.set.over }); }
@@ -304,7 +304,7 @@ export class App {
   #look() {                                                             // plays the stroke ahead for the guide and the loupe
     if (this.placing) { this.stale = false; this.#lines(this.pre, this.set.guide); return; }
     const { st, E } = this, shot = this.full(), G = this.set.guide, rack = st.phase === "break" || (st.game === "snooker" && !st.shots), after = G === "off" ? 0.02 : rack ? 0.15 : G === "long" ? 3 : 0.35;
-    const p = (this.pre = preview(E, st, shot, after)); this.stale = false; this.looked = true; const c = this.call;
+    const c = this.call, p = (this.pre = preview(E, st, shot, after, { ball: R.needsPocket(st) ? 8 : c.ball, sure: c.pocket !== undefined, on: R.legal(st, c) })); this.stale = false; this.looked = true;
     if (this.turned && c.pocket === undefined && p.ball >= 0 && p.ball !== c.ball) delete c.ball; this.turned = false;   // aimed at another ball by hand: that one is meant now
     this.spots = G === "off" || !this.set.marks ? [] : contacts(E, st, p).filter(n => c.pocket === undefined || (n.pocket === c.pocket && p.ball === this.target)); const i = R.needsPocket(st) || R.mustCall(st) ? this.target : undefined; this.autoPocket = i === undefined ? undefined : nearPocket(this.T, st.balls, i);
     if (i !== undefined && p.ball === i) { let b = 9; for (let k = 0; k < 6; k++) { const [hx, hy] = this.T.drops[k], a = Math.abs(wrap(Math.atan2(hy - st.balls.y[i], hx - st.balls.x[i]) - p.onDir)); if (a < b) { b = a; this.autoPocket = k; } } }
@@ -348,7 +348,7 @@ export class App {
   // From straight above: the object ball and the stretch to the pocket or cushion it is heading for. Up is the way the white travels.
   #overhead(dt) {
     const { T, pre, st } = this, s = st.balls, called = this.call.pocket, i = called !== undefined ? this.target : pre.ball >= 0 ? pre.ball : pre.near?.ball, off = this.set.guide === "off", rack = st.phase === "break" || (st.game === "snooker" && !st.shots); this.overCanvas.parentElement.classList.toggle("none", i === undefined); if (i === undefined) { this.area = null; return; }
-    const x = s.x[i], y = s.y[i], th = rack ? pre.dir : called !== undefined && pre.ball !== i ? Math.atan2(T.drops[called][1] - y, T.drops[called][0] - x) : pre.ball >= 0 ? pre.onDir : pre.near.dir, ux = Math.cos(th), uy = Math.sin(th), gap = (p, u, a, b) => (u > 1e-9 ? (b - p) / u : u < -1e-9 ? (a - p) / u : Infinity), run = Math.max(0, Math.min(gap(x, ux, T.R, T.L - T.R), gap(y, uy, T.R, T.W - T.R)));
+    const x = s.x[i], y = s.y[i], th = rack ? pre.dir : called !== undefined && pre.ball !== i ? Math.atan2(T.drops[called][1] - y, T.drops[called][0] - x) : pre.ball >= 0 ? pre.onDir : pre.near.line, ux = Math.cos(th), uy = Math.sin(th), gap = (p, u, a, b) => (u > 1e-9 ? (b - p) / u : u < -1e-9 ? (a - p) / u : Infinity), run = Math.max(0, Math.min(gap(x, ux, T.R, T.L - T.R), gap(y, uy, T.R, T.W - T.R)));
     let hole = null, best = 0.35; for (let k = 0; k < (rack ? 0 : T.pockets); k++) { const [hx, hy] = T.drops[k], a = Math.abs(wrap(Math.atan2(hy - y, hx - x) - th)) ; if (a < best) { best = a; hole = [hx, hy]; } }
     if (called !== undefined) hole = T.drops[called].slice(0, 2); const pts = [[x, y]]; if (hole) pts.push(hole); if (!hole || (!off && called === undefined)) pts.push([x + ux * run, y + uy * run]);   // with the guide off, the picture does not give the direction away when a pocket is near it
     const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2, want = { x: cx, y: cy, r: Math.max(0.2, ...pts.map(p => Math.hypot(p[0] - cx, p[1] - cy) + 0.1)), up: pre.dir };
@@ -378,7 +378,7 @@ export class App {
   // ---- what the buttons show
   get tipText() { const { side, vert } = this.shot, p = (v) => Math.round(Math.abs(v) / (MISCUE - 0.01) * 100), a = []; if (p(vert) > 1) a.push(`${vert > 0 ? "Top" : "Draw"} ${p(vert)}%`); if (p(side) > 1) a.push(`${side > 0 ? "right" : "left"} ${p(side)}%`); const t = a.join(", "); return t ? t[0].toUpperCase() + t.slice(1) : "Centre ball"; }
   get hitText() {
-    const p = this.pre; if (!p) return ""; if (p.ball < 0) return p.near ? `Misses by ${(p.near.miss * 1000).toFixed(p.near.miss < 0.01 ? 1 : 0)} mm` : "No ball on this line";
+    const p = this.pre; if (!p) return ""; if (p.ball < 0) { const n = p.near, mm = (d) => (d < 0.1 ? `${(d * 1000).toFixed(d < 0.01 ? 1 : 0)} mm` : `${Math.round(d * 100)} cm`); return !n ? "No ball on this line" : n.miss > 0 ? `Misses by ${mm(n.miss)}` : `Stops ${mm(n.short)} short`; }
     const full = 1 - Math.abs(p.off), name = [[1, "Full ball"], [0.75, "¾ ball"], [0.5, "½ ball"], [0.25, "¼ ball"]].find(([v]) => Math.abs(full - v) < 0.012)?.[1] ?? `${Math.round(full * 100)}% of the ball`, deg = p.cut * 180 / Math.PI; return deg < 0.5 || this.set.guide === "off" ? name : `${name}, cut ${deg < 10 ? deg.toFixed(1) : Math.round(deg)}° ${p.off > 0 ? "left" : "right"}`;
   }
   snapshot() {

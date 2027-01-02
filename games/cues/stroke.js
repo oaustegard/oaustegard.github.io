@@ -69,9 +69,10 @@ const wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 //   path      the cue ball up to the contact          ghost   where it is at the contact
 //   ball      what it hits first (-1: nothing)        dir     which way it was going, radians
 //   off       how far its middle passes to the right of the object ball's, in diameters (0 full, ±1 a miss)
-//   near      with no hit: the ball it passes closest to
+//   near      with no hit: the ball the stroke is for, and how it fails to reach it (see nearest)
 //   on        the same numbers for the object ball: path, direction, and the pocket it drops in
-export function preview(E, st, shot, after = 3) {
+// meant: { ball, sure, on }: the ball picked, whether a pocket is called for it too, and the balls that may be hit.
+export function preview(E, st, shot, after = 3, meant = {}) {
   const s = copyBalls(st.balls), cue = st.cue, D = E.T.D, path = [], on = [], then = []; let ball = -1, ghost = null, v = null, vo = null, lx = 1e9, ly = 1e9, ox = 1e9, oy = 1e9;
   const add = (list, x, y, px, py, far) => { if (!far && Math.hypot(x - px, y - py) < 0.012) return false; list.push([x, y]); return true; };
   E.strike(s, shot, cue);
@@ -90,13 +91,36 @@ export function preview(E, st, shot, after = 3) {
     const c = on[0]; r.line = Math.atan2(c[1] - ghost[1], c[0] - ghost[0]); r.off = Math.sin(wrap(r.line - r.dir)); r.cut = Math.abs(wrap(r.line - r.dir)); r.onDir = vo ? Math.atan2(vo[1], vo[0]) : r.line; r.throw = wrap(r.onDir - r.line); if (Math.abs(r.throw) > 0.15) r.throw = 0;
     const d = out.events.find(e => e.drop === ball); if (d) { r.pocket = d.k; on.push([d.at[0], d.at[1]]); }
   } else {
-    let best = 2.2 * D;
-    for (let i = 0; i < st.balls.n; i++) if (i !== cue && st.balls.st[i] !== GONE) for (let k = 1; k < path.length; k++) {
-      const [ax, ay] = path[k - 1], [bx, by] = path[k], ux = bx - ax, uy = by - ay, l2 = ux * ux + uy * uy || 1e-12, q = Math.max(0, Math.min(1, ((st.balls.x[i] - ax) * ux + (st.balls.y[i] - ay) * uy) / l2)), px = ax + q * ux, py = ay + q * uy, d = Math.hypot(st.balls.x[i] - px, st.balls.y[i] - py);
-      if (d < best) { best = d; r.near = { ball: i, at: [px, py], dir: Math.atan2(uy, ux), miss: d - D }; }
-    }
+    r.dir = shot.aim; for (let k = path.length - 1; k > 0; k--) { const ux = path[k][0] - path[k - 1][0], uy = path[k][1] - path[k - 1][1]; if (Math.hypot(ux, uy) > 1e-4) { r.dir = Math.atan2(uy, ux); break; } }   // at rest it has no velocity to tell
+    r.near = nearest(E.T, st, path, s.st[cue] !== GONE, r.dir, meant); r.dir = r.near?.dir ?? shot.aim;
   }
   return r;
+}
+
+// For a white that hits nothing: { ball, at, dir, line, miss, short }. First choice is the ball a harder stroke along
+// the same line would hit, as the white may only have stopped short of it; then the ball picked, then one that may be
+// hit, then any. Without a called pocket the last three count only if the white passes close by.
+// alive, a: whether the white is still on the table, and the way it was going at the end.
+//   at     where the white touches the ball or passes closest to it     dir     which way it is going there
+//   miss   the gap between the two, 0 if they would touch               short   how far before `at` the white stops
+function nearest(T, st, path, alive, a, { ball, sure = false, on = [] }) {
+  const s = st.balls, D = T.D, pts = path.slice(), end = pts.at(-1), there = (i) => i !== undefined && i !== st.cue && s.st[i] !== GONE, all = Array.from({ length: s.n }, (_, i) => i).filter(there); if (!end) return null;
+  if (alive) {                                                           // on from where it stops, to the next ball or cushion
+    const ux = Math.cos(a), uy = Math.sin(a), gap = (p, u, far) => (u > 1e-9 ? (far - T.R - p) / u : u < -1e-9 ? (T.R - p) / u : Infinity); let run = Math.max(0, Math.min(gap(end[0], ux, T.L), gap(end[1], uy, T.W))), hit;
+    for (const i of all) { const px = s.x[i] - end[0], py = s.y[i] - end[1], q = px * ux + py * uy, h = D * D - (px * uy - py * ux) ** 2; if (q <= 0 || h <= 0) continue; const l = Math.max(0, q - Math.sqrt(h)); if (l < run) { run = l; hit = i; } }
+    const at = [end[0] + ux * run, end[1] + uy * run]; if (hit !== undefined) return { ball: hit, at, dir: a, line: Math.atan2(s.y[hit] - at[1], s.x[hit] - at[0]), miss: 0, short: run };
+    pts.push(at);
+  }
+  const pass = (list, most) => {
+    let best = most, near = null;
+    for (const i of list) for (let k = 1; k < pts.length; k++) {
+      const [ax, ay] = pts[k - 1], [bx, by] = pts[k], ux = bx - ax, uy = by - ay, l2 = ux * ux + uy * uy; if (l2 < 1e-12) continue;
+      const q = Math.max(0, Math.min(1, ((s.x[i] - ax) * ux + (s.y[i] - ay) * uy) / l2)), at = [ax + q * ux, ay + q * uy], d = Math.hypot(s.x[i] - at[0], s.y[i] - at[1]), dir = Math.atan2(uy, ux);
+      if (d < best) { best = d; near = { ball: i, at, dir, line: dir, miss: Math.max(0, d - D), short: k === path.length ? q * Math.sqrt(l2) : 0 }; }
+    }
+    return near;
+  };
+  return pass([ball].filter(there), sure ? Infinity : 2.2 * D) ?? pass(on.filter(there), 2.2 * D) ?? pass(all, 2.2 * D);
 }
 
 // Where the object ball has to be touched for each pocket it can reach: the direction it must leave in, less the

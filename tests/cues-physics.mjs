@@ -75,6 +75,15 @@ test('what the guide shows is what the stroke does', () => {
 test('the aim solver finds the contact it is asked for, with side and swerve in the way', () => {
   for (const off of [-0.8, -0.5, 0, 0.3, 0.7]) for (const side of [-0.4, 0, 0.4]) { const s = two(pool, 0.5, 0.5, 1.7, 0.7), st = { balls: s, cue: 0 }, sh = shot({ side, V: 1.8, elev: 0.06 }); sh.aim = solveContact(pool, st, 1, off, sh); const p = preview(pool, st, sh, 0); assert.equal(p.ball, 1); within(p.off - off, -0.02, 0.02, `off ${off}, side ${side}`); }
 });
+test('a white that hits nothing is shown with the ball it is meant for', () => {
+  const E = ENGINES.snooker, D = E.T.D, blue = 19, black = 21, st = R.create('snooker', {}, 1), s = st.balls; s.st.fill(P.GONE); const put = (i, x, y) => { s.x[i] = x; s.y[i] = y; s.st[i] = P.REST; }; put(0, 1.2, 0.75); put(blue, 3.2, 0.35); put(black, 2.7, 0.335); st.on = blue;
+  const look = (off, V, meant) => { const sh = shot({ V, elev: 0.03 }); sh.aim = solveContact(E, st, blue, off, shot({ V: 3, elev: 0.03 })); return preview(E, st, sh, 0.35, meant); }, hard = look(0.4, 3), called = { ball: blue, sure: true, on: [blue] };
+  const soft = look(0.4, 0.6); assert.equal(hard.ball, blue); assert.equal(soft.ball, -1); const end = soft.path.at(-1), n = soft.near; assert.ok(soft.path.some(p => Math.hypot(p[0] - s.x[black], p[1] - s.y[black]) < 2.2 * D), 'the white passes close by the black');
+  assert.deepEqual([n.ball, n.miss], [blue, 0]); within(Math.hypot(n.at[0] - hard.ghost[0], n.at[1] - hard.ghost[1]), 0, 1e-3, 'where a harder stroke touches the blue'); within(n.short - Math.hypot(n.at[0] - end[0], n.at[1] - end[1]), -1e-9, 1e-9, 'how far short'); within(soft.dir - soft.shot.aim, -0.01, 0.01, 'the way it was going');
+  const wide = look(1.3, 0.6); assert.equal(wide.near.ball, black, 'nothing picked: the ball the white passes'); assert.deepEqual([look(1.3, 0.6, called).near.ball, look(1.3, 3, called).near.ball], [blue, blue]); within(look(1.3, 3, called).near.miss, 0.2 * D, 0.4 * D, 'the gap to the blue');
+  assert.equal(look(1.3, 0.6, { on: [blue] }).near.ball, blue, 'the ball on before another'); assert.equal(look(-6, 0.6).near, null); assert.equal(look(-6, 0.6, called).near.ball, blue); assert.equal(look(-6, 0.6, { ball: blue }).near, null);
+  put(black, 3.0, 0.39); assert.equal(look(0, 0.4, called).near.ball, black, 'a ball in the way is the one a harder stroke would hit');
+});
 test('the computer opens every game without a foul, at every level', () => {
   for (const level of Object.keys(LEVELS)) for (const [game, n] of [['eight', 4], ['nine', 4], ['snooker', 6]]) for (let k = 0; k < n; k++) {
     const st = R.create(game, {}, 40 + k), E = ENGINES[R.GAMES[game].table], a = think(st, level, k, 200); R.place(st, ...a.place); const s = P.copyBalls(st.balls); E.strike(s, a.shot, st.cue); const out = E.simulate(s, { cue: st.cue }), r = R.apply(st, out, s, a.call); if (out.events.some(e => e.drop === 0)) continue;   // a scratch is bad luck
