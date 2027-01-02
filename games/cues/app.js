@@ -12,7 +12,7 @@ const KEY = "cues-v1", relay = () => window.relay ?? { log() {}, warn() {}, erro
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, u) => a + (b - a) * u, smooth = (u) => u * u * (3 - 2 * u), wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI)), now = () => performance.now() / 1000;
 const STAND = { az: null, el: 0.95, z: 1, at: null };   // where the standing player looks from: round the table, how steeply, how near, at what
 const GOLD = [1.0, 0.62, 0.10], CHALK = [0.90, 0.95, 1.0];
-export const DEFAULTS = { game: "eight", who: "computer", level: "easy", guide: "long", over: true, sound: true, cloth: null, reds: 15, points: 100, cushions: 3, caroms: 10, calls: false, first: 0 };
+export const DEFAULTS = { game: "eight", who: "computer", level: "easy", guide: "long", over: true, sound: true, cloth: null, reds: 15, points: 100, cushions: 3, caroms: 10, calls: false, marks: false, first: 0 };
 export const clothOf = (set) => set.cloth ?? (R.GAMES[set.game].table === "snooker" ? "green" : "blue");
 
 // A view as a point on the table, and the distance, direction and height it is seen from.
@@ -306,7 +306,7 @@ export class App {
     const { st, E } = this, shot = this.full(), G = this.set.guide, rack = st.phase === "break" || (st.game === "snooker" && !st.shots), after = G === "off" ? 0.02 : rack ? 0.15 : G === "long" ? 3 : 0.35;
     const p = (this.pre = preview(E, st, shot, after)); this.stale = false; this.looked = true; const c = this.call;
     if (this.turned && c.pocket === undefined && p.ball >= 0 && p.ball !== c.ball) delete c.ball; this.turned = false;   // aimed at another ball by hand: that one is meant now
-    this.spots = G === "off" ? [] : contacts(E, st, p).filter(n => c.pocket === undefined || (n.pocket === c.pocket && p.ball === this.target)); const i = R.needsPocket(st) || R.mustCall(st) ? this.target : undefined; this.autoPocket = i === undefined ? undefined : nearPocket(this.T, st.balls, i);
+    this.spots = G === "off" || !this.set.marks ? [] : contacts(E, st, p).filter(n => c.pocket === undefined || (n.pocket === c.pocket && p.ball === this.target)); const i = R.needsPocket(st) || R.mustCall(st) ? this.target : undefined; this.autoPocket = i === undefined ? undefined : nearPocket(this.T, st.balls, i);
     if (i !== undefined && p.ball === i) { let b = 9; for (let k = 0; k < 6; k++) { const [hx, hy] = this.T.drops[k], a = Math.abs(wrap(Math.atan2(hy - st.balls.y[i], hx - st.balls.x[i]) - p.onDir)); if (a < b) { b = a; this.autoPocket = k; } } }
     this.#lines(p, G); this.notify();
   }
@@ -324,7 +324,7 @@ export class App {
     if (g) {
       circle(up, ...g, T.R, 0.0011, CHALK, 0.9, z, 36); const css = linear(balls[p.ball].css), m = Math.max(...css), tone = css.map(v => 0.10 + 0.9 * v / Math.max(0.12, m)), short = G === "short";
       polyline(out, p.on, 0.0022, tone, 0.95, short ? { max: 0.22 } : {}); polyline(out, p.then, 0.0012, CHALK, 0.5, short ? { max: 0.14 } : { dash: 0.02 });
-      if (!short && p.pocket >= 0 && (p.pocket !== k || p.ball === i)) { const [x, y, r] = this.holes[p.pocket]; circle(out, x, y, r + 0.011, 0.003, [0.35, 1, 0.45], 0.9, T.railZ + 0.008, 40); } if (!short && p.cueDown >= 0) { const [x, y, r] = this.holes[p.cueDown]; circle(out, x, y, r + 0.018, 0.003, [1, 0.12, 0.08], 0.9, T.railZ + 0.008, 40); }
+      if (!short && this.set.marks && p.pocket >= 0 && (p.pocket !== k || p.ball === i)) { const [x, y, r] = this.holes[p.pocket]; circle(out, x, y, r + 0.011, 0.003, [0.35, 1, 0.45], 0.9, T.railZ + 0.008, 40); } if (!short && p.cueDown >= 0) { const [x, y, r] = this.holes[p.cueDown]; circle(out, x, y, r + 0.018, 0.003, [1, 0.12, 0.08], 0.9, T.railZ + 0.008, 40); }
     } else if (p.path.length) circle(up, ...p.path.at(-1), T.R, 0.0011, CHALK, 0.5, z, 36);
     show();
   }
