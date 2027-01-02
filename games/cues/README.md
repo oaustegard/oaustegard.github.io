@@ -23,13 +23,21 @@ Play it at <https://austegard.com/games/cues/>. A link can choose the game and s
 
 ## Aiming aids
 
-Three round magnifiers, called loupes, show the details. On an upright phone the first two are at the bottom; in a wide window they are at the left, one above the other. The third is at the top right. They appear when you are down behind the cue.
+When you are down behind the cue, three round magnifiers, called loupes, show close-ups of the stroke. With a phone held upright, Cue tip and Contact are at the bottom; in a wide window they are at the left, one above the other. Overhead is at the top right.
 
-- **Cue tip: where the tip lands on the cue ball.** Drag in it to move the tip off centre, which gives the ball spin, and tap twice to return to the centre. The blue disc is the tip, drawn to the same scale as the ball, and the small dot in it is the point that touches. Past the dashed ring a real tip would slip off, so the game stops there.
-- **Contact: where the cue ball meets the ball you are aiming at.** The circle is the cue ball at the moment of contact and the dot is where the two touch. Drag sideways to aim more finely than you can on the table. The caption says how much of the ball is hit and at what angle it is sent off the cue ball's path (the cut). For an easier game, turn on "Show where to hit the ball" in the menu: gold rings then mark the contacts that send it to an open pocket (only the called one, if you called one), and turn green when your aim will pot it. With the long guide, the pocket gets a green ring too.
-- **Overhead: where that ball goes.** It looks straight down on the ball and the stretch to the pocket or cushion ahead of it. Up is the way the cue ball travels. Drag sideways to swing the ball's path. The Overhead button hides this loupe.
+- **Cue tip: where the tip lands on the cue ball.** The large ball is your cue ball and the blue disc is the tip, to the same scale; the small dot in the disc is the point that touches. Drag to move the tip off centre, which gives the ball spin, and tap twice to return to the centre. Past the dashed ring a real tip would slip off, so the disc cannot go further.
+- **Contact: where the cue ball meets the ball you are aiming at.** The coloured ball is the one you are aiming at, the white circle is the cue ball at the moment they meet, and the dot is where they touch. Drag sideways for a finer aim than dragging on the table gives. The caption says how much of the ball is hit, and the cut: the angle between the cue ball's path and the way the other ball leaves.
+- **Overhead: where the ball you are aiming at goes.** It looks straight down on that ball and the stretch to the pocket or cushion ahead of it. Up is the way the cue ball travels. Drag sideways to turn the aim. The Overhead button hides this loupe and brings it back.
 
-The **guide** is the set of lines on the table that show where the balls will go. The physics engine plays the stroke ahead of time to draw them, so they include spin, curve and the friction between the balls. The Guide button switches between long (the paths for three seconds after the contact, except on the break), short (up to the contact and about 20 cm beyond) and off, which also hides the cut angle and any marks for where to hit the ball.
+The **guide** is the set of lines on the table that show where the balls will go. The game plays the stroke ahead of time to draw them, so they include spin, curve and the friction between the balls. The Guide button switches between three settings:
+
+- **Long**, the setting a new player starts with: the balls' paths for three seconds after the cue ball meets the first ball
+- **Short**: the cue ball's path to that ball, and about the first 20 cm on the table after it
+- **Off**: no lines and no cut angle
+
+On the break the lines end just after the first contact, whatever the setting.
+
+**Show where to hit the ball** is a menu setting for an easier game, off at the start. Rings in the Contact loupe then mark the points to hit for each pocket with a clear path, or for the one you called, and turn green when your aim is good. With the long guide, the pocket on the table gets a green ring too. The setting does nothing while the guide is off.
 
 ## Physics
 
