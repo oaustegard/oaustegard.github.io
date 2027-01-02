@@ -35,7 +35,7 @@ The **guide** is the set of lines on the table that show where the balls will go
 - **Short**: the cue ball's path to that ball, and about the first 20 cm on the table after it
 - **Off**: no lines and no cut angle
 
-On the break the lines end just after the first contact, whatever the setting.
+On the break, the lines of both Long and Short end just after the first contact.
 
 **Show where to hit the ball** is a menu setting for an easier game, off at the start. Rings in the Contact loupe then mark the points to hit for each pocket with a clear path, or for the one you called, and turn green when your aim is good. With the long guide, the pocket on the table gets a green ring too. The setting does nothing while the guide is off.
 
