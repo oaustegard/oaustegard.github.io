@@ -30,14 +30,18 @@ function Bar({ s, app, menu }) {
   </div>`;
 }
 
-// Drags on a loupe are relative, so the finger never has to cover the spot it is moving.
-function useDrag(ref, { held, move, tap }) {
-  const fn = useRef({}); fn.current = { held, move, tap }; const [big, setBig] = useState(false);
+// Drags on a loupe are relative, so the finger never has to cover the spot it is moving. With `pinch`, two fingers zoom;
+// from then on nothing else happens until both are up.
+function useDrag(ref, { held, move, tap, pinch }) {
+  const fn = useRef({}); fn.current = { held, move, tap, pinch }; const [big, setBig] = useState(false);
   useEffect(() => {
-    const el = ref.current; let d = null, last = 0;
-    const down = (e) => { if (d) return; e.preventDefault(); el.setPointerCapture(e.pointerId); const r = el.getBoundingClientRect(); d = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, u: (e.clientX - r.left) / r.width, v: (e.clientY - r.top) / r.height, w: el.offsetWidth, moved: false }; fn.current.held(true); setBig(true); };
-    const go = (e) => { if (!d || e.pointerId !== d.id) return; if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 4) return; d.moved = true; fn.current.move((e.clientX - d.x) / (d.w * 1.5), (e.clientY - d.y) / (d.w * 1.5)); d.x = e.clientX; d.y = e.clientY; };
-    const up = (e) => { if (!d || e.pointerId !== d.id) return; if (!d.moved && e.type === "pointerup") { fn.current.tap?.(d.u, d.v, e.timeStamp - last < 350); last = e.timeStamp; } d = null; fn.current.held(false); setBig(false); };
+    const el = ref.current; let d = null, two = null, last = 0; const span = () => ({ l: Math.max(20, Math.hypot(d.x - two.x, d.y - two.y)), x: (d.x + two.x) / 2, y: (d.y + two.y) / 2 });
+    const down = (e) => { if (d) { if (fn.current.pinch && !two) { e.preventDefault(); el.setPointerCapture(e.pointerId); two = { id: e.pointerId, x: e.clientX, y: e.clientY }; d.moved = d.spent = true; } return; } e.preventDefault(); el.setPointerCapture(e.pointerId); const r = el.getBoundingClientRect(); d = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, u: (e.clientX - r.left) / r.width, v: (e.clientY - r.top) / r.height, w: el.offsetWidth, moved: false }; fn.current.held(true); setBig(true); };
+    const go = (e) => {
+      if (two && (e.pointerId === d.id || e.pointerId === two.id)) { const a = span(), p = e.pointerId === d.id ? d : two; p.x = e.clientX; p.y = e.clientY; const b = span(), r = el.getBoundingClientRect(); fn.current.pinch?.(b.l / a.l, (b.x - r.left) / r.width, (b.y - r.top) / r.height, (b.x - a.x) / r.width, (b.y - a.y) / r.height); return; }
+      if (!d || e.pointerId !== d.id || d.spent) return; if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 4) return; d.moved = true; fn.current.move((e.clientX - d.x) / (d.w * 1.5), (e.clientY - d.y) / (d.w * 1.5)); d.x = e.clientX; d.y = e.clientY;
+    };
+    const up = (e) => { if (two && (e.pointerId === two.id || e.pointerId === d.id)) { if (e.pointerId === d.id) Object.assign(d, two); two = null; return; } if (!d || e.pointerId !== d.id) return; if (!d.moved && e.type === "pointerup") { fn.current.tap?.(d.u, d.v, e.timeStamp - last < 350); last = e.timeStamp; } d = null; fn.current.held(false); setBig(false); };
     el.addEventListener("pointerdown", down); el.addEventListener("pointermove", go); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up); return () => { el.removeEventListener("pointerdown", down); el.removeEventListener("pointermove", go); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); };
   }, []);
   return big ? " big" : "";
@@ -60,9 +64,11 @@ function Deck({ s, app, refs }) {
 
 // The stretch the object ball has to travel, from above, and the two buttons for what the table gives away.
 function Above({ s, app, refs }) {
-  const ref = useRef(), S = s.set ?? {}, big = useDrag(ref, { held: (on) => { app.current.held = on ? "over" : null; }, move: (dx) => app.current.area && app.current.swing(dx * app.current.area.r), tap: (u, v) => app.current.tapOver(u, v) }), on = s.phase === "aim", show = S.over;
-  return html`<div class=${`above ${on && show ? "" : "away"}`} inert=${!on || !show}><div ref=${ref} class=${`loupe over${big}`} role="img" aria-label="The object ball and the pocket or cushion ahead of it, from above"><canvas ref=${refs.overCanvas}></canvas><svg viewBox="0 0 100 100" aria-hidden="true"></svg></div></div>
-    <div class=${`opts ${show ? "under" : ""} ${on ? "" : "away"}`} inert=${!on}><button onClick=${() => app.current.nextGuide()} aria-label=${`Aiming guide: ${S.guide}. Change it`}><b>Guide</b>${{ long: "Long", short: "Short", off: "Off" }[S.guide]}</button><button aria-pressed=${S.over} aria-label="Overhead loupe" onClick=${() => app.current.toggleOver()}><b>Overhead</b>${S.over ? "On" : "Off"}</button></div>`;
+  const ref = useRef(), S = s.set ?? {}, L = s.lens, on = s.phase === "aim", show = S.over;
+  const big = useDrag(ref, { held: (on) => { app.current.held = on ? "over" : null; }, move: (dx) => app.current.area && app.current.swing(dx * app.current.area.r * (app.current.lens?.z ?? 1)), tap: () => app.current.enlarge(), pinch: L ? (...a) => app.current.zoomOver(...a) : null });
+  useEffect(() => { const el = ref.current, wheel = (e) => { e.preventDefault(); const r = el.getBoundingClientRect(); app.current.zoomOver(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); }; el.addEventListener("wheel", wheel, { passive: false }); return () => el.removeEventListener("wheel", wheel); }, []);
+  return html`<div class=${`above ${L ? "large" : ""} ${on && show ? "" : "away"}`} inert=${!on || !show}><div ref=${ref} class=${`loupe over${L ? "" : big}`} role="button" tabindex="0" aria-pressed=${!!L} aria-label="Overhead: the object ball and the pocket or cushion ahead of it. Show it large" onKeyDown=${e => { if (e.key === "Enter") { e.preventDefault(); app.current.enlarge(); } }}><canvas ref=${refs.overCanvas}></canvas><svg viewBox="0 0 100 100" aria-hidden="true"></svg></div></div>
+    <div class=${`opts ${show ? "under" : ""} ${on && !L ? "" : "away"}`} inert=${!on || L}><button onClick=${() => app.current.nextGuide()} aria-label=${`Aiming guide: ${S.guide}. Change it`}><b>Guide</b>${{ long: "Long", short: "Short", off: "Off" }[S.guide]}</button><button aria-pressed=${S.over} aria-label="Overhead loupe" onClick=${() => app.current.toggleOver()}><b>Overhead</b>${S.over ? "On" : "Off"}</button></div>`;
 }
 
 function Power({ s, app }) {
@@ -106,11 +112,11 @@ function Menu({ s, app, refs, close }) {
       <li>When the white is in hand, drag it: you look straight down on the table until you let go, and then get down behind the cue.</li>
       <li>The left loupe looks along the cue at the cue ball. Drag in it to choose where the tip lands: high for topspin, low for draw, left or right for side. Past the dashed ring the tip would slip. Tap twice to return to the centre.</li>
       <li>The right loupe looks along the cue ball's path at the ball it will hit. The white circle is the cue ball at the contact, and the white dot is where they touch. Drag sideways for the finest aim. With Show where to hit the ball switched on in the menu, gold rings mark the contacts that pot it, and turn green when your aim is good enough.</li>
-      <li>The top loupe looks straight down on the ball you are aiming at and the pocket or cushion ahead of it. Drag sideways in it to swing the ball's path. The Overhead button hides it.</li>
+      <li>The top loupe looks straight down on the ball you are aiming at and the pocket or cushion ahead of it. Drag sideways in it to swing the ball's path. Tap it to make it large, where two fingers or the scroll wheel zoom and move the picture, and tap again to make it small. The Overhead button hides it.</li>
       <li>The Guide button changes how much is drawn ahead of the stroke: long, short or nothing at all.</li>
       <li>Pull the cue down on the right and let go to shoot. Slide back to the top to cancel.</li>
       <li>Raise the cue to make the ball swerve or jump. An asterisk means a cushion or ball behind the cue ball forces the cue up.</li>
-      <li>Keys: left and right arrows aim (with Shift, finely), up and down set the power, Space shoots, V stands up or gets down, G the guide, O the overhead loupe.</li></ul></details>
+      <li>Keys: left and right arrows aim (with Shift, finely), up and down set the power, Space shoots, V stands up or gets down, G the guide, O the overhead loupe. While that loupe is large, + and − zoom and Escape makes it small.</li></ul></details>
     <details><summary>${ABOUT[g][0]} rules</summary><ul>${RULES[g].map(r => html`<li>${r}</li>`)}</ul></details>
     <details><summary>About the physics</summary><p>Friction, cushions and ball contacts follow published measurements of snooker and pool tables; the carom table is an estimate. Spin, throw, cue-ball deflection, swerve and jumps come out of the same equations, for you, the guide and the computer alike. <a href="https://github.com/oaustegard/oaustegard.github.io/tree/main/games/cues">Sources and code</a> · <a href="/games/">More games</a> · <a href="?log=1">Record a log</a></p></details></div>
     <div class="go">${playing ? html`<button onClick=${begin}>New game</button><button class="primary" onClick=${close}>Back to the table</button>` : html`${left && html`<button onClick=${resume}>Resume ${left}</button>`}<button class="primary" onClick=${begin}>Play ${ABOUT[g][0]}</button>`}</div>

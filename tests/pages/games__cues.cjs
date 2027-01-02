@@ -171,6 +171,32 @@ module.exports = {
       await shoot(); await page.waitForFunction(() => cues.follow?.on); await page.mouse.move(150, 300); await page.mouse.down(); await page.mouse.move(200, 300, { steps: 4 }); await page.mouse.up(); expect(await page.evaluate(() => [cues.follow, cues.orbit.az !== null])).toEqual([null, true]); expect(errors(log)).toEqual([]);
     },
   }, {
+    name: 'after a miss the camera goes with the ball until it stops, and the ball never leaves the picture', init, phone: true, url: '/games/cues/?game=eight&play=solo',
+    async run({ page, expect, log }) {
+      await ready(page); const r = await page.evaluate(async () => {
+        const st = cues.st, s = st.balls, { L, W } = cues.T, frame = () => new Promise(r => requestAnimationFrame(r)); for (let i = 1; i < s.n; i++) { s.x[i] = 0.1 + 0.07 * i; s.y[i] = 0.1; s.st[i] = 0; } s.x[3] = L * 0.72; s.y[3] = W * 0.62; s.x[0] = L * 0.45; s.y[0] = W * 0.62; st.phase = 'play'; st.shots = 3; st.inHand = null; st.choice = null; cues.next(); cues.setView('cue'); cues.blend = null;
+        const { record } = await import('/games/cues/stroke.js'), miss = (d) => !record(cues.E, s, { ...cues.shot, aim: d, V: 4, elev: cues.E.minElev(s, d, 0, 0) }, 0, cues.pose).ends.some(e => e.i === 3); let aim = -0.05; while (!miss(aim)) aim += 0.0005;
+        cues.shot.aim = aim; cues.turned = false; cues.call = { ball: 3, pocket: 5 }; cues.speed = () => 4; cues.pull = 0.5; cues.touch(); await frame(); cues.release(); const f = cues.follow, w = cues.canvas.clientWidth, h = cues.canvas.clientHeight, out = { i: f.i, k: f.k, n: 0, seen: 0, after: 0, end: f.end, far: 0 }, p = cues.pose.pos, x0 = p[12];
+        while (['strike', 'play'].includes(cues.phase) && cues.clock < f.end) { await frame(); if (!cues.follow?.on) continue; const q = cues.main.place([p[12], p[13], p[14]]); out.n++; out.after += cues.clock > f.t1; out.seen += !!q && q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h; out.far = Math.max(out.far, Math.abs(p[12] - x0)); } return out;
+      });
+      expect([r.i, r.k]).toEqual([3, undefined]); expect(r.end).toBeGreaterThan(2); expect(r.far).toBeGreaterThan(0.4); expect(r.after).toBeGreaterThan(20); expect(r.seen).toBe(r.n); expect(errors(log)).toEqual([]);
+    },
+  }, {
+    name: 'a tap makes the overhead loupe large, two fingers or the wheel zoom it, and a tap makes it small again', init, phone: true, url: '/games/cues/?game=eight&play=solo',
+    async run({ page, expect, log }) {
+      await ready(page); await page.evaluate(() => { const s = cues.st, b = s.balls; s.phase = 'play'; s.inHand = null; for (let i = 2; i < 16; i++) b.st[i] = 3; [b.x[0], b.y[0], b.x[1], b.y[1]] = [0.9, 0.6, 1.5, 0.75]; cues.next(); cues.setView('cue'); cues.blend = null; cues.aimBall(1); });
+      const over = page.locator('.loupe.over'), idle = () => page.waitForFunction(() => !cues.running && !cues.stale), width = async () => (await over.boundingBox()).width, aim = () => page.evaluate(() => cues.shot.aim), at = () => page.evaluate(() => { const b = cues.st.balls, q = cues.over.place([b.x[1], b.y[1], 0]); return [q[0], q[1]]; }); await idle();
+      const middle = async () => { const b = await over.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; }, small = await width(), a = await aim(), call = await page.evaluate(() => JSON.stringify(cues.call)); await page.mouse.click(...await middle()); await page.waitForFunction(() => cues.lens); await idle(); expect(await width()).toBeGreaterThan(small * 1.5);
+      const big = await over.boundingBox(), tips = await page.locator('.loupe.tipl').boundingBox(); expect(big.x).toBeGreaterThanOrEqual(0); expect(big.x + big.width).toBeLessThanOrEqual(page.viewportSize().width); expect(big.y + big.height).toBeLessThanOrEqual(tips.y + 1);
+      const p = await at(); await page.evaluate(([x, y]) => {                // the fingers start either side of the ball and part: it stays between them
+        const el = document.querySelector('.loupe.over'), r = el.getBoundingClientRect(), go = (type, id, dx) => el.dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: r.left + x + dx, clientY: r.top + y, bubbles: true, cancelable: true })); el.setPointerCapture = () => {};
+        go('pointerdown', 11, -20); go('pointerdown', 12, 20); for (let k = 1; k <= 5; k++) { go('pointermove', 11, -20 - 4 * k); go('pointermove', 12, 20 + 4 * k); } go('pointerup', 12, 40); go('pointermove', 11, 30); go('pointerup', 11, 30);
+      }, p); await idle(); const q = await at(); expect(Math.hypot(q[0] - p[0], q[1] - p[1])).toBeLessThan(2); expect(await page.evaluate(() => cues.lens?.z)).toBeCloseTo(0.5, 2); expect(await aim()).toBe(a);
+      await page.mouse.move(...await middle()); await page.mouse.wheel(0, 400); await page.waitForFunction(() => cues.lens.z > 0.6); await page.keyboard.press('+'); await idle(); expect(errors(log)).toEqual([]);
+      await page.mouse.click(...await middle()); await page.waitForFunction(() => !cues.lens); await idle(); expect(await width()).toBeCloseTo(small, 0); expect(await aim()).toBe(a); expect(await page.evaluate(() => JSON.stringify(cues.call))).toBe(call);
+      await over.focus(); await page.keyboard.press('Enter'); await page.waitForFunction(() => cues.lens); await page.keyboard.press('Escape'); await page.waitForFunction(() => !cues.lens); expect(errors(log)).toEqual([]);
+    },
+  }, {
     name: 'after a stroke the camera stays down for the contact and then rises slowly; nothing piles up over ten strokes', init: init + `
       window.made = 0; for (const k of ['createBiquadFilter', 'createGain']) { const f = BaseAudioContext.prototype[k]; BaseAudioContext.prototype[k] = function () { made++; return f.call(this); }; }`, url: '/games/cues/?game=eight&play=solo',
     async run({ page, expect, log }) {

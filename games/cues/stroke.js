@@ -36,13 +36,20 @@ export function record(E, balls, shot, cue, pose) {
 }
 const packed = (s) => copyBalls(s);
 
+// Where the middle of ball i is t seconds after the stroke, as x and y.
+export function ballAt(rec, i, t) {
+  const { T, data } = rec, p = i * F; let a = 0, b = T.length - 1; while (b - a > 1) { const m = (a + b) >> 1; if (T[m] <= t) a = m; else b = m; }
+  const A = data[a], B = data[b], h = T[b] - T[a], u = h > 0 ? Math.min(1, Math.max(0, (t - T[a]) / h)) : 1; return [0, 1].map(k => { const v = A[p + 3 + k] * h; return A[p + k] + v * u + (B[p + k] - A[p + k] - v) * u * u; });
+}
+
 // Where ball i goes once it is struck: from, to (the pocket it ends in, or else where it first meets a cushion or another
-// ball, or stops), the times of both, and the pocket k. Nothing if it stays where it is.
+// ball, or stops), the times of both, the pocket k, and the time `end` from which it no longer moves. Nothing if it stays where it is.
 export function fate(rec, i, holes) {
   const ev = rec.out.events, a = ev.find(e => e.hit?.includes(i)); if (!a) return null; const p = i * F, at = (t) => { let k = rec.T.findIndex(v => v >= t - 1e-9); if (k < 0) k = rec.T.length - 1; return [rec.data[k][p], rec.data[k][p + 1]]; };
-  const from = [rec.before.x[i], rec.before.y[i]], drop = rec.ends.find(e => e.i === i && e.k !== undefined); if (drop) return { from, to: holes[drop.k].slice(0, 2), t0: a.t, t1: drop.t, k: drop.k };
+  const from = [rec.before.x[i], rec.before.y[i]], drop = rec.ends.find(e => e.i === i && e.k !== undefined); if (drop) return { from, to: holes[drop.k].slice(0, 2), t0: a.t, t1: drop.t, end: drop.t, k: drop.k };
+  const last = at(1e9), end = rec.T[Math.min(rec.T.length - 1, rec.data.findLastIndex(f => Math.hypot(f[p] - last[0], f[p + 1] - last[1]) > 0.01) + 1)];
   const far = (t) => { const q = at(t); return Math.hypot(q[0] - from[0], q[1] - from[1]) > 0.1; }, b = ev.find(e => e.t > a.t && (e.wall === i || e.off === i || e.hit?.includes(i)) && far(e.t)); let t1 = b?.t;
-  if (t1 === undefined) { const q = at(1e9), k = rec.data.findIndex(f => Math.hypot(f[p] - q[0], f[p + 1] - q[1]) < 0.01); t1 = rec.T[Math.max(0, k)]; } return { from, to: at(t1), t0: a.t, t1 };
+  if (t1 === undefined) { const q = at(1e9), k = rec.data.findIndex(f => Math.hypot(f[p] - q[0], f[p + 1] - q[1]) < 0.01); t1 = rec.T[Math.max(0, k)]; } return { from, to: at(t1), t0: a.t, t1, end };
 }
 
 // Fills pose with the balls as they are t seconds after the stroke.

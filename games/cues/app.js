@@ -5,7 +5,7 @@ import * as R from "./rules.js";
 import { engineOf, nearPocket, openingShot, potOptions, solveContact, think } from "./ai.js";
 import { Scene, CLOTHS, marksFor, pocketHoles, linear } from "./scene.js";
 import { FlatScene } from "./flat.js";
-import { Pose, record, poseAt, fate, preview, contacts, polyline, circle } from "./stroke.js";
+import { Pose, record, poseAt, ballAt, fate, preview, contacts, polyline, circle } from "./stroke.js";
 import { Sound } from "./sound.js";
 
 const KEY = "cues-v1", relay = () => window.relay ?? { log() {}, warn() {}, error() {} };
@@ -94,7 +94,7 @@ export class App {
 
   // ---- whose turn it is
   next() {
-    const { st } = this; this.pose.rest(st.balls); this.push = false; this.call = {}; this.pre = null; this.low = false; this.placing = null; if (this.phase === "aim" && !this.stand && this.cam) { this.glide(1); this.high = true; } this.stand = true; this.touch();
+    const { st } = this; this.pose.rest(st.balls); this.push = false; this.call = {}; this.pre = null; this.low = false; this.placing = null; this.lens = null; if (this.phase === "aim" && !this.stand && this.cam) { this.glide(1); this.high = true; } this.stand = true; this.touch();
     if (st.over) { this.#tally(); this.setPhase("over"); return; }
     if (st.choice && this.mine) { this.setPhase("choice"); return; }
     if (!this.mine) { this.setPhase("think"); this.#think(); return; }
@@ -154,8 +154,8 @@ export class App {
   replay() { if (!this.rec || !["aim", "choice", "over"].includes(this.phase)) return; this.back = this.phase; this.low = false; this.keepQuat = this.pose.quat.slice(); this.rec.kind = "replay"; this.clock = 0; this.rate = 0.4; this.nextEvent = 0; this.setPhase("play"); }
   takeBack() { const u = this.undo; if (!u || this.who === "computer" || !["aim", "choice", "over"].includes(this.phase)) return; this.st = R.load(u.st); this.pose.quat.set(u.quat); this.undo = null; this.rec = null; this.say(""); this.next(); Object.assign(this.shot, u.shot); this.V = u.V; this.stale = true; this.keep(); this.touch(); this.notify(); }
   togglePush() { if (!this.canAim || !this.st.canPush) return; this.push = !this.push; this.stale = true; this.touch(); this.notify(); }
-  // After the player's own stroke the eyes go with the ball it was meant for, towards the pocket it drops in or was called
-  // for, and only then to the whole table. Not on the break, in carom, or for a ball that hardly moves.
+  // After the player's own stroke the eyes go with the ball it was meant for until it drops or stops: first towards the
+  // pocket it drops in or was called for, and after a miss wherever it rolls. Only then do they go to the whole table. Not on the break, in carom, or for a ball that hardly moves.
   #following(shot, call) {
     const { st, rec, T } = this; if (!this.mine || this.stand || !this.cam || !T.pockets || !st.shots || st.phase === "break" || matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
     const first = rec.out.first, i = call?.ball > 0 && fate(rec, call.ball, this.holes) ? call.ball : first, f = i > 0 || i === 0 && st.cue !== 0 ? fate(rec, i, this.holes) : null; if (!f) return null;
@@ -164,9 +164,13 @@ export class App {
     const az = wrap(shot.aim + clamp(0.7 * wrap(Math.atan2(b[1] - a[1], b[0] - a[0]) - shot.aim), -1, 1)); return { ...f, i, az, at: [...a], on: false };
   }
   #keepUp(t, dt) {                                                       // one frame of it
-    const f = this.follow; if (!f) return; if (!f.on) { if (this.clock < f.t0 + 0.05) return; f.on = true; f.since = t; this.low = false; this.high = true; this.watchAz = f.az; this.glide(1.3); }
-    const p = f.i * 4, q = this.pose.pos, b = this.clock < f.t1 && q[p + 3] ? [q[p], q[p + 1]] : f.to, k = 1 - Math.exp(-dt * 5); f.at = f.at.map((v, i) => v + (mix(b[i], f.to[i], 0.4) - v) * k);
-    if (this.clock > f.t1 + 0.5 && t - f.since > 1.7) this.#letGo(2.2);
+    const f = this.follow; if (!f) return; if (!f.on) { if (this.clock < f.t0 + 0.05) return; f.on = true; f.since = t; this.low = false; this.high = true; this.watchAz = f.az; this.glide(clamp(f.t1 - this.clock + 0.2, 0.7, 1.3)); }   // there by the time the ball is
+    const c = this.clock, out = c < f.t1, place = (s) => (f.k !== undefined && c + s >= f.end ? f.to : ballAt(this.rec, f.i, c + s)), b = place(0), to = out ? b.map((v, i) => mix(v, f.to[i], 0.4)) : place(0.25), ease = (r) => 1 - Math.exp(-dt * r); f.at = f.at.map((v, i) => v + (to[i] - v) * ease(5));
+    // far enough back to have the ball in the picture now and for the next moments, and on its way out the pocket too
+    const F = this.#free(true), cam = (f.cam ??= this.#fit(f.az, 0.62, F, 0.72, [f.from, f.to], 1.7)), d0 = Math.hypot(...cam.eye.map((v, i) => v - cam.at[i])), back = cam.eye.map((v, i) => (v - cam.at[i]) / d0), right = [Math.sin(f.az), -Math.cos(f.az)], g = 1 / Math.tan(cam.fov / 2) / 0.82;
+    const reach = (pts) => Math.max(d0, ...pts.map(([x, y]) => { const u = x - f.at[0], v = y - f.at[1]; return u * back[0] + v * back[1] + g * Math.max(Math.abs(u * right[0] + v * right[1]) / F.aspect / F.w, Math.abs(u * cam.up[0] + v * cam.up[1]) / F.h); }));
+    const want = reach([b, place(0.25), place(0.5), place(0.75), ...(out ? [f.to] : [])]); f.d = Math.max(reach([b]), f.d === undefined ? want : f.d + (want - f.d) * ease(want > f.d ? 6 : 1.2)); f.back = back;
+    if (c > f.end + 0.5 && !this.blend && t - f.since > 1.7) this.#letGo(2.2);
   }
   #letGo(s = 1.2) { if (!this.follow) return; const on = this.follow.on; this.follow = null; if (on) this.glide(s); else if (this.low) { this.low = false; this.high = true; this.glide(s); } }
   hurry() { if (this.phase === "play") { this.#letGo(); this.rate = this.rate > 3 ? this.rate : 6; this.touch(); } }
@@ -185,11 +189,18 @@ export class App {
   slip(d) { const p = this.pre; if (!this.canAim || !p) return; let run = 0; for (let k = 1; k < p.path.length; k++) run += Math.hypot(p.path[k][0] - p.path[k - 1][0], p.path[k][1] - p.path[k - 1][1]); if (p.ball < 0) run += p.near?.short ?? 0; const flips = p.out.events.filter(e => e.wall === this.st.cue && e.t <= p.out.tFirst).length; this.turnBy(-(flips % 2 ? -d : d) / Math.max(0.05, run)); }
   // the guide and the overhead loupe, from the buttons on the table
   nextGuide() { const g = ["long", "short", "off"]; this.change({ guide: g[(g.indexOf(this.set.guide) + 1) % 3] }); }
-  toggleOver() { this.change({ over: !this.set.over }); }
+  toggleOver() { this.lens = null; this.change({ over: !this.set.over }); }
+  // the overhead loupe large or small again. lens: how far it is zoomed out of its own picture, and moved from it in metres
+  enlarge(on = !this.lens) { if (!this.canAim || !this.set.over) return; this.lens = on ? { z: 1, x: 0, y: 0 } : null; this.looked = true; this.touch(); this.notify(); }
+  // f times closer around the point (u, v) of the large loupe, which the fingers also moved by (du, dv); all in shares of its width
+  zoomOver(f, u = 0.5, v = 0.5, du = 0, dv = 0) {
+    const l = this.lens, o = this.area, { T } = this; if (!l || !o) return; const r = o.r * l.z, r1 = clamp(r / f, 0.08, T.L / 2 + 0.25), a = (2 * u - 1) * (r - r1) - 2 * du * r1, b = (1 - 2 * v) * (r - r1) + 2 * dv * r1, c = Math.cos(o.up), s = Math.sin(o.up);
+    l.z = r1 / o.r; l.x = clamp(o.x + l.x + a * s + b * c, 0, T.L) - o.x; l.y = clamp(o.y + l.y - a * c + b * s, 0, T.W) - o.y; (this.due ??= new Set()).add("over"); this.touch();
+  }
   // swings the object ball's path by d metres at its far end, to the right as the overhead loupe shows it
   swing(d) { const o = this.area; if (o) this.slip(-d * this.T.D / Math.max(0.2, o.len)); }
   // standing at the table ("stand"), or down behind the cue ("cue")
-  setView(v) { const up = v !== "cue"; if (!this.canAim || up === this.stand) return; this.stand = up; if (up) { this.watchAz = this.shot.aim; this.orbit = { ...STAND }; } this.glide(1.1); this.high = up; this.pull = 0; this.looked = true; this.touch(); this.notify(); }
+  setView(v) { const up = v !== "cue"; if (!this.canAim || up === this.stand) return; this.stand = up; this.lens = null; if (up) { this.watchAz = this.shot.aim; this.orbit = { ...STAND }; } this.glide(1.1); this.high = up; this.pull = 0; this.looked = true; this.touch(); this.notify(); }
 
   // ---- fingers, mouse, keys. p: { x, y } on the canvas
   down(id, x, y) {
@@ -230,16 +241,15 @@ export class App {
     const P = this.placing; if (!P) return; this.placing = null; if (P.ball !== undefined) this.shot.aim = solveContact(this.E, this.st, P.ball, P.off, this.full());
     this.stand = false; this.high = false; this.glide(1.1); this.looked = true; this.turned = false; this.stale = true; this.keep(); this.touch(); this.notify();
   }
-  // a ball or a pocket under the finger, on the table or in the overhead loupe
+  // a ball or a pocket under the finger
   #touched(view, x, y) {
     const { st, T } = this, s = st.balls; let best = null, hole = null, bd = 30;
     for (let i = 0; i < s.n; i++) { if (i === st.cue || s.st[i] === GONE) continue; const q = view.place([s.x[i], s.y[i], T.R]); if (!q) continue; const l = Math.hypot(q[0] - x, q[1] - y); if (l < bd) { bd = l; best = i; } }
     bd = Math.min(34, best === null ? 34 : bd); if (this.canCall) for (const [k, h] of this.holes.entries()) { const q = view.place([h[0], h[1], 0]), l = q ? Math.hypot(q[0] - x, q[1] - y) : 99; if (l < bd) { bd = l; hole = k; } }
     if (hole !== null) this.callPocket(hole); else if (best !== null) this.aimBall(best); else return false; return true;
   }
-  tapOver(u, v) { const c = this.overCanvas; if (this.canAim && this.area) this.#touched(this.over, u * c.clientWidth, v * c.clientHeight); }
   key(e) {
-    if (e.key === "v") { this.setView(this.stand ? "cue" : "stand"); return true; } if (this.phase === "play" && e.key === " ") { this.hurry(); return true; } if (this.canAim && e.key === "g") { this.nextGuide(); return true; } if (this.canAim && e.key === "o") { this.toggleOver(); return true; } if (!this.canAim) return !!this.placing;
+    if (e.key === "v") { this.setView(this.stand ? "cue" : "stand"); return true; } if (this.phase === "play" && e.key === " ") { this.hurry(); return true; } if (this.canAim && e.key === "g") { this.nextGuide(); return true; } if (this.canAim && e.key === "o") { this.toggleOver(); return true; } if (this.canAim && this.lens && ["+", "=", "-", "Escape"].includes(e.key)) { if (e.key === "Escape") this.enlarge(false); else this.zoomOver(e.key === "-" ? 0.8 : 1.25); return true; } if (!this.canAim) return !!this.placing;
     const fine = e.shiftKey ? 0.0002 : 0.002; if (e.key === "ArrowLeft") this.turnBy(fine); else if (e.key === "ArrowRight") this.turnBy(-fine); else if (e.key === "ArrowUp") this.setPull(Math.min(1, (this.pull || 0.3) + 0.02)); else if (e.key === "ArrowDown") this.setPull(Math.max(0, this.pull - 0.02)); else if (e.key === " ") { if (!this.pull) this.setPull(0.3); else this.release(); } else if (e.key === "Escape") this.setPull(0); else return false; return true;
   }
 
@@ -257,7 +267,7 @@ export class App {
   }
   #target() {
     if (this.placing) return this.placing.cam; const { st } = this, F = this.#free(this.above && this.phase !== "choice" && this.phase !== "over"); if (!st) return this.#fit(0, 0.9, F);
-    if (this.follow?.on && this.above) { const f = this.follow, cam = (f.cam ??= this.#fit(f.az, 0.62, F, 0.72, [f.from, f.to], 1.7)), at = [...f.at, 0]; return { ...cam, at, eye: at.map((v, i) => v + cam.eye[i] - cam.at[i]), shift: [F.x, F.y] }; }
+    if (this.follow?.d && this.above) { const f = this.follow, at = [...f.at, 0]; return { ...f.cam, at, eye: at.map((v, i) => v + f.back[i] * f.d), shift: [F.x, F.y] }; }
     if (this.above) {
       const o = this.orbit, cam = this.#fit(this.#side(F.tall), o.el, F); if (o.z >= 1) return cam; const k = (1 - o.z) / 0.65, c = [...(o.at ?? [st.balls.x[st.cue], st.balls.y[st.cue]]), 0], at = cam.at.map((v, i) => mix(v, c[i], k));
       return { ...cam, at, eye: at.map((v, i) => v + (cam.eye[i] - cam.at[i]) * o.z), shift: [mix(cam.shift[0], F.x, k), mix(cam.shift[1], F.y, k)] };   // closer in, the picked ball or the white moves to the middle
@@ -354,7 +364,7 @@ export class App {
     const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2, want = { x: cx, y: cy, r: Math.max(0.2, ...pts.map(p => Math.hypot(p[0] - cx, p[1] - cy) + 0.1)), up: pre.dir };
     const a = this.area, k = a && a.ball === i ? 1 - Math.exp(-10 * dt) : 1, to = { ball: i, len: Math.max(run, 0.1) }; for (const q of ["x", "y", "r"]) to[q] = a ? mix(a[q], want[q], k) : want[q]; to.up = a ? a.up + wrap(want.up - a.up) * k : want.up;
     if (Math.hypot(to.x - want.x, to.y - want.y) + Math.abs(to.r - want.r) > 0.002 || Math.abs(wrap(to.up - want.up)) > 0.003) this.due.add("over"); this.area = to;
-    this.over.resize(this.loupeScale); this.over.draw({ eye: [to.x, to.y, 4], at: [to.x, to.y, 0], up: [Math.cos(to.up), Math.sin(to.up), 0], fov: 2 * Math.atan(to.r / 4) }, this.pose, { lines: true, clear: true, bold: 1.1 });
+    const l = this.lens ?? { z: 1, x: 0, y: 0 }, x0 = to.x + l.x, y0 = to.y + l.y; this.over.resize(this.loupeScale); this.over.draw({ eye: [x0, y0, 4], at: [x0, y0, 0], up: [Math.cos(to.up), Math.sin(to.up), 0], fov: 2 * Math.atan(to.r * l.z / 4) }, this.pose, { lines: true, clear: true, bold: 1.1 });
   }
   #loupe(which) {
     const { st, T, pose, pre } = this, s = st.balls, R0 = T.R, shot = this.full(), q = this.#cue(shot, 0), res = this.loupeScale;
@@ -385,7 +395,7 @@ export class App {
     const { st } = this; if (!st) return { phase: this.phase, set: this.set, saved: this.saved }; const call = this.canAim ? this.#called() : this.call, left = (l) => l.filter(i => st.balls.st[i] !== GONE);
     const rows = st.game === "eight" && st.groups ? [0, 1].map(p => { const g = R.groupLeft(st, p); return g.length ? g : [8]; }) : null, common = st.game === "nine" ? left([1, 2, 3, 4, 5, 6, 7, 8, 9]) : null;
     const eight = R.needsPocket(st), named = this.canAim && call.pocket !== undefined && call.ball !== undefined && (this.call.pocket !== undefined || !eight) ? R.nameOf(st, call.ball) : "", aim = named && `${eight ? "The 8" : named[0].toUpperCase() + named.slice(1)} in the ringed pocket`;
-    return { phase: this.placing ? "place" : this.canAim && this.stand ? "stand" : this.phase, set: this.set, saved: this.saved, called: eight ? "" : aim, hint: this.canCall && !st.inHand && !this.set.knowsCalls && !eight, game: st.game, who: this.who, names: this.names, strokes: this.strokes, scores: st.scores, turn: st.turn, brk: st.brk, status: this.phase === "think" ? "Computer is thinking" : this.phase === "show" && call.pocket !== undefined ? `Going for the ${call.ball ?? 8}` : eight && aim ? aim : this.push ? "Push out: anything goes" : R.status(st, call), message: this.message, rows, common, fouls: st.fouls, innings: st.innings, target: st.target,
+    return { lens: !!this.lens, phase: this.placing ? "place" : this.canAim && this.stand ? "stand" : this.phase, set: this.set, saved: this.saved, called: eight ? "" : aim, hint: this.canCall && !st.inHand && !this.set.knowsCalls && !eight, game: st.game, who: this.who, names: this.names, strokes: this.strokes, scores: st.scores, turn: st.turn, brk: st.brk, status: this.phase === "think" ? "Computer is thinking" : this.phase === "show" && call.pocket !== undefined ? `Going for the ${call.ball ?? 8}` : eight && aim ? aim : this.push ? "Push out: anything goes" : R.status(st, call), message: this.message, rows, common, fouls: st.fouls, innings: st.innings, target: st.target,
       inHand: this.phase === "aim" && !!st.inHand, canPush: this.canAim && !!st.canPush, push: this.push, choice: this.phase === "choice" ? st.choice : null, over: this.phase === "over" ? st.over : null, tipText: this.tipText, hitText: this.hitText, V: this.T ? (this.pull ? this.speed(this.pull) : 0) : 0, pull: this.pull, elev: this.full().elev, raised: this.shot.elev, canReplay: !!this.rec && ["aim", "choice", "over"].includes(this.phase), canUndo: !!this.undo && this.who !== "computer" && ["aim", "choice", "over"].includes(this.phase), replaying: this.phase === "play" && this.rec?.kind === "replay", fast: this.phase === "play" && this.rate > 3, stats: this.stats[st.game], high: st.high, shots: st.shots };
   }
 }
