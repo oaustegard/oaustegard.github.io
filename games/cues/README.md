@@ -19,7 +19,7 @@ Play it at <https://austegard.com/games/cues/>. A link can choose the game and s
 
 **Down behind the cue.** The button "Get down to shoot" takes you there and "Stand up" takes you back. Drag left or right to turn the aim, and up or down to raise your eye. The slider marked Cue, with an angle beside it, raises the back of the cue, which makes the cue ball curve or jump. To shoot, pull down the cue in the strip at the right edge and let go; slide it back to the top to cancel. The further you pull, the harder the stroke; the number shows the cue's speed in metres per second.
 
-**After the stroke.** The camera rises and goes with the ball that your cue ball hit, or the one you called, until it drops or stops. When the ball moves fast, the camera draws back to keep it in the picture. Then it shows the whole table. It goes straight to the whole table on a break, in carom, and when your cue ball hits nothing. Drag to look elsewhere, or tap to make the balls roll faster.
+**After the stroke.** The camera rises and goes with the ball you called until it drops or stops. If you called none, or the called ball is not hit, it goes with the first ball your cue ball hit. When the ball moves fast, the camera draws back to keep it in the picture. Then it shows the whole table. It goes straight to the whole table on a break, in carom, and when your cue ball hits nothing. Drag to look elsewhere, or tap to make the balls roll faster.
 
 ## Aiming aids
 
@@ -27,13 +27,13 @@ When you are down behind the cue, three round magnifiers, called loupes, show cl
 
 - **Cue tip: where the tip lands on the cue ball.** The large ball is your cue ball and the blue disc is the tip, to the same scale; the small dot in the disc is the point that touches. Drag to move the tip off centre, which gives the ball spin, and tap twice to return to the centre. Past the dashed ring a real tip would slip off, so the disc cannot go further.
 - **Contact: where the cue ball meets the ball you are aiming at.** The coloured ball is the one you are aiming at, the white circle is the cue ball at the moment they meet, and the dot is where they touch. Drag sideways for a finer aim than dragging on the table gives. The caption says how much of the ball is hit, and the cut: the angle between the cue ball's path and the way the other ball leaves. If the cue ball would stop before it reaches the ball, the circle shows where the two would meet if you hit harder, and the caption says how far short it stops. If the cue ball would pass the ball, the caption gives the gap.
-- **Overhead: where the ball you are aiming at goes.** It looks straight down on that ball and the stretch to the pocket or cushion ahead of it. Up is the way the cue ball travels. Drag sideways to turn the aim. Tap the loupe to make it large, and again to make it small. While it is large, pinch to zoom and move two fingers to shift the picture, or use the scroll wheel. The Overhead button hides this loupe and brings it back.
+- **Overhead: where the ball you are aiming at goes.** It looks straight down on that ball and the stretch to the pocket or cushion ahead of it. The top of the picture is the way the cue ball travels, and the lines of the guide (below) show in it. Drag sideways to turn the aim. Tap the loupe to make it large, and again to make it small. While it is large, pinch to zoom and move two fingers to shift the picture, or use the scroll wheel. The Overhead button hides this loupe and brings it back.
 
 The **guide** is the set of lines on the table that show where the balls will go. The game plays the stroke ahead of time to draw them, so they include spin, curve and the friction between the balls. Until you pull the cue, the guide and the Contact and Overhead loupes assume the speed of your last stroke. The Guide button switches between three settings:
 
 - **Long**, the setting a new player starts with: the cue ball's path to the first ball it meets, and the paths of both for three seconds after that
-- **Short**: the cue ball's path to that ball, and the start of both paths after it: up to about 20 cm for the ball that was hit and 14 cm for the cue ball
-- **Off**: no lines and no cut angle
+- **Short**: the cue ball's path to that ball, and the start of both paths after it: at most about 20 cm
+- **Off**: no lines, and no cut angle in the Contact caption; the loupes stay
 
 On the break, the lines of both Long and Short end just after the first contact.
 
